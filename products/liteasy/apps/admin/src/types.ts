@@ -5,6 +5,8 @@ export type AdminSession = {
   subjectId: string;
 };
 
+export type PlatformRole = "platform_admin" | "developer_diagnostics" | "notification_publisher" | "feedback_operator";
+
 export type PlatformRoleGrant = {
   activatedAt: string | null;
   bootstrap: boolean;
@@ -12,7 +14,7 @@ export type PlatformRoleGrant = {
   grantedAt: string;
   grantedBy: string;
   reason: string;
-  role: "platform_admin" | "developer_diagnostics";
+  role: PlatformRole;
   state: string;
   subjectId: string;
 };
@@ -73,6 +75,37 @@ export type AdminIdentity = {
   principal: AdminPrincipal;
 };
 
+export type InboxNoticeDraft = {
+  audience: "all" | "selected";
+  body: string;
+  expectedRevision: number;
+  expiresAt: string | null;
+  id: string;
+  recipients: string[];
+  tag: string;
+  title: string;
+};
+
+export type AdminInboxNotice = Omit<InboxNoticeDraft, "expectedRevision"> & {
+  createdAt: string;
+  publishedAt: string | null;
+  revision: number;
+  status: "draft" | "published" | "revoked";
+};
+
+export type AdminInboxFeedback = {
+  body: string;
+  createdAt: string;
+  id: string;
+  note: string;
+  resolutionAt: string | null;
+  status: "pending" | "resolved";
+  subjectId: string;
+  title: string;
+};
+
+export type InboxPage<Item> = { items: Item[]; next: string | null };
+
 export type StorageQuota = {
   configured: boolean;
   limitBytes: number | null;
@@ -83,6 +116,10 @@ export type StorageQuota = {
   updatedBy: string | null;
   usedBytes: number;
 };
+
+export type CloudModelUsageDay = { day: string; inputTokens: number; outputTokens: number; cachedTokens: number; totalTokens: number };
+export type CloudModelUsageToday = CloudModelUsageDay & { limitTokens: number; remainingTokens: number; reservedTokens: number; revision?: number };
+export type CloudModelUsage = { days: CloudModelUsageDay[]; today: CloudModelUsageToday; resetsAt: string };
 
 export type ModelPolicy = {
   cloudProxyEndpoint: string;

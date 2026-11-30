@@ -171,6 +171,13 @@ textarea {
   font-weight: 600;
 }
 
+.admin-inbox-form { max-width: 48rem; margin-bottom: 16px; }
+.admin-inbox-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.admin-inbox-list { padding: 0; list-style: none; }
+.admin-inbox-list > li { display: grid; gap: 6px; justify-items: start; padding: 10px 0; border-bottom: 1px solid #dedede; max-width: 52rem; }
+.admin-inbox-message { display: flex; gap: 8px; align-items: center; margin: 8px 0; color: #a4262c; }
+.admin-inbox-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .admin-page-heading h1 {
   font-size: 22px;
   line-height: 1.3;

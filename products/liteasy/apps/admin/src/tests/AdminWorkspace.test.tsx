@@ -97,11 +97,27 @@ test("historical appeals with unknown submission audience show status without en
     resolveForumTagAppeal: vi.fn()
   } as unknown as AdminApiClient;
   render(<AdminWorkspace api={api} onLogout={async () => undefined} onReauthenticate={async () => undefined} session={{ accessToken: "token", expiresAt: "2026-10-03T12:00:00.000Z", mode: "oauth", subjectId: "admin" }} />);
-  fireEvent.click(screen.getByRole("button", { name: "论坛治理" }));
+  fireEvent.click(await screen.findByRole("button", { name: "论坛治理" }));
   expect(await screen.findByText("提交时受众未知，等待作者重新提交材料")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "移除标签" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "维持标签" })).toBeDisabled();
   expect(api.resolveForumTagAppeal).not.toHaveBeenCalled();
+});
+
+test("loads only the permitted inbox area for a feedback operator", async () => {
+  const governance = vi.fn();
+  const inboxFeedback = vi.fn().mockResolvedValue({ items: [], next: null });
+  const api = {
+    identity: async () => ({ authentication: { fresh: true, methods: ["mfa"] }, principal: { grants: [], roles: ["feedback_operator"], subjectId: "support-operator" } }),
+    governance, inboxFeedback
+  } as unknown as AdminApiClient;
+  render(<AdminWorkspace api={api} onLogout={vi.fn()} onReauthenticate={vi.fn()} session={{ accessToken: "token", expiresAt: "2099-01-01T00:00:00Z", mode: "oauth", subjectId: "support-operator" }} />);
+  fireEvent.click(await screen.findByRole("button", { name: "反馈处理" }));
+  expect(await screen.findByText("暂无待处理反馈。")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "通知管理" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "账号与角色" })).not.toBeInTheDocument();
+  expect(governance).not.toHaveBeenCalled();
+  expect(inboxFeedback).toHaveBeenCalledWith("pending", null, expect.any(AbortSignal));
 });
 
 

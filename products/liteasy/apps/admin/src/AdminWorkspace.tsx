@@ -37,6 +37,7 @@ import {
   DocumentArrowDownRegular,
   GaugeRegular,
   KeyRegular,
+  MailRegular,
   PeopleTeamRegular,
   PersonSettingsRegular,
   SaveRegular,
@@ -45,6 +46,8 @@ import {
 } from "@fluentui/react-icons";
 import { AdminApiError, type AdminApiClient } from "./api";
 import { VisualizationGovernanceView } from "./VisualizationGovernanceView";
+import { CloudModelQuotaView } from "./CloudModelQuotaView";
+import { InboxFeedbackView, InboxNoticesView } from "./InboxViews";
 import type {
   AdminIdentity,
   AdminSession,
@@ -53,12 +56,13 @@ import type {
   ForumTagAppeal,
   GovernanceDirectory,
   ModelPolicy,
+  PlatformRole,
   OrganizationGovernance,
   RetrievalSource,
   StorageQuota
 } from "./types";
 
-type AdminView = "accounts" | "audit" | "forum" | "models" | "organizations" | "overview" | "quotas" | "support" | "visualization";
+type AdminView = "accounts" | "audit" | "feedback" | "forum" | "models" | "notices" | "organizations" | "overview" | "quotas" | "support" | "visualization";
 type Notice = { intent: "error" | "success" | "warning"; message: string; title: string };
 type RetrievalConnectorType = Exclude<RetrievalSource["connectorType"], null>;
 type Confirmation = {
@@ -74,11 +78,20 @@ const navigation: Array<{ icon: ReactElement; id: AdminView; label: string }> = 
   { icon: <DatabaseRegular />, id: "organizations", label: "组织治理" },
   { icon: <GaugeRegular />, id: "quotas", label: "配额" },
   { icon: <KeyRegular />, id: "support", label: "支持访问" },
+  { icon: <MailRegular />, id: "notices", label: "通知管理" },
+  { icon: <CommentMultipleRegular />, id: "feedback", label: "反馈处理" },
   { icon: <BrainCircuitRegular />, id: "models", label: "模型与检索" },
   { icon: <DataUsageSettingsRegular />, id: "visualization", label: "可视化治理" },
   { icon: <ClipboardTaskListLtrRegular />, id: "audit", label: "审计" },
   { icon: <CommentMultipleRegular />, id: "forum", label: "论坛治理" }
 ];
+
+function canOpenView(view: AdminView, roles: readonly string[] = []) {
+  if (view === "overview" || roles.includes("platform_admin")) return true;
+  if (view === "notices") return roles.includes("notification_publisher");
+  if (view === "feedback") return roles.includes("feedback_operator");
+  return roles.includes("developer_diagnostics");
+}
 
 const retrievalConnectorEndpoints: Record<RetrievalConnectorType, string> = {
   crossref: "https://api.crossref.org/works",
@@ -194,6 +207,9 @@ export function AdminWorkspace({
     try {
       const currentIdentity = await api.identity();
       setIdentity(currentIdentity);
+      const { roles } = currentIdentity.principal;
+      setView((current) => canOpenView(current, roles) ? current : "overview");
+      if (!roles.includes("platform_admin") && !roles.includes("developer_diagnostics")) return;
       const [governanceResult, modelResult, sourceResult, auditResult, forumResult, appealResult] = await Promise.allSettled([
         api.governance(),
         api.modelPolicy(),
@@ -226,6 +242,8 @@ export function AdminWorkspace({
         setForumError((current) => current || errorMessage(appealResult.reason));
       }
     } catch (error) {
+      setIdentity(null);
+      setView("overview");
       setNotice({ intent: "error", message: errorMessage(error), title: "管理数据加载失败" });
     } finally {
       setLoading(false);
@@ -280,7 +298,7 @@ export function AdminWorkspace({
     const data = new FormData(event.currentTarget);
     await execute("平台角色已授予。", () => api.grantRole({
       reason: value(data, "reason"),
-      role: value(data, "role") as "platform_admin" | "developer_diagnostics",
+      role: value(data, "role") as PlatformRole,
       subjectId: value(data, "subjectId")
     }), refresh);
   }
@@ -504,7 +522,7 @@ export function AdminWorkspace({
       </header>
 
       <aside className="admin-navigation" aria-label="管理功能">
-        {navigation.map((item) => (
+        {navigation.filter((item) => canOpenView(item.id, identity?.principal.roles)).map((item) => (
           <Button
             appearance={view === item.id ? "primary" : "subtle"}
             aria-current={view === item.id ? "page" : undefined}
@@ -559,8 +577,14 @@ export function AdminWorkspace({
           />
         ) : null}
         {!loading && view === "quotas" ? (
-          <QuotaView busy={busy} onLoad={loadQuota} onSave={saveQuota} quota={quota} />
+          <>
+            <CloudModelQuotaView api={api} knownSubjects={[...new Set(governance.accountStatuses.map((account) => account.subjectId))]} onReauthenticate={onReauthenticate} />
+            <h2>存储配额</h2>
+            <QuotaView busy={busy} onLoad={loadQuota} onSave={saveQuota} quota={quota} />
+          </>
         ) : null}
+        {!loading && view === "notices" && canOpenView(view, identity?.principal.roles) ? <InboxNoticesView api={api} onReauthenticate={onReauthenticate} /> : null}
+        {!loading && view === "feedback" && canOpenView(view, identity?.principal.roles) ? <InboxFeedbackView api={api} onReauthenticate={onReauthenticate} /> : null}
         {!loading && view === "support" ? (
           <SupportView
             busy={busy}
@@ -732,7 +756,12 @@ function AccountsView({ busy, governance, identity, onAccountStatus, onRoleGrant
         <form className="admin-form" onSubmit={onRoleGrant}>
           <Field label="Subject ID" required><Input name="subjectId" required /></Field>
           <Field label="角色" required>
-            <AdminFormPicker name="role" label="角色" defaultValue="platform_admin" disabled={busy} options={[{ value: "platform_admin", label: "platform_admin" }, { value: "developer_diagnostics", label: "developer_diagnostics" }]} />
+            <AdminFormPicker name="role" label="角色" defaultValue="platform_admin" disabled={busy} options={[
+              { value: "platform_admin", label: "platform_admin" },
+              { value: "developer_diagnostics", label: "developer_diagnostics" },
+              { value: "notification_publisher", label: "通知发布员" },
+              { value: "feedback_operator", label: "反馈处理员" }
+            ]} />
           </Field>
           <ReasonField />
           <Button appearance="primary" disabled={busy} icon={<SaveRegular />} type="submit">授予角色</Button>
@@ -902,7 +931,7 @@ function ModelsView({
       <Section title="模型代理策略">
         <form className="admin-form admin-form-horizontal" key={policy?.revision ?? 0} onSubmit={onSavePolicy}>
           <Field label="代理端点" required><Input defaultValue={policy?.cloudProxyEndpoint ?? ""} name="cloudProxyEndpoint" required type="url" /></Field>
-          <Field label="默认 Provider" required><Input defaultValue={policy?.defaultProvider ?? ""} name="defaultProvider" required /></Field>
+          <Field label="云端服务商"><Input name="defaultProvider" value="openai" readOnly /></Field>
           <ReasonField />
           <Button appearance="primary" disabled={busy} icon={<SaveRegular />} type="submit">保存策略</Button>
         </form>

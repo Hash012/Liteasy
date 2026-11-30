@@ -1,11 +1,18 @@
 import type {
   AdminApiErrorBody,
   AdminIdentity,
+  AdminInboxFeedback,
+  AdminInboxNotice,
   AuditEvent,
+  CloudModelUsage,
+  CloudModelUsageToday,
   ForumAnnotation,
   ForumTagAppeal,
   GovernanceDirectory,
+  InboxNoticeDraft,
+  InboxPage,
   ModelPolicy,
+  PlatformRole,
   RetrievalSource,
   StorageQuota,
   VisualizationAuditRow,
@@ -75,8 +82,8 @@ export function createAdminApiClient({
     return response.json() as Promise<T>;
   }
 
-  function cloudGet<T>(path: string) {
-    return request<T>(cloudUrl, path, { cache: "no-store", method: "GET" });
+  function cloudGet<T>(path: string, signal?: AbortSignal) {
+    return request<T>(cloudUrl, path, { cache: "no-store", method: "GET", signal });
   }
 
   function cloudPost<T>(path: string, body: Record<string, unknown>) {
@@ -126,7 +133,7 @@ export function createAdminApiClient({
         method: "GET"
       });
     },
-    grantRole(input: { reason: string; role: "platform_admin" | "developer_diagnostics"; subjectId: string }) {
+    grantRole(input: { reason: string; role: PlatformRole; subjectId: string }) {
       return cloudPost<{ grant: { grantId: string } }>("/v1/admin/roles/grant", {
         ...input,
         idempotencyKey: idempotencyKey("grant-role")
@@ -147,6 +154,23 @@ export function createAdminApiClient({
     },
     identity() {
       return cloudGet<AdminIdentity>("/v1/admin/me");
+    },
+    inboxNotices(after: string | null, signal: AbortSignal) {
+      return cloudGet<InboxPage<AdminInboxNotice>>(`/v1/admin/inbox/notices${after ? `?after=${encodeURIComponent(after)}` : ""}`, signal);
+    },
+    saveInboxDraft(input: InboxNoticeDraft) {
+      return cloudPost<{ notice: AdminInboxNotice }>("/v1/admin/inbox/notices/draft", input);
+    },
+    changeInboxNotice(action: "publish" | "revoke", input: { id: string; expectedRevision: number }) {
+      return cloudPost<{ notice: AdminInboxNotice }>(`/v1/admin/inbox/notices/${action}`, input);
+    },
+    inboxFeedback(status: AdminInboxFeedback["status"], after: string | null, signal: AbortSignal) {
+      const query = new URLSearchParams({ status });
+      if (after) query.set("after", after);
+      return cloudGet<InboxPage<AdminInboxFeedback>>(`/v1/admin/inbox/feedback?${query}`, signal);
+    },
+    resolveInboxFeedback(input: { id: string; note: string }) {
+      return cloudPost<{ feedback: AdminInboxFeedback }>("/v1/admin/inbox/feedback/resolve", input);
     },
     governance() {
       return cloudGet<GovernanceDirectory>("/v1/admin/governance");
@@ -173,6 +197,17 @@ export function createAdminApiClient({
     },
     quota(input: { scopeId: string; scopeType: "user" | "organization" }) {
       return cloudPost<{ quota: StorageQuota }>("/v1/admin/quotas/get", input);
+    },
+    cloudModelUsage() {
+      return cloudGet<CloudModelUsage>("/v1/admin/model-usage");
+    },
+    cloudModelUsageForUser(subject: string) {
+      return cloudPost<CloudModelUsage>("/v1/admin/model-usage/user", { subject });
+    },
+    setCloudModelQuota(input: { day: string; subject: string; expectedRevision: number; limitTokens: number; reason: string }) {
+      return cloudPost<{ today: CloudModelUsageToday }>("/v1/admin/model-usage/set", {
+        ...input, idempotencyKey: idempotencyKey("cloud-model-quota")
+      });
     },
     removeRetrievalSource(input: { expectedRevision: number; reason: string; sourceId: string }) {
       return cloudPost<{ removed: true; sourceId: string }>("/v1/admin/retrieval-sources/remove", {

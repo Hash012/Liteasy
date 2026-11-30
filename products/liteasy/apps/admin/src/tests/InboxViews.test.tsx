@@ -1,0 +1,52 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import type { AdminApiClient } from "../api";
+import { InboxFeedbackView, InboxNoticesView } from "../InboxViews";
+import type { AdminInboxNotice, InboxNoticeDraft } from "../types";
+
+test("saves a custom tag and multiple recipients and confirms publish separately", async () => {
+  let saved: AdminInboxNotice | undefined;
+  const saveInboxDraft = vi.fn(async ({ expectedRevision, ...input }: InboxNoticeDraft) => {
+    saved = { ...input, createdAt: "2026-11-30T00:00:00Z", publishedAt: null, revision: expectedRevision + 1, status: "draft" };
+    return { notice: saved };
+  });
+  const changeInboxNotice = vi.fn(async () => ({ notice: saved }));
+  const api = {
+    inboxNotices: vi.fn(async () => ({ items: saved ? [saved] : [], next: null })), saveInboxDraft, changeInboxNotice
+  } as unknown as AdminApiClient;
+  render(<InboxNoticesView api={api} onReauthenticate={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText(/通知标题/), { target: { value: "版本已上线" } });
+  fireEvent.change(screen.getByLabelText(/通知标签/), { target: { value: "抢先体验" } });
+  fireEvent.change(screen.getByLabelText(/通知正文/), { target: { value: "包含新的功能" } });
+  fireEvent.click(screen.getByRole("radio", { name: "指定用户" }));
+  fireEvent.change(screen.getByLabelText(/收件人账号 ID/), { target: { value: "user-one\nuser-two, user-one" } });
+  fireEvent.click(screen.getByRole("button", { name: "预览草稿" }));
+  const preview = screen.getByRole("dialog", { name: "通知预览" });
+  expect(within(preview).getByText("发送对象：指定用户（2 人）")).toBeVisible();
+  expect(saveInboxDraft).not.toHaveBeenCalled();
+  fireEvent.click(within(preview).getByRole("button", { name: "关闭" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
+  fireEvent.click(await screen.findByRole("button", { name: "发布" }));
+  const confirmation = screen.getByRole("dialog", { name: "确认发布通知" });
+  expect(within(confirmation).getByText("user-one、user-two")).toBeVisible();
+  expect(changeInboxNotice).not.toHaveBeenCalled();
+  fireEvent.click(within(confirmation).getByRole("button", { name: "确认发布" }));
+  await waitFor(() => expect(changeInboxNotice).toHaveBeenCalledWith("publish", { expectedRevision: 1, id: saved?.id }));
+  expect(saveInboxDraft).toHaveBeenCalledWith(expect.objectContaining({ audience: "selected", tag: "抢先体验", recipients: ["user-one", "user-two"], body: "包含新的功能" }));
+});
+
+test("processes user feedback with an internal note and switches status filters", async () => {
+  const item = { id: "feedback-id", title: "用户建议", body: "描述问题", subjectId: "subject-1", createdAt: "2026-11-30T00:00:00Z", note: "", status: "pending", resolutionAt: null };
+  const inboxFeedback = vi.fn(async (status) => ({ items: status === "pending" ? [item] : [], next: null }));
+  const resolveInboxFeedback = vi.fn(async () => ({ feedback: item }));
+  const api = { inboxFeedback, resolveInboxFeedback } as unknown as AdminApiClient;
+  render(<InboxFeedbackView api={api} onReauthenticate={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: item.title }));
+  expect(screen.getByText(item.body)).toBeVisible();
+  fireEvent.change(screen.getByLabelText(/内部处理备注/), { target: { value: "已确认" } });
+  fireEvent.click(screen.getByRole("button", { name: "标记为已处理" }));
+  expect(await screen.findByText("反馈已标记为已处理。")).toBeVisible();
+  expect(resolveInboxFeedback).toHaveBeenCalledWith({ id: item.id, note: "已确认" });
+  fireEvent.click(screen.getByRole("tab", { name: "已处理" }));
+  await waitFor(() => expect(inboxFeedback).toHaveBeenLastCalledWith("resolved", null, expect.any(AbortSignal)));
+});
