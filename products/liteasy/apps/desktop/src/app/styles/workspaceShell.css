@@ -163,7 +163,8 @@
 .workspace-frame .pane.left:not(.assistant-only-pane) { background: var(--bg-sidebar); }
 .workspace-frame .assistant-only-pane { background: var(--bg-panel-secondary); }
 .workspace-frame .activity-button { color: var(--text-secondary); border-radius: 6px; }
-.workspace-frame .activity-button.active { background: var(--bg-selected-accent); color: var(--accent-primary); }
+.activity-unread-badge { position: absolute; top: 2px; right: 1px; min-width: 14px; max-width: 24px; padding: 0 3px; border-radius: 8px; background: var(--status-danger, #b42318); color: #fff; font-size: 9px; line-height: 14px; text-align: center; pointer-events: none; }
+.workspace-frame .activity-bar .activity-button.active { background: var(--bg-selected-accent); color: var(--accent-primary); }
 .workspace-frame .activity-button.active::before { content: ""; position: absolute; left: -6px; top: 11px; bottom: 11px; width: 3px; border-radius: 4px; background: var(--accent-primary); pointer-events: none; }
 .workspace-frame .shell-ai-button:hover:not(:disabled) { box-shadow: 0 0 0 3px var(--ai-focus-ring); }
 .reader-ai-action.fui-Button { color: var(--ai-accent); background: var(--ai-surface-subtle); border: 1px solid var(--ai-border-subtle); border-radius: 6px; font-weight: 600; }

@@ -11,6 +11,7 @@ import {
 } from "@fluentui/react-components";
 import {
   BookRegular,
+  MailRegular,
   ChevronDownRegular,
   CheckmarkRegular,
   MoreHorizontalRegular,
@@ -67,6 +68,8 @@ function getDockItemIcon(itemId: DockItemId) {
       return <PeopleRegular />;
     case "profile":
       return <PersonRegular />;
+    case "inbox":
+      return <MailRegular />;
     case "settings":
       return <SettingsRegular />;
     case "assistant":
@@ -177,21 +180,33 @@ export function DockRegion({
   function measureOverflow() {
     const strip = tabStrip.current;
     const row = strip?.parentElement;
-    if (!strip || !row || row.clientWidth === 0) return;
+    if (!strip || !row) return;
+    const availableWidth = row.clientWidth - 10;
+    if (availableWidth <= 0) return;
     const actions = row.querySelector<HTMLElement>(".dock-region-actions");
     const overflow = row.querySelector<HTMLElement>("[data-tab-overflow]");
     const overflowWidth = overflow?.getBoundingClientRect().width ?? 0;
     const utilityWidth = (actions?.getBoundingClientRect().width ?? 0) - overflowWidth + Math.max(44, overflowWidth);
     const font = getComputedStyle(strip.querySelector(".dock-tab") ?? strip);
-    const measure = document.createElement("span");
-    measure.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;pointer-events:none";
-    measure.style.font = font.font;
-    row.appendChild(measure);
     const entries = [...layout.itemIds.map(id => ({ id, title: itemTitles[id] ?? dockItemRegistry[id].title })), ...dynamicTabs];
     const ratio = Math.max(1, parseFloat(font.fontSize) / 13 || 1);
-    const tabs = entries.map(tab => { measure.textContent = tab.title; return { id: tab.id, preferredWidth: Math.min(320 * ratio, measure.getBoundingClientRect().width + 64), minimumWidth: (tab.id === selectedTabId ? 120 : 88) * ratio }; });
+    const measure = document.createElement("span");
+    measure.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;pointer-events:none;display:flex;width:max-content";
+    measure.style.font = font.font;
+    const widths = entries.map((tab) => {
+      const title = document.createElement("span");
+      title.textContent = tab.title;
+      measure.appendChild(title);
+      return title;
+    });
+    row.appendChild(measure);
+    const tabs = entries.map((tab, index) => ({
+      id: tab.id,
+      preferredWidth: Math.min(320 * ratio, widths[index].getBoundingClientRect().width + 64),
+      minimumWidth: (tab.id === selectedTabId ? 120 : 88) * ratio,
+    }));
     measure.remove();
-    const budget = layoutTabs({ availableWidth: row.clientWidth - 10, utilityWidth, tabs, activeId: selectedTabId ?? undefined });
+    const budget = layoutTabs({ availableWidth, utilityWidth, tabs, activeId: selectedTabId ?? undefined });
     setTabBudget(previous => JSON.stringify(previous) === JSON.stringify(budget) ? previous : budget);
   }
   function revealTab(tab: HTMLElement | null) {

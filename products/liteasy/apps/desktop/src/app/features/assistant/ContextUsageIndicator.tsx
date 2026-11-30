@@ -1,8 +1,9 @@
 import { Tooltip } from "@fluentui/react-components";
+import { defaultAgentContextLimit } from "../context/modelContextBudget";
 import type { AgentContextUsage } from "./assistant.types";
 
 export function ContextUsageIndicator({ usage }: { usage: AgentContextUsage }) {
-  const maximum = Math.max(1, Math.floor(Number.isFinite(usage.maxTokens) ? usage.maxTokens : 32768));
+  const maximum = Math.max(1, Math.floor(Number.isFinite(usage.maxTokens) ? usage.maxTokens : defaultAgentContextLimit));
   const used = Math.max(0, Math.ceil(Number.isFinite(usage.usedTokens) ? usage.usedTokens : 0));
   const percentage = Math.round(used / maximum * 100);
   const ratioLabel = used > 0 && percentage === 0 ? "<1" : String(percentage);

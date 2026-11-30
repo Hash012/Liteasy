@@ -1058,14 +1058,14 @@ test("uses the cloud audit endpoint after http model generation", async () => {
   expect(requests[0].url).toBe("https://liteasy.example.com/model-proxy/v1/model/audit");
   expect(JSON.parse(requests[0].body)).toMatchObject({
     answer: "真实模型回答",
-    model: "gpt-6.1-terra",
+    model: "liteasy-cloud",
     provider: "openai",
     question: "总结这篇论文的核心方法",
     source: "cloud_proxy"
   });
 });
 
-test("uses the DeepSeek default model for assistant generation when provider is deepseek", async () => {
+test("does not send model routing settings with a cloud assistant request", async () => {
   const store = createSettingsStore();
   const requests: Array<{ body: string; url: string }> = [];
   store.apply({
@@ -1121,11 +1121,7 @@ test("uses the DeepSeek default model for assistant generation when provider is 
   });
 
   expect(requests[0].url).toBe("https://liteasy.example.com/model-proxy/v1/model/generate");
-  expect(JSON.parse(requests[0].body)).toMatchObject({
-    model: "deepseek-v4-flash",
-    provider: "deepseek",
-    source: "cloud_proxy"
-  });
+  expect(JSON.parse(requests[0].body)).toEqual({ prompt: expect.stringContaining("总结这篇论文的核心方法") });
 });
 
 test("injects agent core context into qa generation prompts", async () => {
@@ -2317,9 +2313,7 @@ test("parses thin-reading structured output from a live model request", async ()
       }),
       strict: true
     },
-    provider: "openai",
-    requireLive: true,
-    source: "cloud_proxy"
+    prompt: expect.any(String)
   });
   expect(result.thinReading?.rootSeed).toMatchObject({
     evidence: {
@@ -2564,12 +2558,7 @@ test("runs thin-reading through the DeepSeek provider without downgrading to moc
     }
   });
 
-  expect(JSON.parse(requests[0].body)).toMatchObject({
-    model: "deepseek-v4-flash",
-    provider: "deepseek",
-    requireLive: true,
-    source: "cloud_proxy"
-  });
+  expect(JSON.parse(requests[0].body)).toEqual({ prompt: expect.any(String), outputFormat: expect.any(Object) });
   expect(result.executionTrace).toMatchObject({
     backend: "dev_cloud",
     mode: "live",
@@ -4219,7 +4208,7 @@ test("accepts a DeepSeek mechanism anchor without entering structured-output rep
           status: 200
         };
       }
-      expect(body).toMatchObject({ model: "deepseek-v4-flash", provider: "deepseek" });
+      expect(body).toEqual({ prompt: expect.any(String), outputFormat: expect.any(Object) });
       prompts.push(String(body.prompt));
       if (body.outputFormat?.schema) {
         outputSchemas.push(body.outputFormat.schema);

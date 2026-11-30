@@ -58,7 +58,8 @@ async function defaultTransport(
 ): Promise<ModelTransportResponse> {
   return accountAuthenticatedFetch(request.url, {
     headers: request.headers,
-    method: request.method
+    method: request.method,
+    redirect: "error"
   });
 }
 

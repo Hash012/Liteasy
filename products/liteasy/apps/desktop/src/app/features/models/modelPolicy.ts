@@ -2,12 +2,14 @@ import type { SettingsState } from "../settings/settings.types";
 import type { ModelPolicy } from "./modelGateway";
 import { getDirectModelConfig, isDirectModelMode } from "./modelProviders";
 
+export const cloudModelLabel = "云端模型";
+
 export function getActiveModelProvider(settings: SettingsState) {
   return isDirectModelMode(settings) ? getDirectModelConfig(settings).provider : settings["models.default_provider"];
 }
 
 export function getModelForSettings(settings: SettingsState) {
-  return isDirectModelMode(settings) ? getDirectModelConfig(settings).model : getDefaultModelForProvider(settings["models.default_provider"]);
+  return isDirectModelMode(settings) ? getDirectModelConfig(settings).model : "liteasy-cloud";
 }
 
 export function getActiveModelEndpoint(settings: SettingsState) {

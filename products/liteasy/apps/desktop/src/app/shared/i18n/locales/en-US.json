@@ -232,6 +232,8 @@
   "shell.notes": "Notes",
   "shell.helpTooltip": "Help · F1",
   "shell.help": "Help",
+  "shell.inbox": "Inbox",
+  "shell.inboxUnread": "Unread notices: {{count}}",
   "commands.globalSearch.title": "Search workspace",
   "commands.globalSearch.description": "Search papers, document text, notes, annotations, and artifacts in the current workspace.",
   "commands.openFile.title": "Open an original PDF / EPUB",

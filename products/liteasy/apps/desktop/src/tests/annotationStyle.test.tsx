@@ -34,7 +34,7 @@ test("learns only manual bodies, excluding AI output, reviews, duplicate notes a
   const learned = await learnAnnotationStyle({ samples: result.samples, settings: settings(), transport, signal: new AbortController().signal });
   expect(learned).toBe(snapshot.text);
   const request = JSON.parse(transport.mock.calls[0][0].body);
-  expect(request.requireLive).toBe(true);
+  expect(Object.keys(request)).toEqual(["prompt"]);
   expect(request.prompt).toContain("边界是什么？");
   expect(request.prompt).not.toContain("AI review should never be learned");
 });

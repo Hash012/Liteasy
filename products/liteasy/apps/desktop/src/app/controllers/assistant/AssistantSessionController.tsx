@@ -18,6 +18,7 @@ import { registerQuickAskTransfer } from "../../features/pdf/quickAskTransfer";
 import { getAccountSessionGeneration } from "../../features/account/accountSessionStorage";
 import { assistantContentRevision, hasAssistantContent, type AssistantView } from "../../features/assistant/assistantView";
 import { liteasyPath } from "../../features/resource-filesystem/liteasyPath";
+import { agentContextLimit } from "../../features/context/modelContextBudget";
 import { redactDiagnostic } from "../../features/context/objectContext";
 import { isTauri } from "@tauri-apps/api/core";
 import { AssistantPane, AssistantTranscript } from "../../features/assistant/AssistantPane";
@@ -2875,7 +2876,7 @@ export function AssistantSessionController({
         contextUsage={contextUsage ?? (embeddedUsage?.sessionId === activeSessionId ? embeddedUsage.usage : undefined) ?? [...assistantState.messages].reverse()
           .find((message) => message.agentActivity?.contextUsage)?.agentActivity?.contextUsage ?? {
             usedTokens: 0,
-            maxTokens: Number(settingsStoreRef.current.getState()["assistant.context_window"]) || 32768,
+            maxTokens: agentContextLimit(settingsStoreRef.current.getState()["assistant.context_window"]),
             estimated: true
           }}
         contextScopeId={`${objectWorkbench?.scopeId ?? "local"}:${activeSessionId}`}

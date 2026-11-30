@@ -1,6 +1,7 @@
 import {
   createBearerModelTransport,
-  createHttpModelClient
+  createHttpModelClient,
+  type ModelTransportRequest
 } from "../app/features/models/modelHttpClient";
 
 test("adds the current Liteasy access token to model requests", async () => {
@@ -73,13 +74,13 @@ test("allows an anonymous request only when local development explicitly opts in
   );
 });
 
-test("posts a typed model request to the backend endpoint", async () => {
-  const requests: Array<{ body: string; url: string }> = [];
+test("posts only model input and a request id to the cloud endpoint", async () => {
+  const requests: ModelTransportRequest[] = [];
   const client = createHttpModelClient({
     endpoint: "https://liteasy.example.com/model-proxy",
     source: "cloud_proxy",
     transport: async (request) => {
-      requests.push({ body: request.body, url: request.url });
+      requests.push(request);
 
       return {
         json: async () => ({
@@ -112,17 +113,10 @@ test("posts a typed model request to the backend endpoint", async () => {
       source: "cloud_proxy"
     }
   });
-  expect(requests).toEqual([
-    {
-      body: JSON.stringify({
-        model: "gpt-6.1-terra",
-        prompt: "Explain BERT",
-        provider: "openai",
-        source: "cloud_proxy"
-      }),
-      url: "https://liteasy.example.com/model-proxy/v1/model/generate"
-    }
-  ]);
+  expect(requests).toHaveLength(1);
+  expect(JSON.parse(requests[0].body)).toEqual({ prompt: "Explain BERT" });
+  expect(requests[0].headers["X-Idempotency-Key"]).toMatch(/^[a-f0-9-]{36}$/);
+  expect(requests[0].url).toBe("https://liteasy.example.com/model-proxy/v1/model/generate");
 });
 
 test("forwards an artifact's structured output contract to the backend", async () => {

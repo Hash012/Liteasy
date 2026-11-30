@@ -11,7 +11,7 @@ test("AI guide uses real PDF geometry, persists, and shares clickable dashed exp
   await page.route("**/manual-preview/das24a.pdf", (route) => route.fulfill({ body: pdf, contentType: "application/pdf" }));
   await page.route("**/literature-guide-model", async (route) => {
     const request = route.request().postDataJSON(); prompts.push(request.prompt);
-    expect(request.requireLive).toBe(true);
+    expect(Object.keys(request).sort()).toEqual(["outputFormat", "prompt"]);
     expect(request.outputFormat.name).toBe("liteasy_literature_guide");
     await route.fulfill({ json: { answer: JSON.stringify({ level: "balanced", items: [
       { page: 1, quote: "WiWi tail", category: "insight", title: "字形与间距", explanation: "字形的实际边界与字距不同，定位时需要同时考虑两者。" }

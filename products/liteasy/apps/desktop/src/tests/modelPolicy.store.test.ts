@@ -46,13 +46,13 @@ test("rejects non-HTTPS remote release endpoints", () => {
 });
 
 
-test("cloud generation and policy share the approved model default and explicit deployment override", () => {
+test("cloud generation and policy use an opaque model id independent of deployment names", () => {
   vi.stubEnv("VITE_LITEASY_OPENAI_MODEL", "");
   const settings = createSettingsStore().getState();
   expect(getDefaultModelForProvider("openai")).toBe("gpt-6.1-terra");
-  expect(getModelForSettings(settings)).toBe("gpt-6.1-terra");
-  expect(getModelPolicyFromSettings(settings).allowedModels).toEqual(["gpt-6.1-terra"]);
+  expect(getModelForSettings(settings)).toBe("liteasy-cloud");
+  expect(getModelPolicyFromSettings(settings).allowedModels).toEqual(["liteasy-cloud"]);
   vi.stubEnv("VITE_LITEASY_OPENAI_MODEL", "deployment-approved-model");
-  expect(getModelForSettings(settings)).toBe("deployment-approved-model");
-  expect(getModelPolicyFromSettings(settings).allowedModels).toEqual(["deployment-approved-model"]);
+  expect(getModelForSettings(settings)).toBe("liteasy-cloud");
+  expect(getModelPolicyFromSettings(settings).allowedModels).toEqual(["liteasy-cloud"]);
 });

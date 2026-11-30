@@ -232,6 +232,8 @@
   "shell.notes": "笔记",
   "shell.helpTooltip": "帮助 · F1",
   "shell.help": "帮助",
+  "shell.inbox": "站内信",
+  "shell.inboxUnread": "{{count}} 条未读通知",
   "commands.globalSearch.title": "搜索工作区",
   "commands.globalSearch.description": "检索当前工作区的文献、正文、笔记、批注和产物。",
   "commands.openFile.title": "打开 PDF / EPUB 原文件",

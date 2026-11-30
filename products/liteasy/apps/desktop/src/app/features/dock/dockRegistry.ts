@@ -47,6 +47,7 @@ const coreDockItems: Record<CoreDockItemId, DockItemDescriptor> = {
     preferredRegion: "main",
     title: "个人中心",
   },
+  inbox: { allowedRegions: sideToolRegions, id: "inbox", preferredRegion: "main", title: "站内信" },
   settings: {
     allowedRegions: sideToolRegions,
     id: "settings",

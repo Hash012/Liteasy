@@ -3,7 +3,7 @@ import { isUiLanguagePreference, type UiLanguagePreference } from "../../shared/
 import { readUiLanguagePreference, notifyUiLanguagePreference, persistUiLanguagePreference } from "./uiLanguagePreference";
 import { languageFontKeys, normalizeLanguageFont } from "./typography";
 import { getRecoveryRuntime } from "../local-recovery/runtimeProfile";
-import { agentContextLimit } from "../context/modelContextBudget";
+import { defaultAgentContextLimit, findAgentContextLimitOption } from "../context/modelContextBudget";
 import { defaultReadingFontFamily, normalizeReadingFontFamily } from "./readingFonts";
 import type { SettingsState, UpdateSettingCommand } from "./settings.types";
 import { normalizeDisplayScale, normalizePdfPreviewScale, normalizeViewFontSize } from "./viewSettings";
@@ -168,7 +168,7 @@ export function createSettingsStore(runtimeEnv: DesktopRuntimeEnv = import.meta.
     "profile.local_enabled": loadLocalSetting("profile.local_enabled"),
     "assistant.default_output_mode": "mindmap",
     "assistant.language": "zh-CN",
-    "assistant.context_window": "32768",
+    "assistant.context_window": String(defaultAgentContextLimit),
     "import.processing_policy": "on-open",
     "import.ocr_language": "eng",
     "thin_reading.intuecho_endpoint": forumEndpoint,
@@ -205,7 +205,7 @@ export function createSettingsStore(runtimeEnv: DesktopRuntimeEnv = import.meta.
     ...loadPersistedViewSettings()
   };
 
-  state["assistant.context_window"] = String(agentContextLimit(state["assistant.context_window"]));
+  state["assistant.context_window"] = String(findAgentContextLimitOption(state["assistant.context_window"]) ?? defaultAgentContextLimit);
 
   let quickAskScope: QuickAskPresetRepository | undefined;
   return {
@@ -226,9 +226,8 @@ export function createSettingsStore(runtimeEnv: DesktopRuntimeEnv = import.meta.
       if (command.target.startsWith("ai.prompts.") && (typeof command.value !== "string" || command.value.length > generationPromptLimit)) {
         throw new Error("系统提示词最多 4,000 字符。");
       }
-      if (command.target === "assistant.context_window" &&
-        (!Number.isInteger(Number(command.value)) || Number(command.value) < 4096 || Number(command.value) > 262144)) {
-        throw new Error("上下文上限应为 4096 至 262144 之间的整数。");
+      if (command.target === "assistant.context_window" && findAgentContextLimitOption(command.value) === undefined) {
+        throw new Error("请选择预设的 Agent 上下文上限。");
       }
       if (command.target === "import.processing_policy" && !["on-open", "on-import", "manual"].includes(String(command.value))) throw new Error("请选择有效的后台解析时机。");
       if (command.target === "view.list_density" && !["compact", "comfortable"].includes(String(command.value))) throw new Error("invalid_list_density");

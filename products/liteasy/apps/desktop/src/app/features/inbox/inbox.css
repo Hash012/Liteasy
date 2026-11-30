@@ -1,0 +1,12 @@
+.inbox-panel { padding: 12px; height: 100%; overflow: auto; color: var(--text-primary); }
+.inbox-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.inbox-list { list-style: none; margin: 8px 0; padding: 0; }
+.inbox-list > li { border-bottom: 1px solid var(--border-subtle); }
+.inbox-panel .inbox-notice { width: 100%; display: flex; justify-content: start; gap: 8px; flex-wrap: wrap; text-align: start; padding: 8px; }
+.inbox-item-title { overflow-wrap: anywhere; }
+.inbox-panel time { color: var(--text-secondary); font-size: 0.85em; }
+.inbox-body { padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+.inbox-compose { display: grid; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--border-subtle); }
+.inbox-feedback { padding: 8px; overflow-wrap: anywhere; }
+.inbox-feedback summary { cursor: pointer; }
+.inbox-empty { padding: 16px; text-align: center; }

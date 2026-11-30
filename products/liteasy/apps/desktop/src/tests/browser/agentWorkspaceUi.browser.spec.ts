@@ -61,7 +61,7 @@ test("finds a note by a partial name, saves through real Agent tools, and presen
   expect(prompts).toHaveLength(5);
   expect(prompts[0]).not.toContain("Cicada 使用乐观并发控制");
   expect(prompts[3]).toContain("Cicada 使用乐观并发控制");
-  await expect(page.getByRole("meter", { name: "上下文占用" })).toHaveAttribute("aria-valuemax", "32768");
+  await expect(page.getByRole("meter", { name: "上下文占用" })).toHaveAttribute("aria-valuemax", "258000");
   const activity = page.getByRole("button", { name: "查看 Agent 执行过程" });
   await expect(activity).toHaveAttribute("aria-expanded", "false");
   await activity.click();

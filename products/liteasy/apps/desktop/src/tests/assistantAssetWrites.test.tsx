@@ -26,11 +26,12 @@ test("opens a saved asset from its actual write receipt", async () => {
   expect(open).toHaveBeenCalledWith(receipt.asset.path);
 });
 
-test("keeps existing custom context limits selectable and saves a new budget", async () => {
+test("offers only the four context limit presets and defaults to 258,000 tokens", async () => {
   const update = vi.fn();
   render(<AgentSettingsPanel settings={{ "assistant.context_window": "48000" }} onUpdateSetting={update} />);
-  expect(screen.getByRole("combobox", { name: "Agent 上下文上限" })).toHaveTextContent("48,000 tokens");
+  expect(screen.getByRole("combobox", { name: "Agent 上下文上限" })).toHaveTextContent("258,000 tokens");
   await userEvent.click(screen.getByRole("combobox", { name: "Agent 上下文上限" }));
-  await userEvent.click(screen.getByRole("option", { name: "65,536 tokens" }));
-  expect(update).toHaveBeenCalledWith({ intent: "update_setting", target: "assistant.context_window", value: "65536" });
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["65,536 tokens", "127,000 tokens", "258,000 tokens", "372,000 tokens"]);
+  await userEvent.click(screen.getByRole("option", { name: "372,000 tokens" }));
+  expect(update).toHaveBeenCalledWith({ intent: "update_setting", target: "assistant.context_window", value: "372000" });
 });

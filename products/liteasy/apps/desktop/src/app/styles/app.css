@@ -5332,6 +5332,12 @@ button.pdf-overlay-mark:focus-visible {
   color: var(--text-selected);
 }
 
+.activity-bar .reader-layout-controls .reader-layout-button.active {
+  border-color: var(--border-default);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
 .settings-panel {
   display: flex;
   flex-direction: column;

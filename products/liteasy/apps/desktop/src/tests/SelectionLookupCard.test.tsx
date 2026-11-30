@@ -44,7 +44,7 @@ test("the real model gateway receives only a brief explanation prompt and the se
   expect(body.prompt).toContain('待解释的词："regularization"');
   expect(body.prompt).not.toContain("PRIVATE_");
   expect(body.prompt.length).toBeLessThan(500);
-  expect(Object.keys(body).sort()).toEqual(["model", "prompt", "provider", "requireLive", "source"]);
+  expect(Object.keys(body)).toEqual(["prompt"]);
 });
 
 test("organization selection lookup does not call AI or a dictionary without an external-use policy", async () => {

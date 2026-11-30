@@ -5,6 +5,7 @@ import type {
   ArtifactType
 } from "../artifacts/artifact.types";
 import { presentArtifactFailure } from "../artifacts/artifactFailurePresentation";
+import { identifyCloudModelError } from "../models/cloudModelErrors";
 import type { JsonSchema } from "../skills/actionRegistry";
 
 export type AgentErrorCategory =
@@ -236,9 +237,18 @@ export function createAgentErrorEnvelope(input: {
 }): AgentErrorEnvelope {
   const normalized = input.message.toLowerCase();
   const diagnosticsRef = extractDiagnosticsRef(input.message);
+  const cloudError = identifyCloudModelError(input.message);
   let error: AgentRuntimeError;
 
-  if (/401|unauthorized|api key|invalid_session|登录会话|请先登录/.test(normalized)) {
+  if (cloudError) {
+    error = {
+      category: cloudError.code === "model_account_ineligible" ? "authentication" : "model",
+      code: input.code ?? cloudError.code.toUpperCase(),
+      recoveryActions: recoveryFromText(input.recovery) ?? [],
+      retryable: cloudError.retryable,
+      userImpact: cloudError.message
+    };
+  } else if (/401|unauthorized|api key|invalid_session|登录会话|请先登录/.test(normalized)) {
     error = {
       category: "authentication",
       code: input.code ?? "AUTHENTICATION_REQUIRED",

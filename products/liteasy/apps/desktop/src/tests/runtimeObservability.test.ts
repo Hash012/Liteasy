@@ -140,3 +140,18 @@ test("classifies raw runtime failures into stable safe envelopes", () => {
     ok: false
   });
 });
+
+test("shows the Beijing reset after cloud quota exhaustion rather than a generic rate-limit retry", () => {
+  expect(createAgentErrorEnvelope({
+    message: "模型服务请求失败（cloud_proxy 429）：今日云端模型额度已用完，将在北京时间 00:00 重置。（trace_quota-1）"
+  })).toEqual({
+    error: expect.objectContaining({
+      category: "model",
+      code: "MODEL_QUOTA_EXHAUSTED",
+      diagnosticsRef: "trace_quota-1",
+      retryable: false,
+      userImpact: "今日云端模型额度已用完，将在北京时间 00:00 重置。"
+    }),
+    ok: false
+  });
+});

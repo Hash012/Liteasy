@@ -1,5 +1,50 @@
 import { expect, test } from "@playwright/test";
 
+test("activity bar follows the focused panel across open regions", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto("/");
+
+  const nav = page.getByRole("navigation", { name: "左边栏导航" });
+  const settings = nav.getByRole("button", { name: "设置", exact: true });
+  const library = nav.getByRole("button", { name: "文献库", exact: true });
+  const agent = nav.getByRole("button", { name: "Agent", exact: true });
+  const help = nav.getByRole("button", { name: "帮助", exact: true });
+  const main = page.locator('[data-region="main"]');
+  const left = page.locator('[data-region="left"]');
+  const composer = page.getByPlaceholder("输入你的问题或命令");
+
+  await settings.click();
+  await expect(nav.locator(".activity-button.active")).toHaveCount(1);
+  await expect(settings).toHaveAttribute("aria-pressed", "true");
+  const selectedColor = await settings.evaluate((button) => getComputedStyle(button).color);
+  await expect(library).not.toHaveCSS("color", selectedColor);
+  await expect(nav.getByRole("button", { name: "折叠左侧栏", exact: true })).not.toHaveCSS("color", selectedColor);
+
+  await library.click();
+  await expect(library).toHaveAttribute("aria-pressed", "true");
+  await expect(left.getByRole("tab", { name: "文献库", exact: true })).toBeVisible();
+  await expect(main.getByRole("tab", { name: "设置", exact: true })).toHaveAttribute("aria-selected", "true");
+
+  await agent.click();
+  await composer.fill("切换面板后保留草稿");
+  await expect(nav.locator(".activity-button.active")).toHaveCount(1);
+  await expect(agent).toHaveAttribute("aria-pressed", "true");
+
+  await help.click();
+  await expect(nav.locator(".activity-button.active")).toHaveCount(1);
+  await expect(help).toHaveAttribute("aria-pressed", "true");
+
+  await main.getByRole("tab", { name: "设置", exact: true }).click();
+  await expect(settings).toHaveAttribute("aria-pressed", "true");
+  await expect(help).toHaveAttribute("aria-pressed", "false");
+
+  await composer.click();
+  await expect(agent).toHaveAttribute("aria-pressed", "true");
+  await expect(composer).toHaveValue("切换面板后保留草稿");
+  await expect(nav.locator(".activity-button.active")).toHaveCount(1);
+});
+
 test("panel close controls hide whole groups and restore their existing pages", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.setViewportSize({ width: 1600, height: 1000 });

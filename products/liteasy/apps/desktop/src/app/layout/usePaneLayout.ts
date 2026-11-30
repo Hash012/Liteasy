@@ -49,6 +49,7 @@ export function usePaneLayout() {
 
   function setCollapsed(side: PaneSide, collapsed: boolean) {
     const current = preferenceRef.current;
+    if (current.collapsed[side] === collapsed) return;
     syncPreference({
       ...current,
       collapsed: {

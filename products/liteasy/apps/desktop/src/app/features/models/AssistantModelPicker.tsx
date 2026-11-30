@@ -3,7 +3,7 @@ import { Button, Input, Popover, PopoverSurface, PopoverTrigger, Spinner, Toolti
 import { CheckmarkRegular, ChevronDownRegular, SearchRegular } from "@fluentui/react-icons";
 import type { createSettingsStore } from "../settings/settings.store";
 import type { SettingsState } from "../settings/settings.types";
-import { getModelForSettings } from "./modelPolicy";
+import { cloudModelLabel, getModelForSettings } from "./modelPolicy";
 import { directModelNeedsKey, getDirectModelConfig, getModelProvider, isDirectModelMode } from "./modelProviders";
 import { hasDirectModelKey } from "./directModelTransport";
 import { directModelSettingCommands, loadVerifiedModelProfiles, modelProfileId, type VerifiedModelProfile } from "./verifiedModelProfiles";
@@ -23,10 +23,21 @@ export function AssistantModelPicker({ settingsStore, onSettingsChanged, disable
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const settings = settingsStore.getState();
-  const currentModel = getModelForSettings(settings);
+  const direct = isDirectModelMode(settings);
+  const currentModel = direct ? getModelForSettings(settings) : cloudModelLabel;
   let activeId = "";
   try { if (isDirectModelMode(settings)) activeId = modelProfileId(getDirectModelConfig(settings)); } catch { /* Settings may still be incomplete. */ }
   const available = profiles.filter(({ config }) => [config.model, getModelProvider(config.provider).label, config.endpoint].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  function applySelection() {
+    onSettingsChanged?.({ ...settingsStore.getState() });
+    changed((value) => value + 1);
+    setOpen(false);
+  }
+  function selectCloud() {
+    if (locked.current || switching) return;
+    settingsStore.apply({ intent: "update_setting", target: "models.connection_mode", value: "cloud" });
+    applySelection();
+  }
   async function select(profile: VerifiedModelProfile) {
     if (locked.current || switching) return;
     setSwitching(true); setError("");
@@ -37,8 +48,7 @@ export function AssistantModelPicker({ settingsStore, onSettingsChanged, disable
         refresh(); throw new Error("此模型的连接已变更，请在设置 → AI 接入中重新保存并测试。");
       }
       for (const command of directModelSettingCommands(profile.config)) settingsStore.apply(command);
-      onSettingsChanged?.({ ...settingsStore.getState() });
-      changed((value) => value + 1); setOpen(false);
+      applySelection();
     } catch (cause) { if (mounted.current) setError(cause instanceof Error ? cause.message : "模型切换失败。"); }
     finally { if (mounted.current) setSwitching(false); }
   }
@@ -55,8 +65,13 @@ export function AssistantModelPicker({ settingsStore, onSettingsChanged, disable
     </PopoverTrigger>
     <PopoverSurface aria-label="选择对话模型" className="assistant-model-popover">
       <strong>选择模型</strong>
+      <div className="assistant-model-options" role="group" aria-label="云端模型">
+        <Button appearance={direct ? "subtle" : "secondary"} disabled={switching || disabled} aria-pressed={!direct}
+          icon={direct ? undefined : <CheckmarkRegular />} onClick={selectCloud}>{cloudModelLabel}</Button>
+      </div>
+      <strong>自设 API</strong>
       <Input aria-label="搜索可用模型" placeholder="搜索模型或服务商" contentBefore={<SearchRegular />} value={query} onChange={(_, data) => setQuery(data.value)} />
-      {loading ? <Spinner size="tiny" label="正在读取已验证模型…" /> : <div className="assistant-model-options" role="group" aria-label="已验证模型">
+      {loading ? <Spinner size="tiny" label="正在读取已验证模型…" /> : <div className="assistant-model-options" role="group" aria-label="自设 API">
         {available.map((profile) => <Button key={profile.id} appearance={activeId === profile.id ? "secondary" : "subtle"}
           disabled={switching || disabled} aria-pressed={activeId === profile.id} onClick={() => void select(profile)}
           icon={activeId === profile.id ? <CheckmarkRegular /> : undefined}>
@@ -66,7 +81,7 @@ export function AssistantModelPicker({ settingsStore, onSettingsChanged, disable
       </div>}
       {switching ? <Spinner size="tiny" label="正在切换模型…" /> : null}
       {error ? <p role="alert">{error}</p> : null}
-      <p className="assistant-model-hint">切换后用于下一次请求。仅列出测试成功且密钥可用的模型。</p>
+      <p className="assistant-model-hint">切换后用于下一次请求。自设 API 仅列出测试成功且凭据可用的模型。</p>
     </PopoverSurface>
   </Popover>;
 }

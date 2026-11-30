@@ -15,6 +15,7 @@ export type CoreDockItemId =
   | "artifact-library"
   | "organization"
   | "profile"
+  | "inbox"
   | "settings"
   | "assistant"
   | "help"

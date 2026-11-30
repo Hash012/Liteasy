@@ -1,0 +1,27 @@
+.cloud-model-usage {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 16px;
+}
+
+.cloud-model-usage > button {
+  justify-self: start;
+}
+
+.cloud-model-usage-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+}
+
+.cloud-model-usage-summary dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.cloud-model-usage-history {
+  overflow-x: auto;
+}

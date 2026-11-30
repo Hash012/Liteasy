@@ -212,18 +212,12 @@ describe("auditExecutionJournalTrace", () => {
       traceId: "trace-gateway-audit"
     });
 
-    expect(JSON.parse(requestBody)).toEqual(
-      expect.objectContaining({
-        model: "gpt-6.1-terra",
-        provider: "openai",
-        source: "cloud_proxy"
-      })
-    );
+    expect(JSON.parse(requestBody)).toEqual({ prompt: expect.any(String) });
     expect(JSON.parse(requestBody).prompt).toContain("不改写 journal 事实");
     expect(document.audit).toEqual(
       expect.objectContaining({
         generatedBy: "model",
-        model: "gpt-6.1-terra"
+        model: "liteasy-cloud"
       })
     );
   });

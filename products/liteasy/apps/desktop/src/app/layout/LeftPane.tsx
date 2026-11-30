@@ -44,7 +44,8 @@ import type {
   ArtifactExportHistoryStatus,
   ArtifactExportRecord
 } from "../features/artifacts/artifactExport.types";
-import type { LeftRailView } from "./useLeftRailNavigation";
+
+export type LeftRailView = "artifact-library" | "library" | "organization" | "profile" | "settings";
 
 export type LeftPaneProps = {
   spaceOperations?: SpaceOperationsView;
@@ -419,6 +420,7 @@ export function LeftPane({
             />
         ) : leftRailView === "settings" ? (
           <SettingsPane
+            accountSession={accountSession}
             navigationRequest={settingsNavigationRequest}
             localScope={contextScopeId ?? (accountScopeId ? `user:${accountScopeId}` : "local")}
             documentMetadataSyncMessage={documentMetadataSyncMessage}

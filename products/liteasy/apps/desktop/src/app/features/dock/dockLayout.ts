@@ -221,7 +221,8 @@ export function activateDockItem(
   regionId: DockRegionId,
   itemId: DockItemId,
 ): DockLayout {
-  if (!layout.regions[regionId]?.itemIds.includes(itemId)) {
+  const region = layout.regions[regionId];
+  if (!region || region.activeItemId === itemId || !region.itemIds.includes(itemId)) {
     return layout;
   }
 
@@ -230,7 +231,7 @@ export function activateDockItem(
     regions: {
       ...layout.regions,
       [regionId]: {
-        ...layout.regions[regionId],
+        ...region,
         activeItemId: itemId,
       },
     },

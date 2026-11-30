@@ -273,6 +273,8 @@ export interface MessageParameters {
   "shell.assistant.tooltip": { "shortcut": string | number };
   "shell.help": undefined;
   "shell.helpTooltip": undefined;
+  "shell.inbox": undefined;
+  "shell.inboxUnread": { "count": number };
   "shell.library": undefined;
   "shell.library.tooltip": { "shortcut": string | number };
   "shell.navigation": undefined;

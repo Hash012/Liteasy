@@ -1,4 +1,6 @@
 import { usePdfProcessingController } from "../controllers/usePdfProcessingController";
+import { useInboxController } from "../controllers/useInboxController";
+import { InboxPanel } from "../features/inbox/InboxPanel";
 import { usePickerReaderActivity } from "../controllers/useContextPickerCatalog";
 import { useResearchSkillsController } from "../controllers/useResearchSkillsController";
 import { ResearchSkillsContext } from "../features/research-skills/researchSkillsPort";
@@ -29,7 +31,6 @@ import { WorkflowInvocation, WorkflowRuns } from "../features/workflows/Workflow
 import { useExtensionWorkbenchController } from "../controllers/useExtensionWorkbenchController";
 import { ExtensionWorkbenchContext } from "../features/extensions/extensionWorkbenchContext";
 import { ExtensionLibrary, ExtensionViewHost } from "../features/extensions/ExtensionViews";
-import { AppsListRegular } from "@fluentui/react-icons";
 import { createWorkspacePageRestorer } from "../controllers/createWorkspacePageRestorer";
 import { WorkspacePageSwitcher } from "../features/workspace/WorkspacePageSwitcher";
 import type { WorkspacePageTarget } from "../features/workspace/pageHistory";
@@ -67,8 +68,6 @@ import { usePdfMetadataImportController } from "../controllers/usePdfMetadataImp
 import { extractPdfRecognitionEvidence } from "../features/import/pdfTextExtractor";
 import { createPortal } from "react-dom";
 import { createDockSurfaceHost, DockSurfaceSlot } from "../features/dock/DockSurfaceSlot";
-import { Button, Tooltip } from "@fluentui/react-components";
-import { WhiteboardRegular } from "@fluentui/react-icons";
 import { useObjectWorkbenchController } from "../controllers/useObjectWorkbenchController";
 import { useApplicationViewController } from "../controllers/useApplicationViewController";
 import { useWorkbenchNavigationController } from "../controllers/useWorkbenchNavigationController";
@@ -161,12 +160,11 @@ import { setMultimodalVisualizationPreference } from "../features/visualization/
 import { getAccountSessionGeneration, loadStoredAccountSession } from "../features/account/accountSessionStorage";
 import type { RecommendationTransport } from "../features/recommendations/recommendationClient";
 import type { DocumentMetadataTransport } from "../features/metadata/documentMetadataClient";
-import { useLeftRailNavigation, type LeftRailView } from "./useLeftRailNavigation";
 import type { OrganizationListTransport } from "../features/organization/organizationListClient";
 import type { OrganizationSummaryTransport } from "../features/organization/organizationSummaryClient";
 import type { OrganizationSharedLibraryManifestTransport } from "../features/organization/organizationSharedLibraryManifestClient";
-import { ActivityBar } from "./ActivityBar";
-import { LeftPane, type LeftPaneProps } from "./LeftPane";
+import { ActivityBar, type ActivityView } from "./ActivityBar";
+import { LeftPane, type LeftPaneProps, type LeftRailView } from "./LeftPane";
 import { AppDialogs } from "./AppDialogs";
 import { ReaderPane } from "./ReaderPane";
 import { AssistantSidebar } from "./AssistantSidebar";
@@ -225,7 +223,7 @@ import { canManageOrganizationLibrary } from "../features/organization/organizat
 import { useForumController } from "../features/forum/useForumController";
 import type { UIDslActionRef, UIDslDocument } from "../features/generative-ui/generativeUi.types";
 import { generateWorkbenchOverlayUIDslDocument } from "../features/generative-ui/uiDslGenerator";
-import { DockRegion, dockItemMimeType } from "../features/dock/DockRegion";
+import { DockRegion } from "../features/dock/DockRegion";
 import { useDockLayout } from "../features/dock/useDockLayout";
 import type { DockItemId, DockRegionId } from "../features/dock/dock.types";
 import { DockLayoutControls } from "./DockLayoutControls";
@@ -391,7 +389,8 @@ export function AppShell({
     shouldApplyLocalDevCloudDefaults(undefined, localDevCloudEnv);
   const effectiveModelTransport = useMemo(() => modelTransport ?? createBearerModelTransport({
     allowUnauthenticatedLocalDev: allowUnauthenticatedLocalDevModel,
-    getAccessToken: () => cloudAccessTokenRef.current
+    getAccessToken: () => cloudAccessTokenRef.current,
+    getAccountEndpoint: () => loadStoredAccountSession()?.endpoint
   }), [allowUnauthenticatedLocalDevModel, modelTransport]);
   const resolveIntuechoEndpoint = () =>
     settingsStoreRef.current.getState()["thin_reading.intuecho_endpoint"].trim() ||
@@ -471,7 +470,6 @@ export function AppShell({
     getSessionId: () => cloudAccessTokenRef.current ?? null,
     loadPdfSource: loadPaperPdfBytes, onProgress: setAnalysisHint
   });
-  const leftRail = useLeftRailNavigation();
   const stageImportedPaperIdentityRef = useRef<((input: {
     firstPageText: string;
     paper: Paper;
@@ -482,17 +480,7 @@ export function AppShell({
   }
 
   function openDockedLeftRailView(view: LeftRailView) {
-    if (view === "settings" || view === "profile" || view === "organization") {
-      workbenchNavigation.open(view);
-      return;
-    }
-    leftRail.setLeftRailView(view);
-    const regionId = dock.findItemRegion(view) ?? "left";
-    dock.openItem(view);
-    activateDockItem(regionId, view);
-    if (regionId !== "main") {
-      revealDockRegion(regionId);
-    }
+    workbenchNavigation.open(view);
   }
   const pdfProcessing = usePdfProcessingController(settingsStoreRef.current, workspaceStoreRef.current, setWorkspaceState);
   const workspaceActions = useWorkspaceActions({
@@ -850,6 +838,7 @@ export function AppShell({
     accountSession,
     loginDialogOpen
   } = cloudAccount.model;
+  const inbox = useInboxController(accountSession, cloudAccount.model.controlPlaneEndpoint);
   multimodalVisualizationCapabilityRef.current = cloudAccount.model.multimodalVisualization;
   updateMultimodalVisualizationCapabilityRef.current =
     cloudAccount.actions.setMultimodalVisualizationCapability;
@@ -2157,17 +2146,12 @@ export function AppShell({
         return next;
       });
     }
-    if (isLeftRailDockItem(itemId)) {
-      leftRail.setLeftRailView(itemId);
-    }
     dock.activateItem(regionId, itemId);
   }
 
   function moveDockItem(itemId: DockItemId, targetRegionId: DockRegionId) {
-    if (isLeftRailDockItem(itemId)) {
-      leftRail.setLeftRailView(itemId);
-    }
     dock.moveItem(itemId, targetRegionId);
+    workspaceShell.focusRegion(targetRegionId);
     if (itemId === "board") objectWorkbench.setVisible(true);
     if (targetRegionId === "main") {
       setActiveCenterArtifactId(null);
@@ -2256,6 +2240,8 @@ export function AppShell({
   }
 
   function renderDockItem(itemId: DockItemId, regionId: DockRegionId) {
+    if (itemId === "inbox") return <InboxPanel key={inbox.key} client={inbox.client}
+      visible={workbenchNavigation.isVisible("inbox")} onLogin={cloudAccount.actions.openLoginDialog} onRead={inbox.refreshBadge} />;
     if (itemId === "metadata-editor") return <BibliographicMetadataEditor model={metadataEditor} />;
     if (itemId === "workflow-runs") return <WorkflowRuns />;
     if (itemId === "workflow-studio") return <WorkflowStudio />;
@@ -2673,7 +2659,7 @@ export function AppShell({
   const shellSurfaces = Object.keys(dock.layout.regions).flatMap((id): WorkspaceSurface[] => {
     const region = id as DockRegionId;
     const tabs = getDockRegionTabs(region);
-    const visible = visibleHorizontalRegions.includes(region) || (bottomPaneVisible && dock.layout.bottomOrder.includes(region));
+    const visible = visibleHorizontalRegions.includes(region) || (bottomPaneVisible && visibleBottomRegions.includes(region));
     const selected = tabs.find((tab) => tab.selected);
     return [
       ...tabs.map((tab): WorkspaceSurface => {
@@ -2727,6 +2713,24 @@ export function AppShell({
     ],
     openSettings: () => openDockedLeftRailView("settings")
   });
+
+  function selectActivityView(view: ActivityView) {
+    if (view === "assistant") { workbenchCommands.execute("assistant"); return; }
+    if (view === "notes") { notes.port.open(); return; }
+    if (view === "help") { help.port.open(); return; }
+    if (view === "board") {
+      const active = workspaceShell.activeSurfaceId === view;
+      objectWorkbench.setVisible(!active);
+      if (!active && dock.findItemRegion(view)) workbenchNavigation.open(view);
+      return;
+    }
+    if (view !== "settings" && isLeftRailDockItem(view) && workspaceShell.activeSurfaceId === view) {
+      const region = dock.findItemRegion(view);
+      if (region && region !== "main" && isBaseDockRegionId(region)) paneLayout.setCollapsed(region, true);
+      return;
+    }
+    workbenchNavigation.open(view);
+  }
 
   usePickerReaderActivity({ scope: objectWorkbench.repository.scopeId, activePaperId: activeReaderPaper?.id, title: activeReaderPaper?.title, visible: workspaceShell.activeSurfaceId === `pdf-${activeReaderPaper?.id}` });
 
@@ -2806,45 +2810,17 @@ export function AppShell({
         }
       >
         <ActivityBar
-          researchOpen={workbenchNavigation.isVisible("research")}
-          onOpenResearch={() => workbenchNavigation.open("research")}
           onExpandLibrary={() => { openDockedLeftRailView("library"); setLibraryExpanded(true); }}
-          notesOpen={workbenchNavigation.isVisible("notes")}
-          onOpenNotes={() => notes.port.open()}
-          agentOpen={workbenchNavigation.isVisible("assistant")}
-          helpOpen={workbenchNavigation.isVisible("help")}
-          onOpenAgent={() => workbenchCommands.execute("assistant")}
-          onOpenHelp={() => help.port.open()}
-          layoutControls={<><Tooltip content="扩展" relationship="description"><Button appearance="subtle" aria-label="扩展" icon={<AppsListRegular />} onClick={() => workbenchNavigation.open("extension-library")} /></Tooltip><Tooltip content={objectWorkbench.visible ? "关闭研究白板" : "研究白板"} relationship="description"><Button appearance="subtle" aria-label="研究白板" aria-pressed={objectWorkbench.visible} icon={<WhiteboardRegular />} draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData(dockItemMimeType, "board"); }} onClick={() => { if (workbenchNavigation.isVisible("board")) objectWorkbench.setVisible(false); else { objectWorkbench.setVisible(true); if (dock.findItemRegion("board")) workbenchNavigation.open("board"); } }} /></Tooltip><DockLayoutControls
+          layoutControls={<DockLayoutControls
             collapsed={paneLayout.collapsed}
             onToggleBottom={() => { if (paneLayout.collapsed.bottom) revealDockRegion("bottom"); else paneLayout.setCollapsed("bottom", true); }}
             onToggleLeft={() => paneLayout.setCollapsed("left", !paneLayout.collapsed.left)}
             onToggleRight={() => paneLayout.setCollapsed("right", !paneLayout.collapsed.right)}
-          /></>}
-          activeView={leftRail.leftRailView}
-          isViewVisible={workbenchNavigation.isVisible}
+          />}
+          activeView={workspaceShell.activeSurfaceId}
           accountSessionAvailable={accountSession !== null}
-          onSelectView={(view) => {
-            openDockedLeftRailView(view);
-          }}
-          onToggleActiveView={(view) => {
-            if (view === "settings") {
-              workbenchNavigation.open("settings");
-              return;
-            }
-            const regionId = dock.findItemRegion(view) ?? "left";
-            const region = dock.layout.regions[regionId];
-            if (region.activeItemId !== view) {
-              activateDockItem(regionId, view);
-              if (regionId !== "main") {
-                revealDockRegion(regionId);
-              }
-              return;
-            }
-            if (isBaseDockRegionId(regionId) && regionId !== "main") {
-              paneLayout.setCollapsed(regionId, !paneLayout.collapsed[regionId]);
-            }
-          }}
+          inboxUnreadCount={inbox.unreadCount}
+          onSelectView={selectActivityView}
         />
         {publicationPreview.dialog}
         {communitySource.dialog}

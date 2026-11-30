@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { useState } from "react";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { useDockLayout } from "../app/features/dock/useDockLayout";
 import { useWorkbenchNavigationController } from "../app/controllers/useWorkbenchNavigationController";
 
@@ -107,6 +107,24 @@ test("settings opens in the center and relocates old sidebar placements without 
   expect(result.current.dock.layout.regions.left.itemIds).toContain("library");
   expect(result.current.dock.layout.regions.left.itemIds).not.toContain("settings");
   expect(result.current.dock.layout.regions.bottom.itemIds).toContain("assistant");
+});
+
+test("switching dock tabs persists once, reopening the active tool does not write or reorder tabs", () => {
+  const { result } = renderHook(useFixture);
+  act(() => result.current.navigation.open("settings"));
+  act(() => result.current.navigation.open("help"));
+  const persist = vi.spyOn(Storage.prototype, "setItem");
+  try {
+    act(() => result.current.navigation.open("settings"));
+    expect(result.current.dock.layout.regions.main).toEqual({ itemIds: ["settings", "help"], activeItemId: "settings" });
+    expect(persist).toHaveBeenCalledOnce();
+    const layout = result.current.dock.layout;
+    act(() => result.current.navigation.open("settings"));
+    expect(result.current.dock.layout).toBe(layout);
+    expect(persist).toHaveBeenCalledOnce();
+  } finally {
+    persist.mockRestore();
+  }
 });
 
 test("recommendation previews open in the main region while retaining the library and reader", () => {

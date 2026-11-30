@@ -7,6 +7,7 @@ import {
 } from "./agentCoreConfig";
 import { useState } from "react";
 import { Field, Switch } from "@fluentui/react-components";
+import { agentContextLimitOptions, defaultAgentContextLimit, findAgentContextLimitOption } from "../context/modelContextBudget";
 import type { SettingsState, UpdateSettingCommand } from "../settings/settings.types";
 
 type AgentSettingsPanelProps = {
@@ -64,19 +65,17 @@ export function AgentSettingsPanel({
   settings
 }: AgentSettingsPanelProps) {
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
-  const contextLimit = settings?.["assistant.context_window"] ?? "32768";
-  const contextLimits = [...new Set(["4096", "8192", "16384", "32768", "65536", "131072", "262144", contextLimit])]
-    .sort((left, right) => Number(left) - Number(right));
+  const contextLimit = findAgentContextLimitOption(settings?.["assistant.context_window"]) ?? defaultAgentContextLimit;
   return <div className="view-settings-panel">
     <Field label="薄读生成语言" hint="用于后续生成；已有回答保持原样。跟随系统时使用浏览器语言。">
       <OptionPicker aria-label="薄读生成语言" value={settings?.["assistant.language"] ?? "zh-CN"}
         onValueChange={(value) => onUpdateSetting?.({ intent: "update_setting", target: "assistant.language", value })}
         options={[{ value: "zh-CN", label: "中文" }, { value: "en-US", label: "English" }, { value: "system", label: "跟随系统" }]} />
     </Field>
-    <Field label="Agent 上下文上限" hint="限制每次请求的上下文容量；请勿超过所用模型支持的容量。长篇资料按需分段读取，输入框会显示估算占用。">
-      <OptionPicker aria-label="Agent 上下文上限" value={contextLimit}
+    <Field label="Agent 上下文上限" hint="限制每次请求的上下文容量。所用模型或云端服务可能有更低的单次请求上限。长篇资料按需分段读取，输入框会显示估算占用。">
+      <OptionPicker aria-label="Agent 上下文上限" value={String(contextLimit)}
         onValueChange={(value) => onUpdateSetting?.({ intent: "update_setting", target: "assistant.context_window", value })}
-        options={contextLimits.map((value) => ({ value, label: `${Number(value).toLocaleString()} tokens` }))} />
+        options={agentContextLimitOptions.map((limit) => ({ value: String(limit), label: `${limit.toLocaleString()} tokens` }))} />
     </Field>
     <Field hint="在回答或产物旁展示安全摘要，不展示内部推理和个人画像细节。">
       <Switch label="显示公开审计过程" checked={Boolean(settings?.["assistant.public_audit.enabled"])}

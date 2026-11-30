@@ -922,7 +922,7 @@ test("keeps deterministic confirmation plans before calling the model planner", 
   expect(modelTransport).not.toHaveBeenCalled();
 });
 
-test("uses the DeepSeek default model when the active provider is deepseek", async () => {
+test("sends the planner prompt without client-side cloud routing options", async () => {
   const settings = createSettingsStore().getState();
   let requestBody: string | undefined;
   const planner = createModelSemanticPlanner({
@@ -973,10 +973,7 @@ test("uses the DeepSeek default model when the active provider is deepseek", asy
     plannerContext
   );
 
-  expect(JSON.parse(requestBody ?? "{}")).toMatchObject({
-    model: "deepseek-v4-flash",
-    provider: "deepseek"
-  });
+  expect(JSON.parse(requestBody ?? "{}")).toEqual({ prompt: expect.any(String) });
   expect(JSON.parse(requestBody ?? "{}").prompt).toContain("actions[].input");
   expect(JSON.parse(requestBody ?? "{}").prompt).toContain("confidence 只能是 high、medium、low");
   expect(JSON.parse(requestBody ?? "{}").prompt).toContain("requiredContext 必须是字符串数组");

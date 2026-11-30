@@ -20,6 +20,8 @@ import { AgentSettingsPanel } from "../features/agent-core/AgentSettingsPanel";
 import { GenerationPromptSettingsPanel } from "../features/settings/GenerationPromptSettingsPanel";
 import { ViewSettingsPanel } from "../features/settings/ViewSettingsPanel";
 import { ModelConnectionPanel } from "../features/models/ModelConnectionPanel";
+import { CloudModelUsagePanel } from "../features/models/CloudModelUsagePanel";
+import type { AccountSession } from "../features/account/account.types";
 import type { AgentCoreCatalogEntry } from "../features/agent-core/agentCoreConfig";
 import { LibraryLocationPanel } from "../features/library/LibraryLocationPanel";
 import { DocumentMetadataSyncPanel } from "../features/metadata/DocumentMetadataSyncPanel";
@@ -31,6 +33,7 @@ import { LocalMcpSettingsPanel } from "../features/local-mcp/LocalMcpSettingsPan
 import { SelectionLookupSettingsPanel } from "../features/selection-lookup/SelectionLookupSettingsPanel";
 
 type SettingsPaneProps = {
+  accountSession?: AccountSession | null;
   navigationRequest?: SettingsNavigationRequest;
   localScope?: string;
   documentMetadataSyncMessage?: string;
@@ -93,7 +96,7 @@ export function SettingsPane(props: SettingsPaneProps) {
   const panels: Record<SettingsSectionId, ReactNode> = {
     appearance: <ViewSettingsPanel {...shared} />,
     "selection-lookup": <SelectionLookupSettingsPanel {...shared} expandSecurity={searching} />,
-    models: <ModelConnectionPanel {...shared} expandAdvanced={searching} />,
+    models: <><ModelConnectionPanel {...shared} expandAdvanced={searching} /><CloudModelUsagePanel session={props.accountSession} /></>,
     assistant: <AgentSettingsPanel {...shared} expandCapabilities={searching} onOpenSkillDocument={props.onOpenSkillDocument} />,
     "generation-prompts": <GenerationPromptSettingsPanel {...shared} />,
     "local-mcp": <LocalMcpSettingsPanel />,

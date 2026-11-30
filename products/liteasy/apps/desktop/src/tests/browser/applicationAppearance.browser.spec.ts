@@ -17,6 +17,9 @@ test("appearance follows the system and an explicit choice persists across launc
   await expect(appearance).toHaveText("跟随系统");
   await expect(page.locator(".activity-bar")).toHaveCSS("background-color", "rgb(22, 27, 36)");
   await expect(page.locator(".reader-layout-button:not(.active)").first()).toHaveCSS("background-color", "rgb(37, 46, 59)");
+  await expect(settings).toHaveAttribute("aria-pressed", "true");
+  const selectedColor = await settings.evaluate((button) => getComputedStyle(button).color);
+  await expect(page.locator(".activity-bar .reader-layout-button.active").first()).not.toHaveCSS("color", selectedColor);
   const assistantHome = page.getByRole("region", { name: "助手首页", exact: true });
   await expect(assistantHome.getByText("直接提问，或用 @ 添加资料、/ 选择命令。", { exact: true })).toBeVisible();
   await expect(assistantHome).toHaveCSS("color", "rgb(226, 232, 240)");

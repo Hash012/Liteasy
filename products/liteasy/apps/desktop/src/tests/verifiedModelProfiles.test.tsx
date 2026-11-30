@@ -45,7 +45,8 @@ test("offers only verified credential-backed models and switches the actual gene
   render(<AssistantModelPicker settingsStore={store} onSettingsChanged={onSettingsChanged} />);
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: /^切换模型：/ }));
-  const choices = await screen.findByRole("group", { name: "已验证模型" });
+  expect(within(screen.getByRole("group", { name: "云端模型" })).getByRole("button", { name: "云端模型" })).toHaveAttribute("aria-pressed", "true");
+  const choices = await screen.findByRole("group", { name: "自设 API" });
   expect(within(choices).getAllByRole("button")).toHaveLength(2);
   expect(within(choices).queryByText("no-key")).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("搜索可用模型"), { target: { value: "reader-careful" } });
@@ -60,6 +61,10 @@ test("offers only verified credential-backed models and switches the actual gene
   expect(result.answer).toBe("selected model answered");
   expect(transport).toHaveBeenCalledWith(expect.objectContaining({ config: expect.objectContaining({ model: "reader-careful", endpoint: careful.endpoint, protocol: "anthropic" }) }));
   expect(createSettingsStore().getState()["models.direct_model"]).toBe("reader-careful");
+  await user.click(screen.getByRole("button", { name: /切换模型：reader-careful/ }));
+  await user.click(within(screen.getByRole("group", { name: "云端模型" })).getByRole("button", { name: "云端模型" }));
+  expect(store.getState()["models.connection_mode"]).toBe("cloud");
+  expect(store.getState()["models.direct_model"]).toBe("reader-careful");
 });
 
 test("removes a model when its credential is deleted and disables switching while a task is running", async () => {

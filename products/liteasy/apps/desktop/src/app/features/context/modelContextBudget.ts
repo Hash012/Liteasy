@@ -2,9 +2,16 @@ import { contextTokens } from "./contextSelection";
 import type { GenerateAnswerInput, ModelGenerationResult } from "../models/modelGateway";
 
 export type ModelContextUsage = { usedTokens: number; maxTokens: number; estimated: boolean };
+export const agentContextLimitOptions = [65_536, 127_000, 258_000, 372_000] as const;
+export const defaultAgentContextLimit = 258_000;
+
+export function findAgentContextLimitOption(value: unknown) {
+  return agentContextLimitOptions.find((option) => String(option) === value);
+}
+
 export function agentContextLimit(value?: string) {
   const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed >= 4096 && parsed <= 262144 ? parsed : 32768;
+  return Number.isInteger(parsed) && parsed >= 4096 && parsed <= Math.max(...agentContextLimitOptions) ? parsed : defaultAgentContextLimit;
 }
 
 /** Local estimate, not a provider tokenizer or the model's advertised capacity. */

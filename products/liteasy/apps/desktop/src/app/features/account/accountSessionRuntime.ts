@@ -9,10 +9,16 @@ import {
   type AccountTransport
 } from "./accountSessionClient";
 import { isLoopbackAccountEndpoint } from "./desktopIdentityClient";
+import type { AccountSession } from "./account.types";
 
 type AccountSessionRuntimeDeps = {
+  boundEndpoint?: string;
   transport?: AccountTransport;
 };
+
+function bindDevelopmentSession(session: AccountSession, endpoint: string): AccountSession {
+  return session.sessionId.startsWith("ltsy_") ? { ...session, developmentEndpoint: endpoint } : session;
+}
 
 export async function createRegisteredCloudAccountSession(
   settings: SettingsState,
@@ -24,11 +30,11 @@ export async function createRegisteredCloudAccountSession(
     throw new Error("development_account_endpoint_required");
   }
 
-  return registerCloudAccount({
+  return bindDevelopmentSession(await registerCloudAccount({
     ...registration,
     endpoint,
     transport: deps.transport
-  });
+  }), endpoint);
 }
 
 export async function createAuthenticatedCloudAccountSession(
@@ -40,11 +46,11 @@ export async function createAuthenticatedCloudAccountSession(
   if (!import.meta.env.DEV || !isLoopbackAccountEndpoint(endpoint)) {
     throw new Error("development_account_endpoint_required");
   }
-  return loginCloudAccount({
+  return bindDevelopmentSession(await loginCloudAccount({
     ...login,
     endpoint,
     transport: deps.transport
-  });
+  }), endpoint);
 }
 
 export async function validateStoredCloudAccountSession(
@@ -52,11 +58,15 @@ export async function validateStoredCloudAccountSession(
   sessionId: string,
   deps: AccountSessionRuntimeDeps = {}
 ) {
-  return validateCloudAccountSession({
-    endpoint: settings["models.control_plane_endpoint"],
+  const endpoint = deps.boundEndpoint ?? settings["models.control_plane_endpoint"];
+  if (!import.meta.env.DEV || !isLoopbackAccountEndpoint(endpoint)) {
+    throw new Error("development_account_endpoint_required");
+  }
+  return bindDevelopmentSession(await validateCloudAccountSession({
+    endpoint,
     sessionId,
     transport: deps.transport
-  });
+  }), endpoint);
 }
 
 export async function revokeCloudAccountSession(
@@ -64,8 +74,12 @@ export async function revokeCloudAccountSession(
   sessionId: string,
   deps: AccountSessionRuntimeDeps = {}
 ) {
+  const endpoint = deps.boundEndpoint ?? settings["models.control_plane_endpoint"];
+  if (!import.meta.env.DEV || !isLoopbackAccountEndpoint(endpoint)) {
+    throw new Error("development_account_endpoint_required");
+  }
   await logoutCloudAccount({
-    endpoint: settings["models.control_plane_endpoint"],
+    endpoint,
     sessionId,
     transport: deps.transport
   });

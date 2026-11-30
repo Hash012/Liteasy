@@ -249,13 +249,7 @@ describe("createModelAssistedUIDslGenerator", () => {
       statusText: "已应用卡通风格。"
     });
 
-    expect(JSON.parse(requestBodies[0])).toEqual(
-      expect.objectContaining({
-        model: "gpt-6.1-terra",
-        provider: "openai",
-        source: "cloud_proxy"
-      })
-    );
+    expect(JSON.parse(requestBodies[0])).toEqual({ prompt: expect.any(String) });
     expect(JSON.parse(requestBodies[0]).prompt).toContain("只输出 UIDslDocument JSON");
     expect(JSON.parse(requestBodies[1]).prompt).toContain("UX Validator");
     expect(document).toEqual(

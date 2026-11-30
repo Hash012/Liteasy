@@ -27,7 +27,7 @@ export function storeAccountSession(session: AccountSession) {
   removeLegacyBrowserSession();
   const membershipTier: AccountMembershipTier =
     session.membershipTier === "pro" ? "pro" : "basic";
-  if (!inMemoryAccountSession || ["sessionId", "endpoint", "issuer", "userId"].some((key) =>
+  if (!inMemoryAccountSession || ["sessionId", "endpoint", "developmentEndpoint", "issuer", "userId"].some((key) =>
     inMemoryAccountSession?.[key as keyof AccountSession] !== session[key as keyof AccountSession])) {
     accountSessionGeneration += 1;
     currentSessionTokens.clear();

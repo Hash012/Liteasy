@@ -87,7 +87,7 @@ test("an attached note stays on the manager route and is actually written using 
   expect(fixture.prompts[2]).toContain("optimistic concurrency control");
   expect(fixture.write).toHaveBeenCalledOnce();
   expect(run.events).toEqual(expect.arrayContaining([
-    expect.objectContaining({ type: "context.usage", maxTokens: 32768, estimated: true }),
+    expect.objectContaining({ type: "context.usage", maxTokens: 258000, estimated: true }),
     expect.objectContaining({ type: "asset.written", receipt: expect.objectContaining({ previousRevision: "v1" }) }),
     expect.objectContaining({ type: "assistant.message", message: expect.stringContaining("已保存") })
   ]));

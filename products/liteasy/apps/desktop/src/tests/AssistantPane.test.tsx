@@ -1143,7 +1143,7 @@ test("routes qa generation through the cloud-governed model gateway by default",
 
   expect(await screen.findByText(/云端回答：这篇综述如何定义向量数据库系统？/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "生成信息" }));
-  expect(screen.getByText(/使用模型：云端模型能力 -> 云端服务/)).toBeInTheDocument();
+  expect(screen.getByText("使用模型：云端模型")).toBeInTheDocument();
 });
 
 test("lets users edit a previous prompt and replaces the following answer", async () => {

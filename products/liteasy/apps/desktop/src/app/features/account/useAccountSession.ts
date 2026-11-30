@@ -178,6 +178,7 @@ export function useAccountSession({
 
       if (storedSession.sessionId.startsWith("ltsy_")) {
         void validateStoredCloudAccountSession(getSettings(), storedSession.sessionId, {
+          boundEndpoint: storedSession.developmentEndpoint,
           transport: accountTransport
         })
           .then((validatedSession) => {
@@ -324,7 +325,8 @@ export function useAccountSession({
 
   function logoutFromCloudAccount() {
     const isCurrent = beginRequest();
-    const sessionId = loadStoredAccountSession()?.sessionId;
+    const session = loadStoredAccountSession();
+    const sessionId = session?.sessionId;
     setAccountSession(null);
     clearStoredAccountSession();
     setAccountPending(false);
@@ -345,6 +347,7 @@ export function useAccountSession({
       });
     } else if (sessionId?.startsWith("ltsy_")) {
       void revokeCloudAccountSession(getSettings(), sessionId, {
+        boundEndpoint: session?.developmentEndpoint,
         transport: accountTransport
       }).then(() => {
         if (isCurrent()) setAccountMessage("已断开云账号，并撤销当前服务会话。");

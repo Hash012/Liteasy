@@ -1,4 +1,5 @@
 import { accountAuthenticatedFetch } from "../account/accountAuthenticatedFetch";
+import { cloudModelErrorMessage } from "./cloudModelErrors";
 import type { GenerateAnswerInput, ModelGenerationResult } from "./modelGateway";
 import type { ModelExecutionTrace } from "./modelExecution";
 import { validateModelImages } from "./modelImages";
@@ -8,6 +9,7 @@ import {
 } from "./modelResponseBudget";
 
 export type ModelClientSource = "cloud_proxy";
+export const cloudModelUsageChanged = "liteasy.cloud-model-usage-changed";
 
 export type ModelTransportRequest = {
   body: string;
@@ -36,6 +38,7 @@ type BearerModelTransportInput = {
   allowUnauthenticatedLocalDev?: boolean;
   fetchImpl?: typeof fetch;
   getAccessToken: () => string | null | undefined;
+  getAccountEndpoint?: () => string | undefined;
 };
 
 type CreateHttpModelClientInput = {
@@ -71,10 +74,10 @@ async function readBackendError(response: ModelTransportResponse) {
   try {
     const payload = await response.json();
     if (payload && typeof payload === "object") {
+      const localized = "code" in payload ? cloudModelErrorMessage(payload.code) : null;
+      const trace = "traceId" in payload && typeof payload.traceId === "string" ? `（${payload.traceId}）` : "";
+      if (localized) return `${localized}${trace}`;
       if ("message" in payload && typeof payload.message === "string") {
-        const trace = "traceId" in payload && typeof payload.traceId === "string"
-          ? `（${payload.traceId}）`
-          : "";
         return `${payload.message}${trace}`;
       }
       if ("error" in payload && typeof payload.error === "string") {
@@ -115,6 +118,7 @@ async function defaultTransport(request: ModelTransportRequest): Promise<ModelTr
     body: request.body,
     headers: request.headers,
     method: request.method,
+    redirect: "error",
     signal: request.signal
   });
 }
@@ -122,11 +126,21 @@ async function defaultTransport(request: ModelTransportRequest): Promise<ModelTr
 export function createBearerModelTransport({
   allowUnauthenticatedLocalDev = false,
   fetchImpl = accountAuthenticatedFetch,
-  getAccessToken
+  getAccessToken,
+  getAccountEndpoint
 }: BearerModelTransportInput): ModelTransport {
   return async (request) => {
-    const accessToken = getAccessToken()?.trim();
-    if (!accessToken && !allowUnauthenticatedLocalDev) {
+    let accessToken = getAccessToken()?.trim();
+    const url = new URL(request.url);
+    const local = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+    if (accessToken && getAccountEndpoint) {
+      const endpoint = getAccountEndpoint();
+      if (!endpoint || new URL(endpoint).origin !== url.origin) {
+        if (!(allowUnauthenticatedLocalDev && local)) throw new Error("云端模型地址与当前账号服务不匹配。");
+        accessToken = undefined;
+      }
+    }
+    if (!accessToken && !(allowUnauthenticatedLocalDev && local)) {
       throw new Error("请先登录 Liteasy 账号使用云端模型，或在设置 → AI 接入中配置自己的 API key。");
     }
     return fetchImpl(request.url, {
@@ -136,6 +150,7 @@ export function createBearerModelTransport({
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
       },
       method: request.method,
+      redirect: "error",
       signal: request.signal
     });
   };
@@ -161,9 +176,10 @@ async function readStreamingAnswer(input: {
     catch { throw new Error(`模型流式响应格式无效（${input.source}）`); }
     if (!event || typeof event !== "object") return;
     if ("type" in event && event.type === "error") {
-      const detail = "message" in event && typeof event.message === "string" ? event.message
+      const localized = "code" in event ? cloudModelErrorMessage(event.code) : null;
+      const detail = localized ?? ("message" in event && typeof event.message === "string" ? event.message
         : "code" in event && typeof event.code === "string" ? event.code
-          : "error" in event && typeof event.error === "string" ? event.error : "unknown_stream_error";
+          : "error" in event && typeof event.error === "string" ? event.error : "unknown_stream_error");
       const trace = "traceId" in event && typeof event.traceId === "string" ? `（${event.traceId}）` : "";
       throw new Error(`模型流式请求失败（${input.source}）：${detail}${trace}`);
     }
@@ -210,16 +226,13 @@ export function createHttpModelClient({
     validateModelImages(input.images);
     const transportRequest: ModelTransportRequest = {
       body: JSON.stringify({
-        model: input.model,
         ...(input.outputFormat ? { outputFormat: input.outputFormat } : {}),
         prompt: input.prompt,
-        ...(input.images?.length ? { images: input.images } : {}),
-        provider: input.provider,
-        ...(input.requireLive ? { requireLive: true } : {}),
-        source
+        ...(input.images?.length ? { images: input.images } : {})
       }),
       headers: {
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        "X-Idempotency-Key": crypto.randomUUID()
       },
       method: "POST",
       url: buildModelServiceUrl(endpoint, Boolean(input.onDelta))
@@ -227,46 +240,45 @@ export function createHttpModelClient({
     if (input.signal) {
       transportRequest.signal = input.signal;
     }
-    const response = await transport(transportRequest);
-    if (input.signal?.aborted) await response.body?.cancel(input.signal.reason).catch(() => undefined);
-    input.signal?.throwIfAborted();
+    try {
+      const response = await transport(transportRequest);
+      if (input.signal?.aborted) await response.body?.cancel(input.signal.reason).catch(() => undefined);
+      input.signal?.throwIfAborted();
 
-    if (!response.ok) {
-      const detail = await readBackendError(response);
-      if (input.images?.length && /model_request_invalid|model request is invalid|model_images_unsupported|does not support image/i.test(detail ?? ""))
-        throw new Error("当前云端服务或所选模型尚不支持图片上下文。请更新服务或选择支持图片的模型连接后重试。");
-      throw new Error(
-        detail
-          ? `模型服务请求失败（${source} ${response.status}）：${detail}`
-          : `模型服务请求失败（${source} ${response.status}）`
-      );
-    }
+      if (!response.ok) {
+        const detail = await readBackendError(response);
+        if (input.images?.length && /model_request_invalid|model request is invalid|model_images_unsupported|does not support image/i.test(detail ?? ""))
+          throw new Error("当前云端服务或所选模型尚不支持图片上下文。请更新服务或选择支持图片的模型连接后重试。");
+        throw new Error(
+          detail
+            ? `模型服务请求失败（${source} ${response.status}）：${detail}`
+            : `模型服务请求失败（${source} ${response.status}）`
+        );
+      }
 
-    if (input.onDelta) {
-      return readStreamingAnswer({
-        endpoint,
-        generateInput: input,
-        response,
-        source
-      });
-    }
+      if (input.onDelta) {
+        return await readStreamingAnswer({ endpoint, generateInput: input, response, source });
+      }
 
-    const payload = response.body
-      ? JSON.parse(await readBoundedModelText(response.body, input.signal))
-      : await response.json();
-    input.signal?.throwIfAborted();
-    if (!isAnswerPayload(payload)) {
-      throw new Error(`模型服务返回格式无效（${source}）`);
-    }
+      const payload = response.body
+        ? JSON.parse(await readBoundedModelText(response.body, input.signal))
+        : await response.json();
+      input.signal?.throwIfAborted();
+      if (!isAnswerPayload(payload)) {
+        throw new Error(`模型服务返回格式无效（${source}）`);
+      }
 
-    assertModelResponseSize(modelTextBytes(payload.answer), MODEL_RESPONSE_LIMITS.answerBytes, "正文");
-    if (typeof payload.reasoning_content === "string") {
-      assertModelResponseSize(modelTextBytes(payload.reasoning_content), MODEL_RESPONSE_LIMITS.reasoningBytes, "推理内容");
-      input.onReasoningDelta?.(payload.reasoning_content, payload.reasoning_content);
+      assertModelResponseSize(modelTextBytes(payload.answer), MODEL_RESPONSE_LIMITS.answerBytes, "正文");
+      if (typeof payload.reasoning_content === "string") {
+        assertModelResponseSize(modelTextBytes(payload.reasoning_content), MODEL_RESPONSE_LIMITS.reasoningBytes, "推理内容");
+        input.onReasoningDelta?.(payload.reasoning_content, payload.reasoning_content);
+      }
+      return {
+        answer: payload.answer,
+        trace: buildExecutionTrace(payload, endpoint, source)
+      };
+    } finally {
+      globalThis.dispatchEvent?.(new Event(cloudModelUsageChanged));
     }
-    return {
-      answer: payload.answer,
-      trace: buildExecutionTrace(payload, endpoint, source)
-    };
   };
 }

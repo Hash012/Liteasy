@@ -1,7 +1,12 @@
 import { expect, test } from "@playwright/test";
 
+function chatAnswer(prompt: string, message: string) {
+  if (!prompt.includes("你是 Liteasy 工作区 Agent")) return message;
+  return JSON.stringify({ action: "answer", message, query: "", path: "", text: "", expectedRevision: "", mode: "replace", offset: 0 });
+}
+
 test("configures a personal API and generates a chat answer without signing in", async ({ page }) => {
-  const modelRequests: string[] = [];
+  const modelRequests: { model: string; prompt: string }[] = [];
   const cloudRequests: string[] = [];
   await page.addInitScript(() => {
     if (!localStorage.getItem("liteasy.model-connection.v1")) localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true");
@@ -13,9 +18,9 @@ test("configures a personal API and generates a chat answer without signing in",
   // provider's API; no fixture credentials or answers are shipped with the app.
   await page.route("https://api.openai.com/v1/chat/completions", async (route) => {
     const body = route.request().postDataJSON();
-    modelRequests.push(body.model);
     const prompt = body.messages.map((message: { content: string }) => message.content).join("\n");
-    const answer = prompt.includes("确认你已准备好") ? "连接测试响应。" : "这是未登录直连生成的浏览器测试回答。";
+    modelRequests.push({ model: body.model, prompt });
+    const answer = chatAnswer(prompt, prompt.includes("确认你已准备好") ? "连接测试响应。" : "这是未登录直连生成的浏览器测试回答。");
     await route.fulfill({
       status: 200,
       contentType: body.stream ? "text/event-stream" : "application/json",
@@ -38,10 +43,11 @@ test("configures a personal API and generates a chat answer without signing in",
   await page.getByPlaceholder("输入你的问题或命令").fill("你好，请简单介绍你如何帮助阅读论文。");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.getByRole("article", { name: "AI 回复" }).getByText("这是未登录直连生成的浏览器测试回答。", { exact: false })).toBeVisible({ timeout: 20_000 });
-  expect(modelRequests.length).toBeGreaterThanOrEqual(2);
+  const workspaceRequests = () => modelRequests.filter(({ prompt }) => prompt.includes("你是 Liteasy 工作区 Agent"));
+  expect(workspaceRequests()).toEqual([expect.objectContaining({ model: "gpt-6.1-terra", prompt: expect.stringContaining("你好，请简单介绍你如何帮助阅读论文。") })]);
   expect(cloudRequests).toEqual([]);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("browser-test-only-key");
-  const requestCount = modelRequests.length;
+  const requestCount = workspaceRequests().length;
   await page.getByPlaceholder("输入你的问题或命令").fill("请继续解释论文方法");
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await expect(page.getByRole("article", { name: "AI 回复" }).getByText("这是未登录直连生成的浏览器测试回答。", { exact: false })).toBeVisible();
@@ -50,7 +56,7 @@ test("configures a personal API and generates a chat answer without signing in",
   await page.reload();
   await expect(page.getByRole("article", { name: "AI 回复" }).getByText("这是未登录直连生成的浏览器测试回答。", { exact: false })).toBeVisible();
   await expect(page.getByPlaceholder("输入你的问题或命令")).toHaveValue("请继续解释论文方法");
-  expect(modelRequests).toHaveLength(requestCount);
+  expect(workspaceRequests()).toHaveLength(requestCount);
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "AI 与助手", exact: true }).click();
   await expect(page.getByLabel("AI 接入方式")).toHaveText("自备 API key");
@@ -71,7 +77,7 @@ test("composer expands thinking control and switches between separately verified
     requests.push({ host: new URL(route.request().url()).hostname, model: body.model, key: route.request().headers().authorization, prompt });
     const testing = prompt.includes("确认你已准备好");
     if (!testing) await replyGate;
-    const answer = testing ? "已验证测试连接。" : `来自 ${body.model} 的回答。`;
+    const answer = chatAnswer(prompt, testing ? "已验证测试连接。" : `来自 ${body.model} 的回答。`);
     await route.fulfill({ status: 200, contentType: body.stream ? "text/event-stream" : "application/json",
       headers: { "access-control-allow-origin": "*" },
       body: body.stream ? `data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\ndata: [DONE]\n\n`
@@ -97,14 +103,15 @@ test("composer expands thinking control and switches between separately verified
   await page.getByLabel("API 服务商").click();
   await page.getByRole("option", { name: /^自定义/ }).click();
   for (const name of ["fast", "careful"]) {
-    await page.getByLabel("API 基础地址").fill(`https://${name}.example.test/v1`);
+    await page.getByLabel("API 基础地址", { exact: true }).fill(`https://${name}.example.test/v1`);
     await page.getByLabel("模型 ID", { exact: true }).fill(`research-${name}`);
     await page.getByLabel("API key", { exact: true }).fill(`browser-only-${name}-key`);
     await page.getByRole("button", { name: "保存并测试", exact: true }).click();
     await expect(page.getByLabel("测试响应")).toHaveValue("已验证测试连接。");
   }
   await page.getByRole("button", { name: "切换模型：research-careful" }).click();
-  const models = page.getByRole("group", { name: "已验证模型" });
+  await expect(page.getByRole("group", { name: "云端模型" }).getByRole("button", { name: "云端模型", exact: true })).toBeVisible();
+  const models = page.getByRole("group", { name: "自设 API" });
   await expect(models.getByRole("button")).toHaveCount(2);
   await page.getByLabel("选择对话模型").screenshot({ path: testInfo.outputPath("model-picker.png") });
   await models.getByRole("button", { name: /research-fast/ }).click();
@@ -122,4 +129,6 @@ test("composer expands thinking control and switches between separately verified
   await page.reload();
   await page.getByRole("button", { name: "切换模型：research-fast" }).click();
   await expect(page.getByText(/暂无已验证模型/)).toBeVisible();
+  await page.getByRole("group", { name: "云端模型" }).getByRole("button", { name: "云端模型", exact: true }).click();
+  await expect(page.getByRole("button", { name: "切换模型：云端模型", exact: true })).toBeVisible();
 });

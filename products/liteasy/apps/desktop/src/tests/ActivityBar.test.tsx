@@ -4,29 +4,43 @@ import { describe, expect, test, vi } from "vitest";
 import { ActivityBar } from "../app/layout/ActivityBar";
 
 describe("ActivityBar", () => {
-  test("highlights only panels that are actually visible, including panels moved to another region", () => {
-    const { rerender } = render(<ActivityBar activeView="library" isViewVisible={() => false} onSelectView={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "文献库" })).not.toHaveClass("active");
-    expect(screen.getByRole("button", { name: "文献库" })).toHaveAttribute("aria-pressed", "false");
-    rerender(<ActivityBar activeView="library" isViewVisible={(view) => view === "settings"} onSelectView={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "设置" })).toHaveClass("active");
-    expect(screen.getByRole("button", { name: "文献库" })).not.toHaveClass("active");
+  test("shows unread mail independently of the single active activity", async () => {
+    const select = vi.fn();
+    const { rerender } = render(<ActivityBar activeView="library" inboxUnreadCount={3} onSelectView={select} />);
+    const inbox = screen.getByRole("button", { name: /站内信 · 3 条未读通知/, pressed: false });
+    expect(inbox).not.toHaveClass("active");
+    expect(within(inbox).getByText("3")).toBeInTheDocument();
+    await userEvent.click(inbox);
+    expect(select).toHaveBeenCalledWith("inbox");
+    rerender(<ActivityBar activeView="inbox" inboxUnreadCount={3} onSelectView={select} />);
+    expect(screen.getByRole("button", { pressed: true })).toBe(inbox);
+  });
+  test("highlights only the focused activity and clears the highlight for documents", () => {
+    const onSelectView = vi.fn();
+    const { rerender } = render(<ActivityBar activeView="library" onSelectView={onSelectView} />);
+    const nav = screen.getByRole("navigation", { name: "左边栏导航" });
+    expect(within(nav).getByRole("button", { name: "文献库", pressed: true })).toHaveClass("active");
+    for (const [view, name] of [["settings", "设置"], ["assistant", "Agent"], ["notes", "笔记"], ["research", "研究工作台"], ["help", "帮助"], ["extension-library", "扩展"], ["board", "研究白板"]]) {
+      rerender(<ActivityBar activeView={view} onSelectView={onSelectView} />);
+      expect(within(nav).getByRole("button", { pressed: true })).toHaveAccessibleName(name);
+      expect(within(nav).getByRole("button", { pressed: true })).toHaveClass("active");
+    }
+    rerender(<ActivityBar activeView="pdf-paper" onSelectView={onSelectView} />);
+    expect(within(nav).queryByRole("button", { pressed: true })).not.toBeInTheDocument();
   });
   test("offers independent Agent and help entries after their dock tabs are closed", async () => {
     const user = userEvent.setup();
-    const onOpenAgent = vi.fn();
-    const onOpenHelp = vi.fn();
-    render(<ActivityBar activeView="library" onSelectView={vi.fn()} onOpenAgent={onOpenAgent} onOpenHelp={onOpenHelp} agentOpen={false} helpOpen={false} />);
+    const onSelectView = vi.fn();
+    render(<ActivityBar activeView="library" onSelectView={onSelectView} />);
     const nav = screen.getByRole("navigation", { name: "左边栏导航" });
     await user.click(within(nav).getByRole("button", { name: "Agent", exact: true }));
-    expect(onOpenAgent).toHaveBeenCalledOnce();
+    expect(onSelectView).toHaveBeenNthCalledWith(1, "assistant");
     await user.click(within(nav).getByRole("button", { name: "帮助", exact: true }));
-    expect(onOpenHelp).toHaveBeenCalledOnce();
+    expect(onSelectView).toHaveBeenNthCalledWith(2, "help");
     expect(within(nav).getByRole("button", { name: "Agent", exact: true })).toHaveAttribute("aria-pressed", "false");
   });
   test("renders the VSCode-style left rail and activates the selected view", async () => {
     const onSelectView = vi.fn();
-    const onToggleActiveView = vi.fn();
     const user = userEvent.setup();
 
     render(
@@ -34,7 +48,6 @@ describe("ActivityBar", () => {
         activeView="organization"
         accountSessionAvailable={false}
         onSelectView={onSelectView}
-        onToggleActiveView={onToggleActiveView}
       />
     );
 
@@ -55,7 +68,7 @@ describe("ActivityBar", () => {
     expect(onSelectView).toHaveBeenCalledWith("artifact-library");
 
     await user.click(within(activityBar).getByRole("button", { name: "组织" }));
-    expect(onToggleActiveView).toHaveBeenCalledWith("organization");
+    expect(onSelectView).toHaveBeenCalledWith("organization");
   });
 
   test("hides the profile login badge when a cloud account session exists", () => {
@@ -64,7 +77,6 @@ describe("ActivityBar", () => {
         activeView="profile"
         accountSessionAvailable={true}
         onSelectView={vi.fn()}
-        onToggleActiveView={vi.fn()}
       />
     );
 
@@ -91,9 +103,9 @@ describe("ActivityBar", () => {
 
 
 test("double clicking the library opens the expanded window once", async () => {
-  const expand = vi.fn(); const toggle = vi.fn();
-  render(<ActivityBar activeView="library" onSelectView={vi.fn()} onToggleActiveView={toggle} onExpandLibrary={expand} />);
+  const expand = vi.fn(); const select = vi.fn();
+  render(<ActivityBar activeView="library" onSelectView={select} onExpandLibrary={expand} />);
   await userEvent.dblClick(screen.getByRole("button", { name: "文献库" }));
   expect(expand).toHaveBeenCalledOnce();
-  expect(toggle).toHaveBeenCalledOnce();
+  expect(select).toHaveBeenCalledExactlyOnceWith("library");
 });
