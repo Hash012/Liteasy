@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: Build an unsigned internal candidate on the selected native runner.
+        description: Build an internal candidate without distribution signing on the selected native runner.
         required: true
         type: choice
         default: linux-x64
@@ -63,6 +63,7 @@ jobs:
       VITE_LITEASY_CLOUD_URL: https://api.staging.liteasyclaw.com
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_TEST_DEBUG: 0
+      NODE_OPTIONS: ${{ matrix.id == 'macos-arm64' && '--max-old-space-size=6144' || '' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Create evidence directory
@@ -107,7 +108,11 @@ jobs:
       - name: Package the selected native candidate
         id: package
         working-directory: products/liteasy/apps/desktop
-        run: npm run tauri -- bundle --target "$CANDIDATE_TARGET" --bundles "$CANDIDATE_BUNDLES" 2>&1 | tee "$CANDIDATE_LOGS/package.log"
+        run: |
+          if [[ "$CANDIDATE_ID" == macos-arm64 ]]; then
+            export APPLE_SIGNING_IDENTITY=-
+          fi
+          npm run tauri -- bundle --target "$CANDIDATE_TARGET" --bundles "$CANDIDATE_BUNDLES" 2>&1 | tee "$CANDIDATE_LOGS/package.log"
       - name: Inspect package structure without installing or launching
         id: inspect
         run: node .github/scripts/platform-candidate.mjs inspect 2>&1 | tee "$CANDIDATE_LOGS/inspect.log"

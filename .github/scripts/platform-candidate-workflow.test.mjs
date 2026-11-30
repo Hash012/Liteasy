@@ -57,6 +57,12 @@ test("native candidates reuse frontend validation and setup with default-feature
   assert.doesNotMatch(candidate, /--no-default-features|mkdir[^\n]*\bdist\b|--ignore|--skip/);
 });
 
+test("only the macOS candidate gets a larger Node heap and ad-hoc signing", () => {
+  assert.match(candidate, /NODE_OPTIONS: \$\{\{ matrix\.id == 'macos-arm64' && '--max-old-space-size=6144' \|\| '' \}\}/);
+  assert.match(candidate, /id: package\n[^]*if \[\[ "\$CANDIDATE_ID" == macos-arm64 \]\]; then\n\s+export APPLE_SIGNING_IDENTITY=-\n\s+fi\n\s+npm run tauri -- bundle/);
+  assert.doesNotMatch(candidate, /--no-sign/);
+});
+
 test("native dependencies use segregated optional caches and no native node_modules cache", () => {
   const inputs = mapping(mapping(mapping(workflow, "on", 0), "workflow_dispatch", 2), "inputs", 4);
   assert.match(mapping(inputs, "use-rust-cache", 6), /default: false/);

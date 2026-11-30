@@ -9,7 +9,7 @@
 | 选择 | 原生 runner / Rust target | 候选产物 | 验证范围 |
 | --- | --- | --- | --- |
 | `linux-x64` | `ubuntu-24.04` / `x86_64-unknown-linux-gnu` | `.deb` | 真实前端、原生 Rust 测试、Release 链接、deb 结构/amd64 声明、生成文件洁净 |
-| `macos-arm64` | `macos-15` / `aarch64-apple-darwin` | `.app.tar.gz`、`.dmg` | 真实前端、原生 Rust 测试、Release 链接、app plist/arm64 主程序、DMG 完整性、生成文件洁净 |
+| `macos-arm64` | `macos-15` / `aarch64-apple-darwin` | `.app.tar.gz`、`.dmg` | 真实前端、原生 Rust 测试、Release 链接、app plist/arm64 主程序、app ad-hoc 签名、DMG 完整性、生成文件洁净 |
 
 工作流首先检查实际 OS、CPU 架构、Rust host 与平台覆盖文件。macOS 使用 Apple Silicon 原生 runner，拒绝 Intel/Rosetta 进程；GitHub 的 runner 列表确认 `macos-15` 为 arm64，工作流还在执行时检查，不能只靠标签。[GitHub runner 说明](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
@@ -21,6 +21,8 @@ Ubuntu 24.04 和 macOS 15 仅是构建候选基线，未据此声明最低受支
 
 复用 `.github/actions/setup-desktop`：Node 版本读 `.nvmrc`，依赖用 `npm ci`；只复用 npm 下载缓存，不缓存或跨系统共享 `node_modules`。Rust 版本由脚本读取现有 `desktop-windows.yml` 的唯一精确版本，不复制版本源。Rust 测试和编译都用 `--locked`，默认 feature 保留；先构建真实 frontend dist，再执行 Rust 测试。
 
+macOS 候选 job 的 Node 老生代堆上限为 6144 MiB，覆盖显式前端构建和 Tauri 触发的前端构建。仅在这个 job 的打包步骤设置 `APPLE_SIGNING_IDENTITY=-`，不改变共享 Tauri 配置或本地正式签名设置。
+
 默认 `use-rust-cache=false`，在新 checkout 上不恢复本机编译缓存。显式开启后，Rust cache key 包含 OS、arch、target、Rust pin、npm/Cargo 锁文件与 `test-release-default` profile/features；不缓存应用 crate。缓存不取消任何测试、链接、结构或 cleanliness 检查。再次验证相同代码是否可冷构建时，关闭该选项。
 
 同一 job 保存每个命令的日志，最后执行既有 `check-clean.mjs package-lock.json src-tauri/Cargo.lock ../../packages/shared`。报告步骤在前面失败或跳过后仍执行；缺失、跳过、取消均不会成为 build passed。最终汇总要求选择、完整前端验证、每个选中 matrix job 成功。未选平台不会凭空出现成功报告。
@@ -31,7 +33,7 @@ Ubuntu 24.04 和 macOS 15 仅是构建候选基线，未据此声明最低受支
 
 报告沿用 `liteasy.client-verification/v1` 形状，独立记录 `build`、`rust_locked`、`artifact_structure`、`native_ipc`、`native_window_file_events`、`installer_smoke`、`upgrade_recovery`、`signing`、`notarization`。Rust 单元测试可能含模拟对象，因此不被记为真实 IPC 测试；package inspection 也不代表安装或启动成功。
 
-此工作流始终令 `release_ready=false`。原生 GUI/IPC、文件关联、拖拽、凭据操作、安装升级、签名、公证和运行时测试驱动器端口排除都为 `not_run`，不能由打包成功推导通过。Apple 工具链可能产生 ad-hoc 签名，这不是受信任分发签名验收。
+此工作流始终令 `release_ready=false`。`ad_hoc_signature` 随 macOS 产物检查记录，不能证明 Gatekeeper 接受或 Developer ID 签名通过。原生 GUI/IPC、文件关联、拖拽、凭据操作、安装升级、分发签名、公证和运行时测试驱动器端口排除都为 `not_run`，不能由打包成功推导通过。
 
 ## 当前官方原生自动化方案评估（2026-10-02）
 

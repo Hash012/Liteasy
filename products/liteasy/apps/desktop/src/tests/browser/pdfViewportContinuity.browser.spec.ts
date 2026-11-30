@@ -27,11 +27,15 @@ async function go(page: Page, number: number) {
   await expect(input).toHaveValue(String(number));
 }
 const settled = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-async function offset(page: Page, number: number, readingLine = 0) {
-  return page.getByLabel("PDF 页面滚动区").evaluate((stage, { number, readingLine }) => {
+async function viewportPosition(page: Page, number: number) {
+  return page.getByLabel("PDF 页面滚动区").evaluate((stage, number) => {
     const bounds = stage.querySelector(`.pdf-page-shell[data-page="${number}"]`)!.getBoundingClientRect();
-    return (stage.getBoundingClientRect().top + stage.clientTop + readingLine - bounds.top) / bounds.height;
-  }, { number, readingLine });
+    return { height: bounds.height, topRatio: (stage.getBoundingClientRect().top + stage.clientTop - bounds.top) / bounds.height };
+  }, number);
+}
+async function offset(page: Page, number: number, readingLine = 0) {
+  const { height, topRatio } = await viewportPosition(page, number);
+  return topRatio + readingLine / height;
 }
 test.use({ viewport: { width: 1537, height: 1001 } });
 test("mixed-size pages keep the reading line through zoom, resize and reopening", async ({ page }) => {
@@ -46,21 +50,31 @@ test("mixed-size pages keep the reading line through zoom, resize and reopening"
   for (let index = 0; index < 8; index++) await page.getByRole("button", { name: "按比例放大 PDF", exact: true }).click();
   await expect(page.getByLabel("PDF 显示比例 140%")).toBeVisible();
   await expect.poll(async () => Math.abs(await offset(page, 6, 64) - readingPoint)).toBeLessThan(0.01);
+  const beforeResize = await viewportPosition(page, 6);
   await page.setViewportSize({ width: 1200, height: 900 });
-  await expect.poll(async () => Math.abs(await offset(page, 6, 64) - readingPoint)).toBeLessThan(0.01);
-  const savedOffset = await offset(page, 6);
-  await expect.poll(() => page.evaluate(() => new Promise<number | undefined>((resolve, reject) => {
+  const readSavedOffset = () => page.evaluate(() => new Promise<number | undefined>((resolve, reject) => {
     const request = indexedDB.open("liteasy.objects.v1"); request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result, read = db.transaction("records").objectStore("records").getAll();
       read.onsuccess = () => { db.close(); resolve(read.result.find((row) => row.key === "reader-state/pdf/manual-das24a-preview")?.value.topRatio); };
       read.onerror = () => { db.close(); reject(read.error); };
     };
-  }))).toBeCloseTo(savedOffset, 2);
+  }));
+  let savedOffset: number | undefined;
+  await expect(async () => {
+    const storedOffset = await readSavedOffset();
+    const { height, topRatio } = await viewportPosition(page, 6);
+    expect(height).toBeLessThan(beforeResize.height);
+    expect(Math.abs(topRatio + 64 / height - readingPoint)).toBeLessThan(0.01);
+    expect(storedOffset).toBeCloseTo(topRatio, 2);
+    savedOffset = topRatio;
+  }).toPass({ timeout: 5_000 });
+  if (savedOffset === undefined) throw new Error("No matching PDF viewport checkpoint was saved.");
   await page.reload(); await expect(page.getByLabel("当前页码")).toHaveValue("6", { timeout: 30_000 });
   await expect(page.getByLabel("PDF 显示比例 140%")).toBeVisible();
   await expect(page.locator('.pdf-page-shell[data-page="6"] .pdf-text-layer')).toContainText("PAGE 6");
-  await expect.poll(async () => Math.abs(await offset(page, 6) - savedOffset)).toBeLessThan(0.015);
+  const expectedOffset = savedOffset;
+  await expect.poll(async () => Math.abs(await offset(page, 6) - expectedOffset)).toBeLessThan(0.015);
   await go(page, 10); await page.setViewportSize({ width: 1350, height: 900 });
   await expect(page.getByLabel("当前页码")).toHaveValue("10"); expect(errors).toEqual([]);
 });

@@ -26,12 +26,24 @@ test("successful packaging never promotes native UI, installation or signing evi
   const report = createReport(candidateMatrix("linux-x64")[0], success, metadata);
   assert.equal(report.checks.build.status, "passed");
   assert.equal(report.checks.rust_locked.status, "passed");
-  for (const key of ["native_ipc", "native_window_file_events", "installer_smoke", "upgrade_recovery", "signing", "notarization"]) {
+  for (const key of ["native_ipc", "native_window_file_events", "installer_smoke", "upgrade_recovery", "ad_hoc_signature", "signing", "notarization"]) {
     assert.equal(report.checks[key].status, "not_run", key);
     assert.equal(report.checks[key].used_mock, null);
   }
   assert.equal(report.release_ready, false);
   assert.equal(report.environment.webview, null);
+});
+
+test("macOS ad-hoc signature evidence follows artifact inspection and never counts as distribution signing", () => {
+  const [candidate] = candidateMatrix("macos-arm64");
+  for (const [outcome, expected] of [["success", "passed"], ["failure", "failed"], [undefined, "not_run"]]) {
+    const report = createReport(candidate, { ...success, inspect: { outcome } }, metadata);
+    assert.equal(report.checks.ad_hoc_signature.status, expected);
+    assert.ok(report.checks.ad_hoc_signature.evidence_paths.includes("logs/inspect.log"));
+    assert.equal(report.checks.signing.status, "not_run");
+    assert.equal(report.checks.notarization.status, "not_run");
+    assert.equal(report.release_ready, false);
+  }
 });
 
 test("failed, cancelled, missing and skipped build requirements cannot report a build pass", () => {

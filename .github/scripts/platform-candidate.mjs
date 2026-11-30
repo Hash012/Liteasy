@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -81,7 +81,10 @@ export function createReport(candidate, steps, metadata) {
       performance: unexecuted("Requires native measurements with recorded fixtures."),
       installer_smoke: unexecuted("Package inspection does not install, launch or uninstall the app."),
       upgrade_recovery: unexecuted("No installed predecessor or user-data migration scenario executed."),
-      signing: unexecuted("No distribution signing credentials supplied. Any toolchain ad-hoc signing is not distribution signing validation."),
+      ad_hoc_signature: candidate.platform === "darwin"
+        ? evidence("inspect", "macOS artifact inspection requires a valid ad-hoc app signature.")
+        : unexecuted("No macOS app bundle selected."),
+      signing: unexecuted("No distribution signing credentials supplied. Ad-hoc signing does not establish a trusted developer identity."),
       notarization: unexecuted("No Apple notarization credentials or submission configured."),
       production_driver_absence: unexecuted("No test driver is added by this change; absence of runtime listener/permissions still needs binary acceptance."),
     },
@@ -137,6 +140,16 @@ function run(command, args) {
   return output.trim();
 }
 
+function verifyAdHocSignature(app) {
+  run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
+  const result = spawnSync("codesign", ["--display", "--verbose=4", app], { encoding: "utf8" });
+  const details = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  process.stdout.write(details);
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, "codesign failed to display the macOS candidate signature");
+  assert.match(details, /^Signature=adhoc\r?$/m, "macOS candidate app must carry an ad-hoc code signature");
+}
+
 function inspect(candidate, root) {
   for (const { source, suffix } of bundleEntries(candidate, root)) {
     if (suffix === ".deb") {
@@ -147,6 +160,7 @@ function inspect(candidate, root) {
     } else if (suffix === ".app") {
       run("plutil", ["-lint", path.join(source, "Contents", "Info.plist")]);
       assert.equal(run("lipo", ["-archs", path.join(source, "Contents", "MacOS", "liteasy-desktop")]), "arm64");
+      verifyAdHocSignature(source);
     } else run("hdiutil", ["verify", source]);
   }
 }
@@ -162,7 +176,7 @@ function main() {
   }
   if (mode === "require-success") {
     requireCandidateSuccess(JSON.parse(process.env.CI_RESULTS ?? "{}"));
-    const summary = "All selected candidate builds and artifact checks passed. Native UI/IPC, install/upgrade, signing and notarization remain not_run. These artifacts are not release-ready.\n";
+    const summary = "All selected candidate builds and artifact checks passed. Native UI/IPC, install/upgrade, distribution signing and notarization remain not_run. These artifacts are not release-ready.\n";
     process.stdout.write(summary);
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
     return;
@@ -208,7 +222,7 @@ function main() {
     report.known_limitations.push(`Artifact export failed: ${error.message}`);
   }
   fs.writeFileSync(path.join(output, "verification-report.json"), `${JSON.stringify(report, null, 2)}\n`);
-  const summary = `${candidate.id}: build=${report.checks.build.status}; native_ipc=not_run; install=not_run; signing=not_run; release_ready=false\n`;
+  const summary = `${candidate.id}: build=${report.checks.build.status}; ad_hoc_signature=${report.checks.ad_hoc_signature.status}; native_ipc=not_run; install=not_run; signing=not_run; release_ready=false\n`;
   process.stdout.write(summary);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
   if (artifactError) throw artifactError;

@@ -8,8 +8,12 @@ struct Fixture {
 }
 impl Fixture {
     fn new(count: usize) -> Self {
-        let root = std::env::temp_dir().join(format!("liteasy-copy-test-{}", nonce()));
-        fs::create_dir_all(root.join("source")).unwrap();
+        Self::in_directory(count, &std::env::temp_dir())
+    }
+    fn in_directory(count: usize, directory: &std::path::Path) -> Self {
+        let root = directory.join(format!("liteasy-copy-test-{}", nonce()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("source")).unwrap();
         fs::create_dir(root.join("output")).unwrap();
         for index in 0..count {
             fs::write(
@@ -293,7 +297,7 @@ fn undo_cancellation_preserves_unprocessed_outputs_and_can_be_reconfirmed() {
 #[test]
 fn links_and_replaced_grant_roots_fail_closed() {
     use std::os::unix::fs::symlink;
-    let f = Fixture::new(1);
+    let f = Fixture::in_directory(1, std::path::Path::new("/tmp"));
     let _socket = std::os::unix::net::UnixListener::bind(f.root.join("source/socket.md")).unwrap();
     assert!(f.files.file_operations(&json!({"operation":"plan","sourceMountId":f.source,"destinationMountId":f.output,"paths":["socket.md"],"idempotencyKey":"socket"}), &||Ok(())).unwrap_err().contains("普通笔记文件"));
     fs::write(f.root.join("outside.md"), "outside").unwrap();
