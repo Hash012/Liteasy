@@ -441,6 +441,16 @@ test("creates a public model policy without accepting upstream credentials", asy
     reason: "This request must be rejected",
     traceId: "trace_model_direct"
   }), /model_proxy_endpoint_invalid/);
+  await assert.rejects(() => repository.setModelPolicy({
+    roles: ["platform_admin"], subjectId: "admin_1"
+  }, {
+    cloudProxyEndpoint: "https://models.example.com/liteasy",
+    defaultProvider: "unmetered",
+    expectedRevision: 0,
+    idempotencyKey: "set-model-unmetered-0001",
+    reason: "An unsupported upstream must be rejected",
+    traceId: "trace_model_unmetered"
+  }), /model_provider_invalid/);
 });
 
 test("stores only validated public retrieval source metadata", async () => {

@@ -1,17 +1,15 @@
 import { ModelUpstreamError } from "./modelUpstreamProviders.mjs";
+import { maxCloudRequestTokens } from "./cloudModelUsageRepository.mjs";
+import { ModelProxyError } from "./modelProxyError.mjs";
+import { AccountLifecycleError } from "./accountLifecycleError.mjs";
+export { ModelProxyError } from "./modelProxyError.mjs";
 
 const maximumPromptChars = 240_000;
 const maximumOutputChars = 2_000_000;
 const maximumSchemaBytes = 64 * 1024;
 
-export class ModelProxyError extends Error {
-  constructor(code, status = 400) {
-    super(code);
-    this.name = "ModelProxyError";
-    this.code = code;
-    this.status = status;
-  }
-}
+const maximumOutputTokens = 16_384;
+const minimumOutputTokens = 16;
 
 function exactFields(value, allowed, code) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -65,7 +63,7 @@ function imageInputs(value) {
 
 function generationInput(value) {
   exactFields(value, new Set([
-    "model", "outputFormat", "prompt", "provider", "requireLive", "source", "images"
+    "outputFormat", "prompt", "images"
   ]), "model_request_invalid");
   if (typeof value.prompt !== "string" || value.prompt.trim().length === 0 || value.prompt.includes("\u0000")) {
     throw new ModelProxyError("model_prompt_invalid");
@@ -73,157 +71,123 @@ function generationInput(value) {
   if (value.prompt.length > maximumPromptChars) {
     throw new ModelProxyError("model_prompt_too_large", 413);
   }
-  if (typeof value.provider !== "string" || !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(value.provider) ||
-    typeof value.model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(value.model) ||
-    value.source !== "cloud_proxy" ||
-    (value.requireLive !== undefined && typeof value.requireLive !== "boolean")) {
-    throw new ModelProxyError("model_request_invalid");
-  }
   return {
-    model: value.model,
     outputFormat: outputFormat(value.outputFormat),
     prompt: value.prompt,
-    provider: value.provider,
-    requireLive: value.requireLive === true,
-    source: "cloud_proxy",
     ...(value.images !== undefined ? { images: imageInputs(value.images) } : {})
   };
 }
 
-function publicResult(answer, provider) {
+function publicResult(answer) {
   return {
     answer,
     execution: {
       backend: "cloud",
       mode: "live",
-      provider
+      provider: "cloud"
     }
   };
 }
 
 function publicError(error) {
   if (error instanceof ModelProxyError) return error;
+  if (error instanceof AccountLifecycleError) return new ModelProxyError("model_account_ineligible", 403);
   if (error instanceof ModelUpstreamError) {
     return new ModelProxyError(error.code, error.status);
   }
   return new ModelProxyError("model_provider_unavailable", 503);
 }
 
-function providerForRequest(providers, policy, input) {
-  if (input.provider !== policy.defaultProvider) {
-    throw new ModelProxyError("model_provider_not_allowed", 403);
-  }
-  const provider = providers[input.provider];
-  if (!provider) throw new ModelProxyError("model_provider_unavailable", 503);
-  // Internal staging: the desktop build pins its own model id, while the actual
-  // upstream model is decided by server configuration. Ignore the client model
-  // name instead of rejecting it; strict matching should return for production.
-  if (input.images?.length && provider.supportsImages !== true) throw new ModelProxyError("model_images_unsupported", 415);
-  return provider;
-}
-
 export class ModelProxyService {
-  constructor({ loadPolicy, logger = console, providers }) {
+  constructor({ loadPolicy, logger = console, providers, usageRepository }) {
     this.loadPolicy = loadPolicy;
     this.logger = logger;
     this.providers = providers;
+    this.usageRepository = usageRepository;
   }
 
-  async #prepare(body) {
+  async #prepare(body, context, state) {
     const input = generationInput(body);
     const policy = await this.loadPolicy();
-    const provider = providerForRequest(this.providers, policy, input);
-    return { input, provider };
+    const provider = Object.hasOwn(this.providers, policy.defaultProvider) ? this.providers[policy.defaultProvider] : null;
+    if (!provider?.countInput || !provider.generateMetered || !provider.streamMetered) {
+      throw new ModelProxyError("model_provider_unavailable", 503);
+    }
+    if (input.images?.length && provider.supportsImages !== true) throw new ModelProxyError("model_images_unsupported", 415);
+    const { reservedTokens, resetsAt } = await this.usageRepository.reserve({
+      requestId: context.requestId, subject: context.subjectId, source: context.sourceIp
+    });
+    state.reserved = true;
+    const modelInput = { ...input, signal: context.signal };
+    const inputTokens = await provider.countInput(modelInput);
+    if (inputTokens + minimumOutputTokens > maxCloudRequestTokens) throw new ModelProxyError("model_prompt_too_large", 413);
+    const outputLimit = Math.min(maximumOutputTokens, reservedTokens - inputTokens);
+    if (outputLimit < minimumOutputTokens) throw new ModelProxyError("model_quota_insufficient", 429, { resetsAt });
+    if (context.signal?.aborted) throw new ModelProxyError("model_request_aborted", 499);
+    state.bound = inputTokens + outputLimit;
+    await this.usageRepository.submit(context.requestId, context.subjectId, state.bound);
+    return { input: { ...modelInput, outputLimit }, provider };
   }
 
-  #log(level, event) {
-    this.logger[level]?.("[model-proxy]", event);
+  async #finish(state, context, usage) {
+    if (!state.reserved) return;
+    if (usage) state.usage = usage;
+    try {
+      await this.usageRepository.finish(context.requestId, state.usage);
+      state.reserved = false;
+    } catch {
+      this.logger.error?.("[model-proxy] accounting_write_failed", { traceId: context.traceId });
+      throw new ModelProxyError("model_accounting_unavailable", 503);
+    }
+    if (state.usage && state.usage.inputTokens + state.usage.outputTokens > state.bound) {
+      this.logger.error?.("[model-proxy] accounting_bound_exceeded", { traceId: context.traceId });
+      throw new ModelProxyError("model_accounting_unavailable", 503);
+    }
   }
 
   async generate(body, context) {
-    let input;
-    const startedAt = Date.now();
+    const state = {};
     try {
-      const prepared = await this.#prepare(body);
-      input = prepared.input;
-      const answer = await prepared.provider.generate({ ...input, signal: context.signal });
-      if (typeof answer !== "string" || answer.length === 0 || answer.length > maximumOutputChars) {
-        throw new ModelUpstreamError(
-          "model_provider_response_invalid",
-          502,
-          `answer length ${typeof answer === "string" ? answer.length : "invalid"}`
-        );
+      const { input, provider } = await this.#prepare(body, context, state);
+      const { answer, usage, complete } = await provider.generateMetered(input);
+      await this.#finish(state, context, usage);
+      if (!usage) throw new ModelProxyError("model_usage_pending", 502);
+      if (!complete) throw new ModelProxyError("model_response_incomplete", 502);
+      if (typeof answer !== "string" || !answer.length || answer.length > maximumOutputChars) {
+        throw new ModelProxyError("model_provider_response_invalid", 502);
       }
-      this.#log("info", {
-        durationMs: Date.now() - startedAt,
-        outputChars: answer.length,
-        promptChars: input.prompt.length,
-        provider: input.provider,
-        status: "completed",
-        subjectId: context.subjectId,
-        traceId: context.traceId
-      });
-      return publicResult(answer, input.provider);
+      return publicResult(answer);
     } catch (error) {
-      const mapped = publicError(error);
-      this.#log("error", {
-        code: mapped.code,
-        detail: error instanceof ModelUpstreamError ? error.internalDetail : undefined,
-        durationMs: Date.now() - startedAt,
-        promptChars: input?.prompt.length,
-        provider: input?.provider,
-        status: "failed",
-        subjectId: context.subjectId,
-        traceId: context.traceId
-      });
-      throw mapped;
+      throw publicError(error);
+    } finally {
+      await this.#finish(state, context);
     }
   }
 
   async *generateStream(body, context) {
-    let input;
+    const state = {};
     let outputChars = 0;
-    const startedAt = Date.now();
+    let settled = false;
     try {
-      const prepared = await this.#prepare(body);
-      input = prepared.input;
-      for await (const delta of prepared.provider.stream({ ...input, signal: context.signal })) {
+      const { input, provider } = await this.#prepare(body, context, state);
+      for await (const { delta, usage, complete } of provider.streamMetered(input)) {
+        if (complete !== undefined) {
+          await this.#finish(state, context, usage);
+          if (!usage) throw new ModelProxyError("model_usage_pending", 502);
+          if (!complete) throw new ModelProxyError("model_response_incomplete", 502);
+          settled = true;
+        }
         if (typeof delta !== "string" || delta.length === 0) continue;
         outputChars += delta.length;
-        if (outputChars > maximumOutputChars) {
-          throw new ModelUpstreamError(
-            "model_provider_response_invalid",
-            502,
-            `stream output exceeded ${maximumOutputChars} characters`
-          );
-        }
+        if (outputChars > maximumOutputChars) throw new ModelProxyError("model_provider_response_invalid", 502);
         yield delta;
       }
-      if (outputChars === 0) {
-        throw new ModelUpstreamError("model_provider_response_invalid", 502, "stream returned no output");
-      }
-      this.#log("info", {
-        durationMs: Date.now() - startedAt,
-        outputChars,
-        promptChars: input.prompt.length,
-        provider: input.provider,
-        status: "completed",
-        subjectId: context.subjectId,
-        traceId: context.traceId
-      });
+      if (!settled) throw new ModelProxyError("model_usage_pending", 502);
+      if (!outputChars) throw new ModelProxyError("model_provider_response_invalid", 502);
     } catch (error) {
-      const mapped = publicError(error);
-      this.#log("error", {
-        code: mapped.code,
-        detail: error instanceof ModelUpstreamError ? error.internalDetail : undefined,
-        durationMs: Date.now() - startedAt,
-        promptChars: input?.prompt.length,
-        provider: input?.provider,
-        status: "failed",
-        subjectId: context.subjectId,
-        traceId: context.traceId
-      });
-      throw mapped;
+      throw publicError(error);
+    } finally {
+      await this.#finish(state, context);
     }
   }
 }

@@ -1,6 +1,6 @@
 # Liteasy 正式云服务
 
-本包是 PostgreSQL 与私有 S3 API 对象存储的正式服务边界，不复用 `dev-cloud` 的 SQLite 或本地对象目录。当前已实现基础设施配置、数据库迁移、OIDC/JWKS 与 token introspection、S3 安全 readiness、流式 PDF 安全扫描、PostgreSQL/S3 文献树、组织存储策略与成员治理、团队批注、Crossref 推荐、个性化隐私、部署密钥型 OpenAI/DeepSeek 模型代理、服务端 Crossref/OpenAlex/Semantic Scholar 检索、受控外部 PDF 获取、公开模型与检索控制面、平台角色、用户/组织配额、受控支持访问及账号生命周期 API；独立管理前端位于 `products/liteasy/apps/admin`。托管密钥服务和目标环境证据仍未闭合，不能作为完整 Liteasy API 上线。
+本包是 PostgreSQL 与私有 S3 API 对象存储的正式服务边界，不复用 `dev-cloud` 的 SQLite 或本地对象目录。当前已实现基础设施配置、数据库迁移、OIDC/JWKS 与 token introspection、S3 安全 readiness、流式 PDF 安全扫描、PostgreSQL/S3 文献树、组织存储策略与成员治理、团队批注、Crossref 推荐、个性化隐私、按额度计量的云端模型代理、服务端 Crossref/OpenAlex/Semantic Scholar 检索、受控外部 PDF 获取、公开模型与检索控制面、平台角色、用户/组织配额、受控支持访问及账号生命周期 API；独立管理前端位于 `products/liteasy/apps/admin`。托管密钥服务和目标环境证据仍未闭合，不能作为完整 Liteasy API 上线。
 
 ## 强制边界
 
@@ -20,6 +20,23 @@
 数据库、身份、模型和对象存储凭据通过部署密钥或 SDK credential provider chain 注入，不写入普通 PostgreSQL 配置、仓库或 readiness 响应。配置项见 `.env.example`。
 
 ## 运行与验证
+
+### 云端模型用量与启用条件
+
+- 先执行 `030_cloud_model_usage.sql` 对应迁移，再部署 API、管理端与新版桌面。本次正式生成接口只接受新版请求：请求头 `X-Idempotency-Key` 为 UUID v4，正文仅含 `prompt` 和可选的 `images`、`outputFormat`。旧格式不再受理。使用独立的 OpenAI 项目凭据和官方 Responses API；不得将这组凭据复用到其他转发或可视化服务。
+- `LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT` 为全平台每日 token 上限，默认 `0`（关闭生成）。按获批预算及所选模型的最高适用单价设置，不将 token 上限当作独立的货币阈值。启用需配置 `LITEASY_MODEL_SOURCE_KEY_SECRET`、固定 `https://api.openai.com/v1`、部署认可的模型，并在管理端设置有效的 OpenAI 策略。策略配置的代理 URL 应与桌面账号 API 同源，避免向第三方发送登录令牌。验证 Keycloak 签发的桌面访问令牌带可信 `email_verified=true`。只在防火墙与私有网络确保唯有覆写 `X-Liteasy-Client-IP` 的受控网关可访问 API 时，才启用 `LITEASY_MODEL_TRUST_GATEWAY_IP`。
+- 用户默认每天 500 万 tokens，北京时间 00:00 开始新额度。按请求接受日结算；缓存命中包含在输入中，不能再加一次。未确认的上游消耗保留在当日预留中，不记作实际用量，也不尝试用同一 ID 重新提交给上游。该预留不影响下一业务日，不意味着供应商费用为零。运维应监控未确认记录、计量错误和平台额度耗尽；遇到用量突破预留上界时，当日云端生成停止。维护任务清理超过 30 天的个人用量和请求记录；全平台按日聚合不含用户标识。
+- `GET /v1/model/usage` 只按身份返回本人统计；管理端 `GET /v1/admin/model-usage` 读取平台汇总，`POST /v1/admin/model-usage/user` 查询用户，`POST /v1/admin/model-usage/set` 需管理员新鲜 MFA，按日期和修订号调整今天的额度并写审计。自设 API 和本地开发云不进入正式报表。
+
+在 staging 先用受控账号核验计数接口与实际响应（普通、流式、图片、结构化输出）、桌面统计和管理后台汇总对账；验证限额、换日、退出、断线及紧急停用。回滚可以关闭云端模型，不应退回未计量转发。
+
+### 站内信
+
+- 发布前先运行数据库迁移（含 `031_inbox.sql`），再部署 Liteasy API 和管理后台，最后交付桌面端。无需新增外部服务或密钥。
+- 「通知管理」保存和预览带自由标签的草稿，确认后发布。全体用户包括有效期内新注册的用户；指定通知可填写最多 100 个 Liteasy Subject ID。到期或撤回的通知不会出现在之后的用户 API 响应中。
+- 「反馈处理」可查看提交者和处理反馈。桌面只查看自己的反馈和处理状态，内部备注仅后台可见。反馈每账号滚动 24 小时最多 5 条，相同请求键重试不会重复提交。删除账号时清理个人反馈、收件关系和已读状态。
+- `/v1/inbox/*` 使用绑定桌面 client 的账号 token；`/v1/admin/inbox/*` 使用管理端 token，写操作需新鲜 MFA。平台管理员可在「账号与角色」分别授权 `notification_publisher` 与 `feedback_operator`。发布、撤回及反馈处理进入平台审计，正文和反馈备注不写入审计事件。
+- staging 验收时用两个独立桌面账号及分权管理员验证群发、指定用户隔离、跨设备已读、撤回、反馈处理及权限拒绝。真实 PostgreSQL 测试可在专用已迁移测试库运行：`LITEASY_TEST_DATABASE_URL=... LITEASY_TEST_DATABASE_SSL_MODE=disable node --test src/inboxRepository.test.mjs`（`disable` 仅用于本地测试库）。
 
 本服务不能使用 dev-cloud 的 SQLite 配置直接启动。先按 `.env.example` 提供 PostgreSQL、私有 S3、PDF 扫描器和 OIDC 配置，再执行：
 

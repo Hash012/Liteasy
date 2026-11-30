@@ -124,6 +124,7 @@ export function createIdentityVerifier(config, dependencies = {}) {
       }
       return {
         audience: expectedAudience,
+        ...(verified.payload.email_verified === true ? { emailVerified: true } : {}),
         authTime: Number(verified.payload.auth_time),
         authenticationMethods: stringArray(verified.payload.amr),
         clientId: typeof introspection.client_id === "string" ? introspection.client_id :

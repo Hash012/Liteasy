@@ -261,6 +261,8 @@ export class PostgresAccountLifecycleRepository {
         "DELETE FROM storage_quotas WHERE scope_type = 'user' AND scope_id = $1",
         [input.subjectId]
       );
+      await client.query("UPDATE cloud_model_requests SET subject_id = NULL, source_key = NULL WHERE subject_id = $1", [input.subjectId]);
+      await client.query("DELETE FROM cloud_model_user_days WHERE subject_id = $1", [input.subjectId]);
       const agentArtifacts = await client.query(
         "DELETE FROM agent_artifacts WHERE subject_id = $1",
         [input.subjectId]
@@ -292,6 +294,9 @@ export class PostgresAccountLifecycleRepository {
       );
       const accountTables = [
         ["academic_profiles", "deletedAcademicProfiles"],
+        ["inbox_feedback", "deletedInboxFeedback"],
+        ["inbox_notice_reads", "deletedInboxNoticeReads"],
+        ["inbox_notice_recipients", "deletedInboxNoticeRecipients"],
         ["local_library_manifest_entries", "deletedLocalLibraryManifestEntries"],
         ["personalization_signals", "deletedPersonalizationSignals"],
         ["personalization_terms", "deletedPersonalizationTerms"],

@@ -1,6 +1,7 @@
 import { readOrganizationActivity } from "./organizationActivity.mjs";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
+import { isIP } from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,7 @@ import { handleVisualizationRequest } from "./visualizationRoutes.mjs";
 import { handleDeviceControl } from "../../../packages/device-control/src/routes.mjs";
 import { DeviceControlError } from "../../../packages/device-control/src/service.mjs";
 import { MarketingWaitlistError } from "./marketingWaitlist.mjs";
+import { handleInbox, InboxError, inboxMaximumJsonBytes } from "../../../packages/shared/inbox.mjs";
 
 function sendJson(response, status, body) {
   response.writeHead(status, {
@@ -185,6 +187,20 @@ function errorMessage(code) {
     model_provider_unavailable: "The model provider is not configured or is temporarily unavailable.",
     model_request_aborted: "The model request was cancelled.",
     model_request_invalid: "The model request is invalid.",
+    model_account_ineligible: "An active account with a verified email is required to use the cloud model.",
+    model_accounting_unavailable: "Cloud model usage tracking is unavailable. Try again later.",
+    model_cloud_disabled: "The cloud model is temporarily unavailable.",
+    model_platform_quota_exhausted: "The service has reached its daily capacity.",
+    model_quota_day_changed: "The Beijing usage day changed. Refresh before saving.",
+    model_quota_exhausted: "You have reached your daily cloud model quota.",
+    model_quota_insufficient: "There are not enough tokens available for this request. Reduce the input or wait for the quota to reset.",
+    model_quota_invalid: "The requested cloud model quota adjustment is invalid.",
+    model_quota_revision_conflict: "The daily quota has changed. Refresh before saving.",
+    model_request_expired: "The cloud model request expired before generation started.",
+    model_request_rate_limited: "Too many cloud model requests. Wait briefly before retrying.",
+    model_request_replayed: "This cloud model request was already accepted.",
+    model_response_incomplete: "The cloud model did not complete the response within its output limit.",
+    model_usage_pending: "The provider did not confirm usage for this request.",
     pdf_security_rejected: "The PDF was rejected by the security policy.",
     recommendation_candidate_invalid: "The recommendation candidate is invalid.",
     recommendation_candidate_not_found: "The recommendation candidate is no longer available.",
@@ -207,6 +223,15 @@ function errorMessage(code) {
     recommendation_cache_scope_invalid: "The recommendation cache scope is invalid. Refresh and retry.",
     recommendation_documents_invalid: "Select up to three valid documents and retry.",
     recommendation_feedback_invalid: "The recommendation feedback is invalid.",
+    inbox_audience_invalid: "Select valid recipients before sending.",
+    inbox_cursor_invalid: "The inbox page cursor is invalid.",
+    inbox_expiry_invalid: "Set an expiry time in the future.",
+    inbox_feedback_rate_limit: "You can submit up to five feedback items every 24 hours.",
+    inbox_idempotency_conflict: "This feedback request was already used for different content.",
+    inbox_input_invalid: "Check the message fields and try again.",
+    inbox_not_found: "This message is no longer available.",
+    inbox_permission_required: "The current role does not allow this inbox action.",
+    inbox_version_conflict: "This item changed. Refresh it before trying again.",
     recommendation_style_invalid: "Select a valid recommendation style and retry.",
     recommendation_provider_response_invalid: "The literature provider returned an invalid response. Retry later.",
     recommendation_provider_timeout: "The literature provider timed out. Retry later.",
@@ -227,10 +252,12 @@ function errorMessage(code) {
 }
 
 function sendError(response, error, traceId) {
+  if (response.destroyed) return;
   const known = error instanceof AccountLifecycleError ||
     error instanceof DeviceControlError ||
     error instanceof ExternalRetrievalError ||
     error instanceof IdentityError ||
+    error instanceof InboxError ||
     error instanceof IntuechoLiteratureClientError ||
     error instanceof LibraryAuthorizationError ||
     error instanceof LibraryRepositoryError ||
@@ -241,7 +268,7 @@ function sendError(response, error, traceId) {
   const code = known ? error.code : "internal_error";
   const status = known ? error.status : 500;
   if (!known) console.error(`[cloud] ${traceId}`, error);
-  sendJson(response, status, { code, message: errorMessage(code), traceId });
+  sendJson(response, status, { code, message: errorMessage(code), traceId, ...(error instanceof ModelProxyError ? error.details : null) });
 }
 
 function modelStreamHeaders(response) {
@@ -256,24 +283,40 @@ function modelStreamHeaders(response) {
   });
 }
 
-async function sendModelStream(response, stream, provider, traceId) {
+function waitForModelDrain(response) {
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => { response.destroy(); ready(); }, 10_000);
+    timeout.unref();
+    function ready() {
+      clearTimeout(timeout);
+      response.off("drain", ready).off("close", ready).off("error", ready);
+      resolve();
+    }
+    response.once("drain", ready).once("close", ready).once("error", ready);
+    if (response.destroyed) ready();
+  });
+}
+
+async function sendModelStream(response, stream, traceId) {
   const iterator = stream[Symbol.asyncIterator]();
   const first = await iterator.next();
   if (first.done) throw new ModelProxyError("model_provider_response_invalid", 502);
   let answer = "";
   let started = false;
   try {
-    modelStreamHeaders(response);
+    if (!response.destroyed) modelStreamHeaders(response);
     started = true;
     let current = first;
     while (!current.done) {
       answer += current.value;
-      response.write(`${JSON.stringify({ delta: current.value, type: "delta" })}\n`);
+      if (!response.destroyed && !response.write(`${JSON.stringify({ delta: current.value, type: "delta" })}\n`)) {
+        await waitForModelDrain(response);
+      }
       current = await iterator.next();
     }
-    response.end(`${JSON.stringify({
+    if (!response.destroyed) response.end(`${JSON.stringify({
       answer,
-      execution: { backend: "cloud", mode: "live", provider },
+      execution: { backend: "cloud", mode: "live", provider: "cloud" },
       type: "completed"
     })}\n`);
   } catch (error) {
@@ -281,7 +324,7 @@ async function sendModelStream(response, stream, provider, traceId) {
     const known = error instanceof ModelProxyError;
     const code = known ? error.code : "internal_error";
     if (!known) console.error(`[cloud] ${traceId}`, error);
-    response.end(`${JSON.stringify({ code, message: errorMessage(code), traceId, type: "error" })}\n`);
+    if (!response.destroyed) response.end(`${JSON.stringify({ code, message: errorMessage(code), traceId, type: "error" })}\n`);
   }
 }
 
@@ -330,6 +373,19 @@ export function createCloudRequestHandler(runtime, config) {
         sendCorsPreflight(response);
         return;
       }
+      if (await handleInbox({
+        request, url, repository: runtime.inboxRepository,
+        authenticate: async ({ admin, mutation }) => {
+          const identity = await runtime.identityVerifier.verifyAuthorizationHeader(request.headers.authorization,
+            admin ? "liteasy-admin" : "liteasy-desktop", admin ? config.identity?.adminClientId : config.identity?.desktopClientId);
+          if (!admin) return { subjectId: identity.subject };
+          const principal = await runtime.platformAdminRepository.principal(identity);
+          if (mutation) requireFreshMfa(identity);
+          return { ...principal, traceId };
+        },
+        readBody: () => readJsonBody(request, inboxMaximumJsonBytes),
+        send: (value) => sendJson(response, 200, value)
+      })) return;
       if (request.method === "GET" && url.pathname === "/healthz") {
         sendJson(response, 200, { status: "ok" });
         return;
@@ -470,7 +526,14 @@ export function createCloudRequestHandler(runtime, config) {
           request.headers.authorization,
           "liteasy-desktop"
         );
-        sendJson(response, 200, await runtime.platformAdminRepository.loadModelPolicy());
+        const { cloudProxyEndpoint, policyVersion, syncedAt } = await runtime.platformAdminRepository.loadModelPolicy();
+        sendJson(response, 200, { cloudProxyEndpoint, defaultProvider: "cloud", policyVersion, syncedAt });
+        return;
+      }
+
+      if (request.method === "GET" && url.pathname === "/v1/model/usage") {
+        const identity = await runtime.identityVerifier.verifyAuthorizationHeader(request.headers.authorization, "liteasy-desktop", config.identity?.desktopClientId);
+        sendJson(response, 200, await runtime.cloudModelUsage.overview(identity.subject));
         return;
       }
 
@@ -528,12 +591,21 @@ export function createCloudRequestHandler(runtime, config) {
       ]).has(url.pathname)) {
         const identity = await runtime.identityVerifier.verifyAuthorizationHeader(
           request.headers.authorization,
-          "liteasy-desktop"
+          "liteasy-desktop",
+          config.identity?.desktopClientId
         );
+        if (!identity.emailVerified) throw new ModelProxyError("model_account_ineligible", 403);
+        const requestId = request.headers["x-idempotency-key"];
+        if (typeof requestId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId)) {
+          throw new ModelProxyError("model_request_invalid", 400);
+        }
         const body = await readJsonBody(request, 8 * 1024 * 1024);
         const controller = new AbortController();
         request.once("aborted", () => controller.abort());
         const context = {
+          requestId,
+          sourceIp: config.models?.trustGatewayIp && typeof request.headers["x-liteasy-client-ip"] === "string" && isIP(request.headers["x-liteasy-client-ip"])
+            ? request.headers["x-liteasy-client-ip"] : request.socket?.remoteAddress,
           signal: controller.signal,
           subjectId: identity.subject,
           traceId
@@ -542,12 +614,12 @@ export function createCloudRequestHandler(runtime, config) {
           await sendModelStream(
             response,
             runtime.modelProxyService.generateStream(body, context),
-            body.provider,
             traceId
           );
           return;
         }
-        sendJson(response, 200, await runtime.modelProxyService.generate(body, context));
+        const result = await runtime.modelProxyService.generate(body, context);
+        if (!response.destroyed) sendJson(response, 200, result);
         return;
       }
 
@@ -596,6 +668,20 @@ export function createCloudRequestHandler(runtime, config) {
           },
           principal
         });
+        return;
+      }
+
+      if ((request.method === "GET" && url.pathname === "/v1/admin/model-usage") ||
+          (request.method === "POST" && ["/v1/admin/model-usage/user", "/v1/admin/model-usage/set"].includes(url.pathname))) {
+        const identity = await runtime.identityVerifier.verifyAuthorizationHeader(request.headers.authorization, "liteasy-admin", config.identity?.adminClientId);
+        const isMutation = url.pathname.endsWith("/set");
+        if (isMutation) requireFreshMfa(identity);
+        const principal = await runtime.platformAdminRepository.principal(identity);
+        const input = request.method === "POST" ? await readJsonBody(request, 16 * 1024) : undefined;
+        const result = isMutation
+          ? await runtime.platformAdminRepository.setCloudModelQuota(principal, runtime.cloudModelUsage, { ...input, traceId })
+          : await runtime.platformAdminRepository.getCloudModelUsage(principal, runtime.cloudModelUsage, input);
+        sendJson(response, 200, result);
         return;
       }
 

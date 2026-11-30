@@ -8,6 +8,7 @@ import { HttpsPdfSecurityScanner } from "./pdfSecurityScanner.mjs";
 import { StorageMaintenanceService, storageMaintenanceHasFailures } from "./storageMaintenance.mjs";
 import { PostgresPersonalizationRepository } from "./personalizationRepository.mjs";
 import { PostgresExternalKnowledgeRepository } from "./externalKnowledgeService.mjs";
+import { PostgresCloudModelUsageRepository } from "./cloudModelUsageRepository.mjs";
 
 const config = loadCloudConfig();
 const pool = createPostgresPool(config.database);
@@ -15,6 +16,7 @@ const objectStore = new S3ObjectStore(config.s3);
 try {
   await verifyPostgresReadiness(pool);
   await verifyPostgresMigrations(pool);
+  const cloudModelUsage = await new PostgresCloudModelUsageRepository(pool).recoverExpired();
   await objectStore.assertSecurityConfiguration();
   const libraryRepository = new PostgresLibraryRepository(pool);
   const pdfUploadService = new PdfUploadService(
@@ -29,7 +31,7 @@ try {
     new PostgresPersonalizationRepository(pool),
     new PostgresExternalKnowledgeRepository(pool)
   ).run();
-  process.stdout.write(`${JSON.stringify({ ...result, pdfSecurity })}\n`);
+  process.stdout.write(`${JSON.stringify({ ...result, cloudModelUsage, pdfSecurity })}\n`);
   if (storageMaintenanceHasFailures(result) || pdfSecurity.failures.length > 0 || pdfSecurity.remaining > 0) {
     throw new Error("storage_maintenance_incomplete");
   }

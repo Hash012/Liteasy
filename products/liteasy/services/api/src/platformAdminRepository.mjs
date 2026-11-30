@@ -1,8 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { IdentityError } from "./identityVerifier.mjs";
 import { withPostgresTransaction } from "./postgres.mjs";
+import { withAccountWriteTransaction } from "./accountDeletionFence.mjs";
+import { maxDailyTokenOverride } from "./cloudModelUsageRepository.mjs";
+import { inboxRoles } from "../../../packages/shared/inbox.mjs";
 
-const roles = new Set(["platform_admin", "developer_diagnostics"]);
+const roles = new Set(["platform_admin", "developer_diagnostics", ...Object.values(inboxRoles)]);
 const scopeTypes = new Set(["user", "organization"]);
 const directModelProviderHosts = new Set([
   "api.deepseek.com",
@@ -122,10 +125,11 @@ function exactFields(input, allowed, code) {
     throw new PlatformAdminError(code);
   }
   for (const key of Object.keys(input)) {
+    if (allowed.has(key)) continue;
     if (secretFieldPattern.test(key)) {
       throw new PlatformAdminError("admin_secret_material_forbidden");
     }
-    if (!allowed.has(key)) throw new PlatformAdminError(code);
+    throw new PlatformAdminError(code);
   }
 }
 
@@ -819,6 +823,41 @@ export class PostgresPlatformAdminRepository {
     return mapModelPolicy(result.rows[0]);
   }
 
+  async getCloudModelUsage(principal, usage, input) {
+    this.#requirePlatformAdmin(principal);
+    if (input === undefined) return usage.overview();
+    exactFields(input, new Set(["subject"]), "model_quota_invalid");
+    const subject = identifier(input.subject, "identity_subject_invalid");
+    await this.#requireQuotaScope(this.pool, { scopeId: subject, scopeType: "user" });
+    return usage.overview(subject);
+  }
+
+  async setCloudModelQuota(principal, usage, input) {
+    this.#requirePlatformAdmin(principal);
+    exactFields(input, new Set(["subject", "day", "limitTokens", "expectedRevision", "reason", "idempotencyKey", "traceId"]), "model_quota_invalid");
+    const subject = identifier(input.subject, "identity_subject_invalid");
+    const { day, limitTokens, expectedRevision } = input;
+    if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isSafeInteger(limitTokens) ||
+        limitTokens < 0 || limitTokens > maxDailyTokenOverride || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+      throw new PlatformAdminError("model_quota_invalid", 400);
+    }
+    const reason = requiredText(input.reason, 8, 1000, "admin_reason_invalid");
+    const adjustment = { subject, day, limitTokens, expectedRevision };
+    return withAccountWriteTransaction(this.pool, subject, (client) => idempotentMutation(
+      client, principal.subjectId, input, "set_cloud_model_quota", { ...adjustment, reason }, async () => {
+        await this.#requireQuotaScope(client, { scopeId: subject, scopeType: "user" }, { lock: true });
+        const { previousLimitTokens, ...today } = await usage.setLimit(client, adjustment);
+        await appendAudit(client, {
+          action: "cloud_model_quota_updated", actorAudience: "liteasy-admin", actorId: principal.subjectId,
+          detail: { day, limitTokens, previousLimitTokens, revision: today.revision }, reason,
+          resourceType: "cloud_model_quota", traceId: identifier(input.traceId, "trace_id_invalid"),
+          scopeId: subject, scopeType: "user"
+        });
+        return { today };
+      }
+    ));
+  }
+
   async getModelPolicy(principal) {
     this.#requirePlatformAdmin(principal);
     return this.loadModelPolicy();
@@ -842,7 +881,7 @@ export class PostgresPlatformAdminRepository {
       80,
       "model_provider_invalid"
     ).toLowerCase();
-    if (!/^[a-z0-9][a-z0-9._-]*$/.test(defaultProvider)) {
+    if (defaultProvider !== "openai") {
       throw new PlatformAdminError("model_provider_invalid");
     }
     const expectedRevision = nonNegativeRevision(

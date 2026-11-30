@@ -17,6 +17,7 @@ function request(method, url, body, authorization = "Bearer valid") {
   stream.url = url;
   stream.headers = {
     authorization,
+    ...(/^\/v1\/model\/generate(?:-stream)?$/.test(url) ? { "x-idempotency-key": randomUUID() } : {}),
     ...(body === undefined ? {} : { "content-type": "application/json" })
   };
   return stream;
@@ -40,6 +41,44 @@ function response() {
 function jsonBody(result) {
   return JSON.parse(result.body.toString("utf8"));
 }
+
+test("inbox routes bind desktop subject and separately authorize admin actions with fresh MFA", async () => {
+  const instance = runtime();
+  const config = internalConfig();
+  config.identity.desktopClientId = "desktop-client";
+  config.identity.adminClientId = "admin-client";
+  const seen = [];
+  instance.identityVerifier.verifyAuthorizationHeader = async (header, audience, clientId) => {
+    assert.equal(clientId, audience === "liteasy-admin" ? "admin-client" : "desktop-client");
+    const subject = header?.split(" ")[1];
+    if (!subject || (audience === "liteasy-admin") === (subject === "desktop")) throw new IdentityError("access_token_audience_mismatch", 403);
+    return { subject, audience, authenticationMethods: ["mfa"], authTime: Date.now() / 1000 - (subject === "stale" ? 3600 : 0) };
+  };
+  instance.platformAdminRepository.principal = async ({ subject }) => ({ subjectId: subject, roles: [subject === "feedback" ? "feedback_operator" : "notification_publisher"] });
+  instance.inboxRepository = {
+    summary: async (subject) => { seen.push(subject); return { unreadCount: 2 }; },
+    changeNotice: async (actor, input, action) => { seen.push([actor.subjectId, input, action]); return { notice: {} }; },
+    adminFeedback: async () => ({ items: [], next: null })
+  };
+  const handler = createCloudRequestHandler(instance, config);
+  async function send(subject, path, body) {
+    const reply = response();
+    await handler(request(body === undefined ? "GET" : "POST", path, body, `Bearer ${subject}`), reply);
+    return { status: reply.status, body: jsonBody(reply) };
+  }
+  const payload = { id: randomUUID(), expectedRevision: 1 };
+  const publishPath = "/v1/admin/inbox/notices/publish";
+  assert.deepEqual(await send("desktop", "/v1/inbox/summary?subjectId=somebody-else"), { status: 200, body: { unreadCount: 2 } });
+  assert.equal((await send("desktop", publishPath, payload)).status, 403);
+  assert.equal((await send("feedback", publishPath, payload)).body.code, "inbox_permission_required");
+  assert.equal((await send("publisher", "/v1/admin/inbox/feedback")).body.code, "inbox_permission_required");
+  assert.equal((await send("stale", publishPath, payload)).body.code, "fresh_authentication_required");
+  assert.equal((await send("publisher", publishPath, { ...payload, actorId: "forged" })).body.code, "inbox_input_invalid");
+  assert.equal((await send("desktop", "/v1/inbox/feedback?after=9223372036854775808")).body.code, "inbox_cursor_invalid");
+  assert.equal((await send("publisher", publishPath, payload)).status, 200);
+  assert.equal((await send("feedback", "/v1/admin/inbox/feedback")).status, 200);
+  assert.deepEqual(seen, ["desktop", ["publisher", payload, "publish"]]);
+});
 
 test("device routes bind audience, client, account and per-device proof before pairing or claiming tasks", async () => {
   const states = new Map(); const instance = runtime();
@@ -135,6 +174,7 @@ function runtime() {
           audience,
           authenticationMethods: ["pwd", "mfa"],
           authTime: Math.floor(Date.now() / 1000) - 10,
+          emailVerified: true,
           subject: audience === "liteasy-admin" ? "admin_1" : "user_1"
         };
       },
@@ -570,24 +610,50 @@ test("authenticates formal model generation and derives the subject from the des
   });
   const result = response();
   await handler(request("POST", "/v1/model/generate", {
-    model: "gpt-6.1-terra",
-    prompt: "Explain this paper",
-    provider: "openai",
-    source: "cloud_proxy"
+    prompt: "Explain this paper"
   }), result);
 
   assert.equal(result.status, 200);
   assert.equal(jsonBody(result).answer, "Live answer");
   const call = instance.calls.find((item) => item.modelGenerate);
   assert.equal(call.modelContext.subjectId, "user_1");
+  assert.match(call.modelContext.requestId, /^[0-9a-f-]{36}$/);
   assert.match(call.modelContext.traceId, /^trace_/);
   assert.equal(instance.calls.some((item) => item.audience === "liteasy-desktop"), true);
+});
+
+test("binds cloud usage to the caller and checks admin MFA before changing a quota", async () => {
+  const instance = runtime();
+  const seen = [];
+  const verify = instance.identityVerifier.verifyAuthorizationHeader;
+  instance.identityVerifier.verifyAuthorizationHeader = async (header, audience) => {
+    if (header === "Bearer desktop" && audience !== "liteasy-desktop") throw new IdentityError("access_token_audience_mismatch", 403);
+    const identity = await verify(header, audience);
+    return header === "Bearer no-mfa" ? { ...identity, authenticationMethods: ["pwd"] } : identity;
+  };
+  instance.cloudModelUsage = { async overview(subject) { seen.push(subject); return { days: [] }; } };
+  instance.platformAdminRepository.getCloudModelUsage = (_principal, usage, input) => usage.overview(input?.subject);
+  instance.platformAdminRepository.setCloudModelQuota = async (_principal, _usage, input) => {
+    seen.push(input.limitTokens); return { today: {} };
+  };
+  const handler = createCloudRequestHandler(instance, internalConfig());
+  async function invoke(method, path, body, token) {
+    const output = response();
+    await handler(request(method, path, body, token), output);
+    return output;
+  }
+  assert.equal((await invoke("GET", "/v1/model/usage?subject=other", undefined, "Bearer desktop")).status, 200);
+  assert.equal((await invoke("GET", "/v1/admin/model-usage", undefined, "Bearer desktop")).status, 403);
+  assert.equal((await invoke("GET", "/v1/admin/model-usage", undefined, "Bearer admin")).status, 200);
+  assert.equal((await invoke("POST", "/v1/admin/model-usage/set", { limitTokens: 20 }, "Bearer no-mfa")).status, 403);
+  assert.equal((await invoke("POST", "/v1/admin/model-usage/set", { limitTokens: 20 }, "Bearer admin")).status, 200);
+  assert.deepEqual(seen, ["user_1", undefined, 20]);
 });
 
 test("permits bounded image-sized model requests while retaining the normal JSON limit elsewhere", async () => {
   const instance = runtime();
   const handler = createCloudRequestHandler(instance, internalConfig());
-  const body = { model: "gpt-6.1-terra", provider: "openai", source: "cloud_proxy", prompt: "Figure",
+  const body = { prompt: "Figure",
     images: [{ mediaType: "image/png", label: "Figure", base64: "a".repeat(2 * 1024 * 1024) }] };
   for (const path of ["/v1/model/generate", "/v1/model/generate-stream"]) {
     const result = response();
@@ -724,10 +790,7 @@ test("streams the desktop NDJSON contract through the authenticated cloud route"
   });
   const result = response();
   await handler(request("POST", "/v1/model/generate-stream", {
-    model: "gpt-6.1-terra",
-    prompt: "Stream this answer",
-    provider: "openai",
-    source: "cloud_proxy"
+    prompt: "Stream this answer"
   }), result);
 
   assert.equal(result.status, 200);
@@ -736,6 +799,7 @@ test("streams the desktop NDJSON contract through the authenticated cloud route"
   assert.deepEqual(events.map((event) => event.type), ["delta", "delta", "completed"]);
   assert.equal(events.at(-1).answer, "Live stream");
   assert.equal(events.at(-1).execution.mode, "live");
+  assert.equal(events.at(-1).execution.provider, "cloud");
 });
 
 test("finishes an already-started model stream with a stable error event", async () => {
@@ -749,10 +813,7 @@ test("finishes an already-started model stream with a stable error event", async
   });
   const result = response();
   await handler(request("POST", "/v1/model/generate-stream", {
-    model: "gpt-6.1-terra",
-    prompt: "Do not echo this input",
-    provider: "openai",
-    source: "cloud_proxy"
+    prompt: "Do not echo this input"
   }), result);
 
   assert.equal(result.status, 200);
@@ -773,10 +834,7 @@ test("returns stable model errors without exposing upstream details", async () =
   });
   const result = response();
   await handler(request("POST", "/v1/model/generate", {
-    model: "gpt-6.1-terra",
-    prompt: "Sensitive source text",
-    provider: "openai",
-    source: "cloud_proxy"
+    prompt: "Sensitive source text"
   }), result);
 
   assert.equal(result.status, 503);
@@ -1364,25 +1422,38 @@ test("maps PDF scanner rejection and outage to stable upload errors", async () =
 test("allows only exact configured CORS origins and returns a bounded preflight", async () => {
   const instance = runtime();
   const handler = createCloudRequestHandler(instance, {
-    allowedOrigins: ["http://tauri.localhost"], database: { sslMode: "verify-full" },
-    environment: "production", s3: { region: "test" }
+    allowedOrigins: ["http://tauri.localhost", "tauri://localhost"], database: { sslMode: "verify-full" },
+    environment: "production", s3: { region: "test" },
+    identity: { desktopClientId: "liteasy-desktop-public", issuer: "https://identity.example", revocationUrl: "https://identity.example/revoke" }
   });
-  const allowedRequest = request("OPTIONS", "/v1/library/tree");
-  allowedRequest.headers.origin = "http://tauri.localhost";
-  const allowedResponse = response();
-  await handler(allowedRequest, allowedResponse);
-  assert.equal(allowedResponse.status, 204);
-  assert.equal(allowedResponse.headers["access-control-allow-origin"], "http://tauri.localhost");
-  assert.equal(allowedResponse.headers["access-control-allow-credentials"], undefined);
-  assert.match(allowedResponse.headers["access-control-allow-headers"], /x-liteasy-session-id/);
-  assert.equal(allowedResponse.headers["access-control-allow-methods"], "DELETE, GET, PATCH, POST, OPTIONS");
+  for (const origin of ["http://tauri.localhost", "tauri://localhost"]) {
+    const allowedRequest = request("OPTIONS", "/v1/library/tree");
+    allowedRequest.headers.origin = origin;
+    const allowedResponse = response();
+    await handler(allowedRequest, allowedResponse);
+    assert.equal(allowedResponse.status, 204);
+    assert.equal(allowedResponse.headers["access-control-allow-origin"], origin);
+    assert.equal(allowedResponse.headers["access-control-allow-credentials"], undefined);
+    assert.match(allowedResponse.headers["access-control-allow-headers"], /x-liteasy-session-id/);
+    assert.equal(allowedResponse.headers["access-control-allow-methods"], "DELETE, GET, PATCH, POST, OPTIONS");
 
-  const deniedRequest = request("OPTIONS", "/v1/library/tree");
-  deniedRequest.headers.origin = "https://untrusted.example";
-  const deniedResponse = response();
-  await handler(deniedRequest, deniedResponse);
-  assert.equal(deniedResponse.status, 403);
-  assert.equal(deniedResponse.headers["access-control-allow-origin"], undefined);
+    const identityRequest = request("GET", "/v1/identity/desktop-config");
+    identityRequest.headers.origin = origin;
+    const identityResponse = response();
+    await handler(identityRequest, identityResponse);
+    assert.equal(identityResponse.status, 200);
+    assert.equal(identityResponse.headers["access-control-allow-origin"], origin);
+    assert.equal(jsonBody(identityResponse).clientId, "liteasy-desktop-public");
+  }
+
+  for (const origin of ["https://untrusted.example", "null", "tauri://localhost.attacker.example"]) {
+    const deniedRequest = request("OPTIONS", "/v1/library/tree");
+    deniedRequest.headers.origin = origin;
+    const deniedResponse = response();
+    await handler(deniedRequest, deniedResponse);
+    assert.equal(deniedResponse.status, 403);
+    assert.equal(deniedResponse.headers["access-control-allow-origin"], undefined);
+  }
 });
 
 test("authorizes a document by scope-bound id without exposing or opening its object", async () => {

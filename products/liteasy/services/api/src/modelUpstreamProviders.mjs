@@ -62,6 +62,7 @@ async function fetchUpstream(fetchImpl, url, init, signal, timeoutMs) {
   try {
     response = await fetchImpl(url, {
       ...init,
+      redirect: "error",
       signal: requestSignal(signal, timeoutMs)
     });
   } catch (error) {
@@ -107,11 +108,6 @@ function outputTextFromOpenAi(payload) {
   return null;
 }
 
-function outputTextFromDeepSeek(payload) {
-  const content = Array.isArray(payload?.choices) ? payload.choices[0]?.message?.content : undefined;
-  return typeof content === "string" && content.length > 0 ? content : null;
-}
-
 function openAiBody(input, model, stream) {
   return {
     input: input.images?.length ? [{ role: "user", content: [
@@ -136,16 +132,6 @@ function openAiBody(input, model, stream) {
   };
 }
 
-function deepSeekBody(input, model, stream) {
-  if (input.images?.length) throw new ModelUpstreamError("model_images_unsupported", 415, "configured provider does not support image input");
-  return {
-    messages: [{ content: input.prompt, role: "user" }],
-    model,
-    ...(input.outputFormat ? { response_format: { type: "json_object" } } : {}),
-    stream
-  };
-}
-
 async function* ssePayloads(response) {
   if (!response.body) {
     throw new ModelUpstreamError("model_provider_response_invalid", 502, "upstream stream has no body");
@@ -155,49 +141,37 @@ async function* ssePayloads(response) {
   let buffer = "";
   let byteLength = 0;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    byteLength += value.byteLength;
-    if (byteLength > maximumUpstreamBodyBytes) {
-      await reader.cancel().catch(() => {});
-      throw new ModelUpstreamError(
-        "model_provider_response_invalid",
-        502,
-        `upstream stream exceeded ${maximumUpstreamBodyBytes} bytes`
-      );
-    }
-    buffer += decoder.decode(value, { stream: true });
-    while (true) {
-      const boundary = buffer.match(/\r?\n\r?\n/);
-      if (!boundary || boundary.index === undefined) break;
-      const frame = buffer.slice(0, boundary.index);
-      buffer = buffer.slice(boundary.index + boundary[0].length);
-      const data = frame.split(/\r?\n/)
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).trimStart())
-        .join("\n");
-      if (!data || data === "[DONE]") continue;
-      try {
-        yield JSON.parse(data);
-      } catch {
-        throw new ModelUpstreamError("model_provider_response_invalid", 502, "invalid SSE JSON");
-      }
-    }
-  }
-  buffer += decoder.decode();
-  if (buffer.trim()) {
-    const data = buffer.split(/\r?\n/)
+  function readFrame(frame) {
+    const data = frame.split(/\r?\n/)
       .filter((line) => line.startsWith("data:"))
       .map((line) => line.slice(5).trimStart())
       .join("\n");
-    if (data && data !== "[DONE]") {
-      try {
-        yield JSON.parse(data);
-      } catch {
-        throw new ModelUpstreamError("model_provider_response_invalid", 502, "invalid final SSE JSON");
+    if (!data || data === "[DONE]") return undefined;
+    try { return JSON.parse(data); }
+    catch { throw new ModelUpstreamError("model_provider_response_invalid", 502, "invalid SSE JSON"); }
+  }
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > maximumUpstreamBodyBytes) {
+        throw new ModelUpstreamError("model_provider_response_invalid", 502, `upstream stream exceeded ${maximumUpstreamBodyBytes} bytes`);
+      }
+      buffer += decoder.decode(value, { stream: true });
+      while (true) {
+        const boundary = buffer.match(/\r?\n\r?\n/);
+        if (!boundary || boundary.index === undefined) break;
+        const frame = readFrame(buffer.slice(0, boundary.index));
+        buffer = buffer.slice(boundary.index + boundary[0].length);
+        if (frame !== undefined) yield frame;
       }
     }
+    const final = readFrame(buffer + decoder.decode());
+    if (final !== undefined) yield final;
+  } finally {
+    await reader.cancel().catch(() => undefined);
   }
 }
 
@@ -208,65 +182,49 @@ function providerHeaders(apiKey) {
   };
 }
 
+function openAiUsage(payload) {
+  const inputTokens = payload?.usage?.input_tokens;
+  const outputTokens = payload?.usage?.output_tokens;
+  const cachedTokens = payload?.usage?.input_tokens_details?.cached_tokens;
+  return [inputTokens, outputTokens, cachedTokens].every((count) => Number.isSafeInteger(count) && count >= 0 && count <= 1_000_000_000) && cachedTokens <= inputTokens
+    ? { cachedTokens, inputTokens, outputTokens } : null;
+}
+
 function createOpenAiProvider(config, options) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs;
+  function request(path, body, signal) {
+    return fetchUpstream(fetchImpl, upstreamUrl(config.baseUrl, path), {
+      body: JSON.stringify(body), headers: providerHeaders(config.apiKey), method: "POST"
+    }, signal, timeoutMs);
+  }
+  function meteredBody(input, stream) {
+    return { ...openAiBody(input, config.model, stream), max_output_tokens: input.outputLimit, store: false, truncation: "disabled" };
+  }
   return Object.freeze({
     supportsImages: true,
-    model: config.model,
-    async generate(input) {
-      const response = await fetchUpstream(fetchImpl, upstreamUrl(config.baseUrl, "responses"), {
-        body: JSON.stringify(openAiBody(input, config.model, false)),
-        headers: providerHeaders(config.apiKey),
-        method: "POST"
-      }, input.signal, timeoutMs);
-      const answer = outputTextFromOpenAi(await jsonPayload(response));
-      if (!answer) {
-        throw new ModelUpstreamError("model_provider_response_invalid", 502, "OpenAI response has no output text");
+    async countInput(input) {
+      const { input: content, model, text } = openAiBody(input, config.model, false);
+      const response = await request("responses/input_tokens", { input: content, model, text, truncation: "disabled" }, input.signal);
+      const payload = await jsonPayload(response);
+      if (!Number.isSafeInteger(payload?.input_tokens) || payload.input_tokens < 1) {
+        throw new ModelUpstreamError("model_provider_response_invalid", 502);
       }
-      return answer;
+      return payload.input_tokens;
     },
-    async *stream(input) {
-      const response = await fetchUpstream(fetchImpl, upstreamUrl(config.baseUrl, "responses"), {
-        body: JSON.stringify(openAiBody(input, config.model, true)),
-        headers: providerHeaders(config.apiKey),
-        method: "POST"
-      }, input.signal, timeoutMs);
+    async generateMetered(input) {
+      const payload = await jsonPayload(await request("responses", meteredBody(input, false), input.signal));
+      return { answer: outputTextFromOpenAi(payload), usage: openAiUsage(payload), complete: payload?.status === "completed" };
+    },
+    async *streamMetered(input) {
+      const response = await request("responses", meteredBody(input, true), input.signal);
       for await (const payload of ssePayloads(response)) {
         if (payload?.type === "response.output_text.delta" && typeof payload.delta === "string") {
-          yield payload.delta;
+          yield { delta: payload.delta };
+        } else if (["response.completed", "response.incomplete", "response.failed"].includes(payload?.type)) {
+          yield { usage: openAiUsage(payload.response), complete: payload.type === "response.completed" };
+          return;
         }
-      }
-    }
-  });
-}
-
-function createDeepSeekProvider(config, options) {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const timeoutMs = options.timeoutMs;
-  return Object.freeze({
-    model: config.model,
-    async generate(input) {
-      const response = await fetchUpstream(fetchImpl, upstreamUrl(config.baseUrl, "chat/completions"), {
-        body: JSON.stringify(deepSeekBody(input, config.model, false)),
-        headers: providerHeaders(config.apiKey),
-        method: "POST"
-      }, input.signal, timeoutMs);
-      const answer = outputTextFromDeepSeek(await jsonPayload(response));
-      if (!answer) {
-        throw new ModelUpstreamError("model_provider_response_invalid", 502, "DeepSeek response has no assistant content");
-      }
-      return answer;
-    },
-    async *stream(input) {
-      const response = await fetchUpstream(fetchImpl, upstreamUrl(config.baseUrl, "chat/completions"), {
-        body: JSON.stringify(deepSeekBody(input, config.model, true)),
-        headers: providerHeaders(config.apiKey),
-        method: "POST"
-      }, input.signal, timeoutMs);
-      for await (const payload of ssePayloads(response)) {
-        const delta = Array.isArray(payload?.choices) ? payload.choices[0]?.delta?.content : undefined;
-        if (typeof delta === "string" && delta.length > 0) yield delta;
       }
     }
   });
@@ -277,9 +235,6 @@ export function createModelUpstreamProviders(config = {}, options = {}) {
   const providers = {};
   if (config.providers?.openai) {
     providers.openai = createOpenAiProvider(config.providers.openai, { ...options, timeoutMs });
-  }
-  if (config.providers?.deepseek) {
-    providers.deepseek = createDeepSeekProvider(config.providers.deepseek, { ...options, timeoutMs });
   }
   return Object.freeze(providers);
 }

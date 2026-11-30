@@ -81,6 +81,8 @@ function parseAllowedOrigins(value, environment) {
     throw new Error("cloud_config_invalid: LITEASY_ALLOWED_ORIGINS cannot use a wildcard");
   }
   return origins.map((origin) => {
+    // Node's URL parser serializes non-HTTP schemes as the opaque origin "null".
+    if (origin === "tauri://localhost") return origin;
     let parsed;
     try {
       parsed = new URL(origin);
@@ -276,12 +278,16 @@ export function loadCloudConfig(env = process.env) {
   if (mobileClientId && [desktopClientId, adminClientId, managementClientId, intuechoServiceClientId, visualizationServiceClientId, literatureServiceClientId].includes(mobileClientId)) {
     throw new Error("cloud_config_invalid: LITEASY_IDP_MOBILE_CLIENT_ID must be a distinct public client");
   }
-  const modelProviders = Object.fromEntries(
-    ["openai", "deepseek"].flatMap((provider) => {
-      const configured = optionalModelProvider(env, provider, environment);
-      return configured ? [[provider, configured]] : [];
-    })
+  const openai = optionalModelProvider(env, "openai", environment);
+  const modelProviders = openai ? { openai } : {};
+  const tokenBudget = env.LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT?.trim();
+  const globalDailyTokens = !tokenBudget || tokenBudget === "0" ? 0 : parsePositiveInteger(
+    tokenBudget, "LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT", 0, 1_000_000_000
   );
+  if (globalDailyTokens && modelProviders.openai?.baseUrl.replace(/\/$/, "") !== "https://api.openai.com/v1") {
+    throw new Error("cloud_config_invalid: metered cloud models require the official OpenAI Responses endpoint");
+  }
+  const sourceKeySecret = globalDailyTokens ? requireDeploymentSecret(env, "LITEASY_MODEL_SOURCE_KEY_SECRET") : undefined;
   return Object.freeze({
     allowedOrigins: Object.freeze(parseAllowedOrigins(required(env, "LITEASY_ALLOWED_ORIGINS"), environment)),
     database: Object.freeze({
@@ -320,7 +326,10 @@ export function loadCloudConfig(env = process.env) {
       })
     }),
     models: Object.freeze({
+      globalDailyTokens,
       providers: Object.freeze(modelProviders),
+      sourceKeySecret,
+      trustGatewayIp: parseBoolean(env.LITEASY_MODEL_TRUST_GATEWAY_IP, "LITEASY_MODEL_TRUST_GATEWAY_IP"),
       timeoutMs: parsePositiveInteger(
         env.LITEASY_MODEL_TIMEOUT_MS,
         "LITEASY_MODEL_TIMEOUT_MS",
@@ -425,7 +434,7 @@ export function publicCloudConfig(config) {
     databaseTls: config.database.sslMode,
     environment: config.environment,
     identity: "oidc+jwks+rfc7662",
-    modelProxy: Object.keys(config.models?.providers ?? {}).length > 0 ? "configured" : "unavailable",
+    modelProxy: config.models?.globalDailyTokens > 0 && config.models.providers?.openai ? "configured" : "unavailable",
     objectStorage: "s3",
     region: config.s3.region
   };

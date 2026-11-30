@@ -13,6 +13,8 @@ import {
 } from "./externalKnowledgeService.mjs";
 import { PostgresLibraryRepository } from "./libraryRepository.mjs";
 import { ModelProxyService } from "./modelProxyService.mjs";
+import { PostgresCloudModelUsageRepository } from "./cloudModelUsageRepository.mjs";
+import { PostgresInboxRepository } from "./inboxRepository.mjs";
 import { createModelUpstreamProviders } from "./modelUpstreamProviders.mjs";
 import { verifyPostgresMigrations } from "./migrations.mjs";
 import { PostgresOrganizationGovernanceRepository } from "./organizationGovernanceRepository.mjs";
@@ -161,9 +163,11 @@ export async function startCloudRuntime(config, dependencies = {}) {
     config.models,
     { fetchImpl: dependencies.modelFetch }
   );
+  const cloudModelUsage = dependencies.cloudModelUsage ?? new PostgresCloudModelUsageRepository(pool, config.models);
   const modelProxyService = dependencies.modelProxyService ?? new ModelProxyService({
     loadPolicy: () => platformAdminRepository.loadModelPolicy(),
-    providers: modelProviders
+    providers: modelProviders,
+    usageRepository: cloudModelUsage
   });
   const retrievalConfig = config.retrieval ?? {
     contactEmail: config.recommendation.mailto,
@@ -233,6 +237,8 @@ export async function startCloudRuntime(config, dependencies = {}) {
       libraryRepository,
       literatureAuthorityClient,
       modelProxyService,
+      cloudModelUsage,
+      inboxRepository: dependencies.inboxRepository ?? new PostgresInboxRepository(pool),
       objectStore,
       marketingWaitlist,
       organizationGovernanceRepository,
