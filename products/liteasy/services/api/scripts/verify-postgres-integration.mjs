@@ -60,7 +60,9 @@ try {
     "026_normalize_library_literature_references.sql",
     "027_visualization_reservation_groups.sql",
     "028_device_control.sql",
-    "029_marketing_waitlist.sql"
+    "029_marketing_waitlist.sql",
+    "030_cloud_model_usage.sql",
+    "031_inbox.sql"
   ]);
   await assert.rejects(
     () => pool.query("CREATE TABLE app_role_must_not_create(id text)"),
