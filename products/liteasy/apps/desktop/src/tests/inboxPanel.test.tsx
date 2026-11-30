@@ -39,6 +39,15 @@ test("marks a notification on click and preserves feedback text and request ID o
   expect(submit.mock.calls[0][0]).toEqual(submit.mock.calls[1][0]);
   expect(submit.mock.calls[0][0]).toMatchObject({ title: feedback.title, body: feedback.body });
   expect(screen.getByLabelText(/反馈内容/)).toHaveValue("");
+  const feedbackToggle = screen.getByRole("button", { name: /搜索建议.*待处理/ });
+  expect(feedbackToggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText(feedback.body)).not.toBeVisible();
+  fireEvent.click(feedbackToggle);
+  expect(feedbackToggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText(feedback.body)).toBeVisible();
+  fireEvent.click(feedbackToggle);
+  expect(feedbackToggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText(feedback.body)).not.toBeVisible();
 });
 
 test("does not keep a previous account's unread badge or send its token to a changed endpoint", async () => {

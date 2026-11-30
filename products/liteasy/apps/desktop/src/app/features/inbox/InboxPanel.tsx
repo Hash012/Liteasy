@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Badge, Button, Field, Input, Spinner, Tab, TabList, Textarea } from "@fluentui/react-components";
 import { ArrowSyncRegular, MailRegular, SendRegular } from "@fluentui/react-icons";
+import { DisclosureSection } from "../../shared/ui/productPrimitives";
 import type { InboxClient, InboxNotice, InboxPage } from "./inboxClient";
 import "./inbox.css";
 
@@ -151,7 +152,15 @@ export function InboxPanel({ client, onLogin, onRead, visible = true }: { client
           </form>
           <h3>历史反馈</h3>
           {feedback.items.length > 0 ? <ul className="inbox-list">
-            {feedback.items.map((item) => <li key={item.id}><details className="inbox-feedback"><summary>{item.title} <Badge appearance="outline">{item.status === "resolved" ? "已处理" : "待处理"}</Badge> <time dateTime={item.createdAt}>{displayTime(item.createdAt)}</time></summary><p className="inbox-body">{item.body}</p></details></li>)}
+            {feedback.items.map((item) => <li key={item.id}>
+              <DisclosureSection icon={null} title={<span className="inbox-feedback-heading">
+                <span className="inbox-item-title">{item.title}</span>
+                <Badge appearance="outline">{item.status === "resolved" ? "已处理" : "待处理"}</Badge>
+                <time dateTime={item.createdAt}>{displayTime(item.createdAt)}</time>
+              </span>}>
+                <p className="inbox-body">{item.body}</p>
+              </DisclosureSection>
+            </li>)}
           </ul> : !feedback.loading && !feedback.failed && <p>暂无反馈记录。</p>}
         </>}
         {active.loading && <Spinner size="tiny" label="加载中" />}

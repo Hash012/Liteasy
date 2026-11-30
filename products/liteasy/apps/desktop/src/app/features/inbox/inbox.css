@@ -7,6 +7,5 @@
 .inbox-panel time { color: var(--text-secondary); font-size: 0.85em; }
 .inbox-body { padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 .inbox-compose { display: grid; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--border-subtle); }
-.inbox-feedback { padding: 8px; overflow-wrap: anywhere; }
-.inbox-feedback summary { cursor: pointer; }
+.inbox-feedback-heading { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; text-align: start; }
 .inbox-empty { padding: 16px; text-align: center; }

@@ -129,10 +129,14 @@
         "handleToggleFavoriteMessage"
       ],
       "interactions": [
-        "AssistantComposer"
+        "AssistantComposer",
+        "Popover",
+        "PopoverSurface",
+        "PopoverTrigger"
       ],
       "styles": [
-        "../../features/assistant/assistantView.css"
+        "../../features/assistant/assistantView.css",
+        "../../features/assistant/assistantCompact.css"
       ],
       "migration": "product-primitives",
       "disclosure": {
@@ -2115,6 +2119,41 @@
       "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
     },
     {
+      "path": "src/app/features/inbox/InboxPanel.tsx",
+      "batch": "M6",
+      "owner": "M6 surface owner / shared UI review",
+      "symbols": [
+        "displayTime",
+        "useInboxPage",
+        "revalidate",
+        "InboxPanel",
+        "refresh",
+        "toggleNotice",
+        "submit"
+      ],
+      "interactions": [
+        "form"
+      ],
+      "styles": [
+        "./inbox.css"
+      ],
+      "migration": "product-primitives",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": true,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
       "path": "src/app/features/layered-reading/ObsidianLikeGraphCanvas.tsx",
       "batch": "M5",
       "owner": "M5 surface owner / shared UI review",
@@ -2995,6 +3034,8 @@
       "owner": "M6 surface owner / shared UI review",
       "symbols": [
         "AssistantModelPicker",
+        "applySelection",
+        "selectCloud",
         "select"
       ],
       "interactions": [
@@ -3004,6 +3045,36 @@
       ],
       "styles": [
         "./assistantModelPicker.css"
+      ],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
+      "path": "src/app/features/models/CloudModelUsagePanel.tsx",
+      "batch": "M6",
+      "owner": "M6 surface owner / shared UI review",
+      "symbols": [
+        "isUsage",
+        "AccountUsage",
+        "load",
+        "CloudModelUsagePanel"
+      ],
+      "interactions": [],
+      "styles": [
+        "./cloudModelUsage.css"
       ],
       "migration": "existing-Fluent-adapter",
       "disclosure": {
@@ -7334,7 +7405,8 @@
         "moveDynamicTab",
         "getDockRegionTabs",
         "renderDockRegion",
-        "dockPageTarget"
+        "dockPageTarget",
+        "selectActivityView"
       ],
       "interactions": [
         "AiWorkbenchDialog",
@@ -7344,7 +7416,7 @@
         "button"
       ],
       "styles": [],
-      "migration": "existing-Fluent-adapter",
+      "migration": "inherited-semantic-surface",
       "disclosure": {
         "contextualActions": false,
         "semanticSection": false,

@@ -56,6 +56,15 @@ test("opens the inbox from the activity bar and sends account-bound feedback", a
   await panel.getByLabel(/反馈内容/).fill("希望增加搜索。");
   await panel.getByRole("button", { name: "提交反馈" }).click();
   await expect(panel.getByText("待处理", { exact: true })).toBeVisible();
+  const feedbackToggle = panel.getByRole("button", { name: /建议.*待处理/ });
+  const feedbackBody = panel.getByText("希望增加搜索。", { exact: true });
+  await expect(feedbackBody).toBeHidden();
+  await feedbackToggle.press("Enter");
+  await expect(feedbackToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(feedbackBody).toBeVisible();
+  await feedbackToggle.press("Space");
+  await expect(feedbackToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(feedbackBody).toBeHidden();
   await rail.getByRole("button", { name: "设置", exact: true }).click();
   await expect(inbox).toHaveAttribute("aria-pressed", "false");
   await expect(selectedActivity).toHaveCount(1);
