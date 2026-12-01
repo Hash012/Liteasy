@@ -141,7 +141,8 @@ try {
     "028_scope_derived_tags.sql",
     "029_community_command_receipts.sql",
     "030_structured_collaboration.sql",
-    "031_community_read_indexes.sql"
+    "031_community_read_indexes.sql",
+    "032_restore_annotation_target_constraints.sql"
   ];
   assert.equal(migrated.applied.every((name) => expectedMigrations.includes(name)), true);
   const stagedMigrationRows = await pool.query("SELECT name FROM schema_migrations ORDER BY name");
@@ -317,11 +318,44 @@ try {
   assert.deepEqual(beforeEventsMigration.applied, expectedMigrations.slice(15, 25));
   await pool.query("INSERT INTO community_notification_events(id,annotation_id,reply_id,actor_id) VALUES ('reply:migration-026', 'migration-015-parent', 'migration-015-existing-reply', 'migration-026-author')");
   await pool.query("INSERT INTO community_notifications(id,event_id,recipient_id,read_at) VALUES ('migration-026-notification', 'reply:migration-026', 'migration-026-reader', '2026-10-01T00:00:00.000Z')");
+  const triggerRepair = allMigrations.find((item) => item.name === "032_restore_annotation_target_constraints.sql");
+  assert.ok(triggerRepair);
+  const beforeTriggerRepair = fs.mkdtempSync(path.join(os.tmpdir(), "intuecho-before-032-"));
+  try {
+    for (const item of allMigrations.filter((item) => item.name < triggerRepair.name)) {
+      fs.writeFileSync(path.join(beforeTriggerRepair, item.name), item.sql);
+    }
+    const upgraded = await migrateIntuecho(migrationPool, { applicationRole: application.user, directory: beforeTriggerRepair });
+    assert.deepEqual(upgraded.applied, expectedMigrations.slice(25, -1));
+  } finally {
+    fs.rmSync(beforeTriggerRepair, { force: true, recursive: true });
+  }
+  await migrationPool.query(`
+    DROP TRIGGER annotations_require_target ON public.annotations;
+    CREATE TRIGGER annotations_require_target
+    AFTER INSERT OR UPDATE OF parent_annotation_id, share_to_plaza ON public.annotations
+    FOR EACH ROW EXECUTE FUNCTION public.validate_annotation_has_target();
+
+    DROP TRIGGER annotation_targets_preserve_requirement ON public.annotation_targets;
+    CREATE TRIGGER annotation_targets_preserve_requirement
+    AFTER DELETE ON public.annotation_targets
+    FOR EACH ROW EXECUTE FUNCTION public.validate_annotation_has_target();
+  `);
   const sourceConfirmedMigration = await migrateIntuecho(migrationPool, {
     applicationRole: application.user
   });
-  assert.deepEqual(sourceConfirmedMigration.applied, expectedMigrations.slice(25));
-  assert.deepEqual([...beforeEventsMigration.applied, ...sourceConfirmedMigration.applied], expectedMigrations.slice(15));
+  assert.deepEqual(sourceConfirmedMigration.applied, [triggerRepair.name]);
+  const repairedTriggers = await pool.query(`
+    SELECT tgname, tgdeferrable, tginitdeferred
+    FROM pg_catalog.pg_trigger
+    WHERE (tgrelid = 'public.annotations'::regclass AND tgname = 'annotations_require_target')
+       OR (tgrelid = 'public.annotation_targets'::regclass AND tgname = 'annotation_targets_preserve_requirement')
+    ORDER BY tgname
+  `);
+  assert.deepEqual(repairedTriggers.rows, [
+    { tgname: "annotation_targets_preserve_requirement", tgdeferrable: true, tginitdeferred: true },
+    { tgname: "annotations_require_target", tgdeferrable: true, tginitdeferred: true }
+  ]);
   const upgradedEvent = (await pool.query("SELECT kind,source_id,target_subject_id FROM community_notification_events WHERE id = 'reply:migration-026'")).rows[0];
   assert.deepEqual(upgradedEvent, { kind: "reply", source_id: "migration-015-existing-reply", target_subject_id: null });
   assert.equal((await pool.query("SELECT read_at FROM community_notifications WHERE id = 'migration-026-notification'")).rows[0].read_at.toISOString(), "2026-10-01T00:00:00.000Z");
@@ -1637,6 +1671,16 @@ try {
   const [publicationCreated] = await annotations.applyDesktopAnnotationPublications(userOne, [publicationOperation]);
   assert.equal(publicationCreated.state, "published");
   assert.equal(publicationCreated.remoteRevision, 1);
+  const missingTarget = (error) => error.code === "23514" && error.message === "annotation_target_required";
+  await assert.rejects(pool.query(
+    "DELETE FROM annotation_targets WHERE annotation_id = $1",
+    [publicationCreated.remoteAnnotationId]
+  ), missingTarget);
+  await assert.rejects(pool.query(`
+    INSERT INTO annotations(id, body, author_id, author_name, author_initials, author_profile_snapshot, visibility, share_to_plaza)
+    SELECT $2, body, author_id, author_name, author_initials, author_profile_snapshot, visibility, share_to_plaza
+    FROM annotations WHERE id = $1
+  `, [publicationCreated.remoteAnnotationId, randomUUID()]), missingTarget);
   const [publicationReplayed] = await annotations.applyDesktopAnnotationPublications(userOne, [{
     ...publicationOperation,
     updatedAt: "2026-08-09T01:00:00.000Z"
