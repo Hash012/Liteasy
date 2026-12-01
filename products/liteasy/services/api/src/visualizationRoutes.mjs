@@ -79,12 +79,12 @@ async function desktopIdentity(runtime, request) {
   );
 }
 
-async function adminPrincipal(runtime, request, { fresh = false } = {}) {
+async function adminPrincipal(runtime, request, { fresh = false, environment } = {}) {
   const identity = await runtime.identityVerifier.verifyAuthorizationHeader(
     request.headers.authorization,
     "liteasy-admin"
   );
-  if (fresh) requireFreshMfa(identity);
+  if (fresh) requireFreshMfa(identity, { environment });
   return runtime.platformAdminRepository.principal(identity);
 }
 
@@ -178,7 +178,7 @@ export async function handleVisualizationRequest({
     ["/v1/admin/visualization/quota-policies/set", "setQuotaPolicy"]
   ]);
   if (request.method === "POST" && adminMutations.has(url.pathname)) {
-    const principal = await adminPrincipal(runtime, request, { fresh: true });
+    const principal = await adminPrincipal(runtime, request, { fresh: true, environment: config.environment });
     const controller = new AbortController();
     request.once("aborted", () => controller.abort());
     const input = { ...await readJsonBody(request), traceId };

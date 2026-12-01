@@ -80,6 +80,37 @@ test("inbox routes bind desktop subject and separately authorize admin actions w
   assert.deepEqual(seen, ["desktop", ["publisher", payload, "publish"]]);
 });
 
+test("staging admin identity and inbox writes agree on the 30-minute MFA window", async () => {
+  const instance = runtime();
+  const config = { ...internalConfig(), environment: "staging" };
+  const authTime = Date.now() / 1000;
+  const sessions = {
+    recent: { authenticationMethods: ["pwd", "mfa"], authTime: authTime - 1200 },
+    stale: { authenticationMethods: ["pwd", "mfa"], authTime: authTime - 1860 },
+    password: { authenticationMethods: ["pwd"], authTime }
+  };
+  instance.identityVerifier.verifyAuthorizationHeader = async (header, audience) => {
+    const subject = header.split(" ")[1];
+    return { ...sessions[subject], audience, subject };
+  };
+  instance.platformAdminRepository.principal = async ({ subject }) => ({ subjectId: subject, roles: ["notification_publisher"] });
+  instance.inboxRepository = { changeNotice: async () => ({ notice: {} }) };
+  const handler = createCloudRequestHandler(instance, config);
+
+  for (const [subject, code] of [["recent", null], ["stale", "fresh_authentication_required"], ["password", "mfa_required"]]) {
+    const token = `Bearer ${subject}`;
+    const identity = response();
+    await handler(request("GET", "/v1/admin/me", undefined, token), identity);
+    assert.equal(identity.status, 200);
+    assert.equal(jsonBody(identity).authentication.fresh, code === null);
+
+    const mutation = response();
+    await handler(request("POST", "/v1/admin/inbox/notices/publish", { id: randomUUID(), expectedRevision: 1 }, token), mutation);
+    assert.equal(mutation.status, code ? 403 : 200);
+    if (code) assert.equal(jsonBody(mutation).code, code);
+  }
+});
+
 test("device routes bind audience, client, account and per-device proof before pairing or claiming tasks", async () => {
   const states = new Map(); const instance = runtime();
   instance.deviceControlService = new DeviceControlService({ async transaction(subject, operation) {

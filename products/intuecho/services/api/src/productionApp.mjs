@@ -37,11 +37,6 @@ function requireDesktopUser(request) {
   return request.intuechoDesktopUser;
 }
 
-function requireAdmin(request) {
-  if (!request.intuechoAdmin) throw new ProductionIdentityError("authentication_required");
-  return requireFreshAdminMfa(request.intuechoAdmin);
-}
-
 function isDesktopIntegrationRequest(request) {
   const pathname = request.url.split("?", 1)[0];
   if (request.method === "GET" && /^\/v1\/integrations\/desktop\/community-sources\/intuecho\.(annotation|reply|literature)\/[^/]+\/revisions\/[1-9]\d*$/.test(pathname)) return true;
@@ -133,6 +128,10 @@ function knownError(error) {
 
 export async function createProductionIntuechoApp(runtime, config, { logger = false } = {}) {
   const app = Fastify({ bodyLimit: 1024 * 1024, logger });
+  function requireAdmin(request) {
+    if (!request.intuechoAdmin) throw new ProductionIdentityError("authentication_required");
+    return requireFreshAdminMfa(request.intuechoAdmin, { environment: config.environment });
+  }
   await app.register(cors, {
     allowedHeaders: ["authorization", "content-type", "idempotency-key"],
     methods: ["DELETE", "GET", "POST", "PUT"],
@@ -274,8 +273,7 @@ export async function createProductionIntuechoApp(runtime, config, { logger = fa
     return { posts: await runtime.repository.listAdminPosts() };
   });
   app.post("/v1/admin/posts/:postId/moderate", async (request) => {
-    if (!request.intuechoAdmin) throw new ProductionIdentityError("authentication_required");
-    const admin = requireFreshAdminMfa(request.intuechoAdmin);
+    const admin = requireAdmin(request);
     return runtime.repository.moderatePost({
       action: request.body?.action,
       adminId: admin.subject,
@@ -285,8 +283,7 @@ export async function createProductionIntuechoApp(runtime, config, { logger = fa
     });
   });
   app.post("/v1/admin/accounts/:subjectId/delete", async (request) => {
-    if (!request.intuechoAdmin) throw new ProductionIdentityError("authentication_required");
-    const admin = requireFreshAdminMfa(request.intuechoAdmin);
+    const admin = requireAdmin(request);
     return runtime.accountLifecycleRepository.deleteAccount({
       idempotencyKey: request.body?.idempotencyKey,
       reason: request.body?.reason,

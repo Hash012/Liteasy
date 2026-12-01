@@ -73,6 +73,15 @@ test("requires recent MFA for forum moderation", () => {
   );
 });
 
+test("accepts forum administrator MFA up to 30 minutes only in staging", () => {
+  const identity = { audience: "liteasy-admin", authTime: 1_000, authenticationMethods: ["pwd", "mfa"] };
+  const staging = { environment: "staging", nowSeconds: 2_800 };
+  assert.equal(requireFreshAdminMfa(identity, staging), identity);
+  assert.throws(() => requireFreshAdminMfa(identity, { ...staging, nowSeconds: 2_801 }), /fresh_authentication_required/);
+  assert.throws(() => requireFreshAdminMfa(identity, { environment: "production", nowSeconds: 1_301 }), /fresh_authentication_required/);
+  assert.throws(() => requireFreshAdminMfa({ ...identity, authenticationMethods: ["pwd"] }, staging), /mfa_required/);
+});
+
 test("checks OIDC discovery, introspection auth and signing keys at readiness", async () => {
   const result = await verifyIntuechoIdentityReadiness(config, async (url) => {
     if (url === config.discoveryUrl) return { ok: true, async json() { return {

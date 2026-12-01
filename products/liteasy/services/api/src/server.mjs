@@ -14,7 +14,7 @@ import {
 } from "./config.mjs";
 import { AccountLifecycleError } from "./accountLifecycleError.mjs";
 import { ExternalRetrievalError } from "./externalRetrievalConnectors.mjs";
-import { IdentityError, requireFreshMfa } from "./identityVerifier.mjs";
+import { hasFreshMfa, IdentityError, requireFreshMfa } from "./identityVerifier.mjs";
 import { IntuechoLiteratureClientError } from "./intuechoLiteratureClient.mjs";
 import { authorizeLibraryScope, LibraryAuthorizationError } from "./libraryAuthorization.mjs";
 import { LibraryRepositoryError } from "./libraryRepository.mjs";
@@ -329,6 +329,7 @@ async function sendModelStream(response, stream, traceId) {
 }
 
 export function createCloudRequestHandler(runtime, config) {
+  const adminMfaOptions = { environment: config.environment };
   return async (request, response) => {
     const traceId = `trace_${randomUUID()}`;
     try {
@@ -380,7 +381,7 @@ export function createCloudRequestHandler(runtime, config) {
             admin ? "liteasy-admin" : "liteasy-desktop", admin ? config.identity?.adminClientId : config.identity?.desktopClientId);
           if (!admin) return { subjectId: identity.subject };
           const principal = await runtime.platformAdminRepository.principal(identity);
-          if (mutation) requireFreshMfa(identity);
+          if (mutation) requireFreshMfa(identity, adminMfaOptions);
           return { ...principal, traceId };
         },
         readBody: () => readJsonBody(request, inboxMaximumJsonBytes),
@@ -655,7 +656,7 @@ export function createCloudRequestHandler(runtime, config) {
           principal = await runtime.platformAdminRepository.principal(identity);
         } catch (error) {
           if (!(error instanceof PlatformAdminError) || error.code !== "platform_role_required") throw error;
-          requireFreshMfa(identity);
+          requireFreshMfa(identity, adminMfaOptions);
           principal = await runtime.platformAdminRepository.principal(identity, {
             activatePending: true,
             traceId
@@ -663,7 +664,7 @@ export function createCloudRequestHandler(runtime, config) {
         }
         sendJson(response, 200, {
           authentication: {
-            fresh: Number.isFinite(identity.authTime) && Date.now() / 1000 - identity.authTime <= 300,
+            fresh: hasFreshMfa(identity, adminMfaOptions),
             methods: identity.authenticationMethods
           },
           principal
@@ -675,7 +676,7 @@ export function createCloudRequestHandler(runtime, config) {
           (request.method === "POST" && ["/v1/admin/model-usage/user", "/v1/admin/model-usage/set"].includes(url.pathname))) {
         const identity = await runtime.identityVerifier.verifyAuthorizationHeader(request.headers.authorization, "liteasy-admin", config.identity?.adminClientId);
         const isMutation = url.pathname.endsWith("/set");
-        if (isMutation) requireFreshMfa(identity);
+        if (isMutation) requireFreshMfa(identity, adminMfaOptions);
         const principal = await runtime.platformAdminRepository.principal(identity);
         const input = request.method === "POST" ? await readJsonBody(request, 16 * 1024) : undefined;
         const result = isMutation
@@ -700,7 +701,7 @@ export function createCloudRequestHandler(runtime, config) {
         const identity = requireFreshMfa(await runtime.identityVerifier.verifyAuthorizationHeader(
           request.headers.authorization,
           "liteasy-admin"
-        ));
+        ), adminMfaOptions);
         const principal = await runtime.platformAdminRepository.principal(identity);
         const body = await readJsonBody(request);
         const method = adminMutationRoutes.get(url.pathname);
@@ -747,7 +748,7 @@ export function createCloudRequestHandler(runtime, config) {
         const identity = requireFreshMfa(await runtime.identityVerifier.verifyAuthorizationHeader(
           request.headers.authorization,
           "liteasy-admin"
-        ));
+        ), adminMfaOptions);
         const principal = await runtime.platformAdminRepository.principal(identity);
         sendJson(response, 200, await runtime.accountLifecycleService.setStatus(
           principal,
@@ -774,7 +775,7 @@ export function createCloudRequestHandler(runtime, config) {
         const identity = requireFreshMfa(await runtime.identityVerifier.verifyAuthorizationHeader(
           request.headers.authorization,
           "liteasy-admin"
-        ));
+        ), adminMfaOptions);
         const principal = await runtime.platformAdminRepository.principal(identity);
         const body = await readJsonBody(request);
         const scope = await runtime.platformAdminRepository.resolveSupportScope(principal, body);

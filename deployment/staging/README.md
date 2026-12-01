@@ -1143,6 +1143,8 @@ sudo docker compose \
 
 运行前去掉尖括号并替换为真实 subject 和至少 8 字符的审批原因。不要使用 Keycloak bootstrap 管理员作为产品平台管理员。执行后还要验证管理端 token 的 audience 为 `liteasy-admin`，并验证 MFA 新鲜度门禁。
 
+预发布管理后台的 MFA 窗口为 30 分钟，从上一次实际完成 MFA 的时间算起。部署更新后的 Liteasy API 和 Intuecho API；对于已存在的 realm，还要在 Keycloak `Clients → liteasy-admin-public → Advanced → Access Token Lifespan` 保存 `30 Minutes`（1800 秒）。这项设置仅改管理后台客户端，不改 realm 全局时长。已签发的令牌不会被延长，请在保存后重新认证一次，再验证超过 5 分钟仍可执行需要 MFA 的操作。
+
 ### 11.9 安装并验证每日维护任务
 
 操作位置：ECS。只有第 11.2 节 OSS 探针、真实 PDF 扫描服务和第 11.6 节 readiness 都通过后才执行。

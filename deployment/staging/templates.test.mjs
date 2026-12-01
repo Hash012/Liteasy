@@ -46,6 +46,10 @@ test("the staging realm has four PKCE clients and separated service identities",
     client.attributes?.["pkce.code.challenge.method"] === "S256" &&
     client.directAccessGrantsEnabled === false
   ), true);
+  assert.equal(realm.accessTokenLifespan, 300);
+  assert.deepEqual(realm.clients
+    .filter((client) => client.attributes?.["access.token.lifespan"] !== undefined)
+    .map((client) => [client.clientId, client.attributes["access.token.lifespan"]]), [["liteasy-admin-public", "1800"]]);
   assert.equal(new Set(realm.clients.map((client) => client.clientId)).size, realm.clients.length);
   assert.equal(realm.users.length, 1);
   assert.equal(realm.users[0].serviceAccountClientId, "liteasy-keycloak-admin");

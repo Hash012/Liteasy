@@ -148,6 +148,7 @@
       "redirectUris": ["${LITEASY_ADMIN_REDIRECT_URI}"],
       "webOrigins": ["${LITEASY_ADMIN_WEB_ORIGIN}"],
       "attributes": {
+        "access.token.lifespan": "1800",
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "${LITEASY_ADMIN_REDIRECT_URI}"
       },

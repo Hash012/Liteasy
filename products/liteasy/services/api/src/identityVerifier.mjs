@@ -159,11 +159,24 @@ export function createIdentityVerifier(config, dependencies = {}) {
   };
 }
 
-export function requireFreshMfa(identity, { maximumAgeSeconds = 300, nowSeconds = Date.now() / 1000 } = {}) {
-  if (identity.audience !== "liteasy-admin") throw new IdentityError("admin_audience_required", 403);
-  if (!identity.authenticationMethods.includes("mfa")) throw new IdentityError("mfa_required", 403);
+function freshMfaError(
+  identity,
+  { environment, maximumAgeSeconds = environment === "staging" ? 1800 : 300, nowSeconds = Date.now() / 1000 } = {}
+) {
+  if (identity.audience !== "liteasy-admin") return "admin_audience_required";
+  if (!identity.authenticationMethods.includes("mfa")) return "mfa_required";
   if (!Number.isFinite(identity.authTime) || nowSeconds - identity.authTime > maximumAgeSeconds || identity.authTime > nowSeconds + 5) {
-    throw new IdentityError("fresh_authentication_required", 403);
+    return "fresh_authentication_required";
   }
+  return null;
+}
+
+export function hasFreshMfa(identity, options) {
+  return freshMfaError(identity, options) === null;
+}
+
+export function requireFreshMfa(identity, options) {
+  const error = freshMfaError(identity, options);
+  if (error) throw new IdentityError(error, 403);
   return identity;
 }

@@ -126,6 +126,15 @@ test("requires recent MFA for high-risk administrator operations", () => {
   assert.throws(() => requireFreshMfa({ ...identity, audience: "liteasy-desktop" }, { nowSeconds: 1_100 }), /admin_audience_required/);
 });
 
+test("accepts administrator MFA up to 30 minutes only in staging", () => {
+  const identity = { audience: "liteasy-admin", authTime: 1_000, authenticationMethods: ["pwd", "mfa"] };
+  const staging = { environment: "staging", nowSeconds: 2_800 };
+  assert.equal(requireFreshMfa(identity, staging), identity);
+  assert.throws(() => requireFreshMfa(identity, { ...staging, nowSeconds: 2_801 }), /fresh_authentication_required/);
+  assert.throws(() => requireFreshMfa(identity, { environment: "production", nowSeconds: 1_301 }), /fresh_authentication_required/);
+  assert.throws(() => requireFreshMfa({ ...identity, authenticationMethods: ["pwd"] }, staging), /mfa_required/);
+});
+
 test("verifies OIDC discovery, introspection authentication and signing keys before readiness", async () => {
   const config = identityConfig();
   const result = await verifyIdentityProviderReadiness(config, async (url) => {

@@ -537,6 +537,36 @@ test("requires a centrally confirmed administrator and fresh MFA for moderation"
   }
 });
 
+test("staging moderation accepts recent MFA older than five minutes and rejects MFA older than thirty", async () => {
+  const authTime = Date.now() / 1000;
+  const instance = runtime({ identityVerifier: {
+    async verifyAuthorizationHeader(header, audience) {
+      return {
+        audience,
+        authenticationMethods: ["pwd", "mfa"],
+        authTime: authTime - (header === "Bearer recent" ? 1200 : 1860),
+        subject: "admin-1"
+      };
+    }
+  } });
+  const app = await createProductionIntuechoApp(instance, { ...config(), environment: "staging" });
+  try {
+    const request = {
+      method: "POST",
+      payload: { action: "withdraw", reason: "违反社区规范" },
+      url: "/v1/admin/posts/post-1/moderate"
+    };
+    const accepted = await app.inject({ ...request, headers: { authorization: "Bearer recent" } });
+    assert.equal(accepted.statusCode, 200, accepted.body);
+    const rejected = await app.inject({ ...request, headers: { authorization: "Bearer stale" } });
+    assert.equal(rejected.statusCode, 403, rejected.body);
+    assert.equal(rejected.json().code, "fresh_authentication_required");
+    assert.equal(instance.calls.filter((item) => item.moderatePost).length, 1);
+  } finally {
+    await app.close();
+  }
+});
+
 test("governs annotations and platform tag appeals through the isolated admin boundary", async () => {
   const instance = runtime();
   const app = await createProductionIntuechoApp(instance, config());
