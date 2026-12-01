@@ -30,7 +30,8 @@ sqlite-vec = "=0.1.9"
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.38.2"
 windows = { version = "=0.61.3", features = ["Win32_Foundation"] }
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
+winreg = "0.55"
 
 [features]
 default = ["custom-protocol"]

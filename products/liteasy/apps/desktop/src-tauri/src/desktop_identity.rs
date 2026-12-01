@@ -15,6 +15,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 use url::Url;
 
+#[cfg(windows)]
+#[path = "desktop-identity/windows_credentials.rs"]
+mod windows_credentials;
+
 #[derive(Default)]
 struct DesktopIdentityState {
     generation: u64,
@@ -175,18 +179,19 @@ fn save_refresh_credential(credential: &StoredRefreshCredential) -> Result<(), S
     }
     let serialized = serde_json::to_string(credential)
         .map_err(|_| "oauth_secure_storage_invalid".to_string())?;
+    #[cfg(windows)]
+    return windows_credentials::STORE.save(&serialized, clear_keyring_refresh_credential);
+    #[cfg(not(windows))]
     credential_entry()?
         .set_password(&serialized)
         .map_err(|_| "oauth_secure_storage_write_failed".to_string())
 }
 
 fn load_refresh_credential() -> Result<StoredRefreshCredential, String> {
-    let serialized = credential_entry()?
-        .get_password()
-        .map_err(|error| match error {
-            keyring::Error::NoEntry => "oauth_session_not_found".to_string(),
-            _ => "oauth_secure_storage_read_failed".to_string(),
-        })?;
+    #[cfg(windows)]
+    let serialized = windows_credentials::STORE.load(load_keyring_refresh_credential)?;
+    #[cfg(not(windows))]
+    let serialized = load_keyring_refresh_credential()?;
     let credential: StoredRefreshCredential = serde_json::from_str(&serialized)
         .map_err(|_| "oauth_secure_storage_invalid".to_string())?;
     if credential.refresh_token.is_empty() || credential.subject.is_empty() {
@@ -195,7 +200,21 @@ fn load_refresh_credential() -> Result<StoredRefreshCredential, String> {
     Ok(credential)
 }
 
+fn load_keyring_refresh_credential() -> Result<String, String> {
+    credential_entry()?.get_password().map_err(|error| match error {
+        keyring::Error::NoEntry => "oauth_session_not_found".to_string(),
+        _ => "oauth_secure_storage_read_failed".to_string(),
+    })
+}
+
 fn clear_refresh_credential() -> Result<(), String> {
+    #[cfg(windows)]
+    return windows_credentials::STORE.clear(clear_keyring_refresh_credential);
+    #[cfg(not(windows))]
+    clear_keyring_refresh_credential()
+}
+
+fn clear_keyring_refresh_credential() -> Result<(), String> {
     credential_entry()?
         .delete_credential()
         .or_else(|error| match error {

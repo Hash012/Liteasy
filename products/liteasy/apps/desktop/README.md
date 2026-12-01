@@ -68,6 +68,10 @@ dev-cloud 默认读取 `development/dev-cloud/.env.local` 作为本地密钥配�
 
 账号保存在本机 dev-cloud 数据库中；不要把密码写入源码、README 或提交。相同邮箱可登录 Intuecho，但 Desktop 获取的是 `liteasy-desktop` 会话，不能把该 token 交给论坛 Web。管理员账号不通过桌面公开注册，按 [dev-cloud README](../../../../development/dev-cloud/README.md#开发测试账号) 单独引导。
 
+正式桌面版只向构建时配置的 HTTPS `VITE_FORUM_API_URL` 来源发送 Liteasy 登录令牌。修改「Intuecho 同步端点」不会扩大信任范围；清空设置可恢复构建时默认端点。开发模式在未配置论坛来源时允许默认本地论坛 `http://127.0.0.1:4040`。
+
+Windows 的 Liteasy 登录续期凭据由当前用户的 DPAPI 加密，并存放在该用户的注册表下。升级时优先读取新格式；旧 Credential Manager 条目在新格式成功写入前仍可读取。macOS 继续使用系统钥匙串。模型 API key、WebDAV 等其他凭据不受此迁移影响。
+
 ## 测试与构建
 
 ### 不登录，使用自己的 API key
