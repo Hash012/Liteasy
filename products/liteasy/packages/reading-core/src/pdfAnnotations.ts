@@ -231,10 +231,11 @@ function isPublication(value: unknown): value is PdfAnnotationPublication {
   const hasFailureExplanation = typeof candidate.lastError === "string" && candidate.lastError.trim().length > 0;
   const hasPendingCreate = isPendingCreateOperation(candidate.pendingCreateOperation);
   const remoteRequired = candidate.state === "published" || candidate.state === "pending_update" ||
-    (candidate.state === "pending_retract" && !hasPendingCreate) ||
+    (candidate.state === "pending_retract" && !hasPendingCreate &&
+      candidate.pendingOperation?.operation !== "upsert" && candidate.outcome !== "unknown") ||
     (candidate.desiredVisibility === "private" && candidate.state === "failed" && !hasFailureExplanation);
   const pendingCreateCoherent = candidate.pendingCreateOperation === undefined ||
-    (hasPendingCreate && (candidate.state === "failed" || candidate.state === "pending_retract") &&
+    (hasPendingCreate && (candidate.state === "failed" || candidate.state === "pending_retract" || candidate.state === "pending_create") &&
       !hasRemoteAnnotation);
   const visibilityCoherent = candidate.state === "failed" ||
     (candidate.desiredVisibility === "private"

@@ -162,9 +162,12 @@ function failedPublication(
   return {
     ...(priorPublication?.actorBinding ? { actorBinding: priorPublication.actorBinding } : {}),
     ...(priorPublication?.authorProfile ? { authorProfile: priorPublication.authorProfile } : {}),
-    ...(priorPublication?.pendingOperation ? { pendingOperation: priorPublication.pendingOperation, outcome: "unknown" as const } : {}),
+    ...(priorPublication?.pendingOperation ? { pendingOperation: priorPublication.pendingOperation } : {}),
+    ...(priorPublication?.pendingOperation || priorPublication?.outcome === "unknown" || pendingCreate
+      ? { outcome: "unknown" as const } : {}),
     desiredVisibility: operation === "retract" ? "private" : "public",
-    lastError: !priorPublication?.pendingOperation && operation === "retract" && !message.includes("论坛仍公开")
+    lastError: priorPublication?.remoteAnnotationId && !priorPublication.pendingOperation &&
+      priorPublication.outcome !== "unknown" && !pendingCreate && operation === "retract" && !message.includes("论坛仍公开")
       ? `撤回未完成，论坛仍公开。${message}`
       : message,
     ...(priorPublication?.remoteAnnotationId
@@ -633,15 +636,17 @@ export function usePdfAnnotationPublicationController({
       return response;
     }
     try {
+      if (!requestActor) throw new Error("论坛账号尚未就绪，请在登录恢复后重试。");
       const recordedActor = priorPublication.actorBinding;
       if (!recordedActor) {
         if (!input.newPublication || input.restartReplay || priorPublication.pendingOperation ||
           priorPublication.pendingCreateOperation || priorPublication.remoteAnnotationId) {
           throw new Error("旧发布任务缺少原账号归属，已保留本地内容，请核实原发布账号。");
         }
-      } else if (!samePublicationActor(recordedActor, requestActor) &&
-        !(input.resumePublication && samePublicationActor(recordedActor, requestActor, { includeGeneration: false }))) {
-        throw new Error("发布任务属于原账号或先前会话，请使用原账号明确恢复。");
+      } else if (!samePublicationActor(recordedActor, requestActor, { includeGeneration: false })) {
+        throw new Error("当前账号或论坛与原发布任务不一致，请使用原账号和论坛恢复。");
+      } else if (!samePublicationActor(recordedActor, requestActor) && !input.resumePublication) {
+        throw new Error("这是同一账号的先前会话任务，请手动重试发布或撤回。");
       }
       if (requestActor) priorPublication = { ...priorPublication, actorBinding: requestActor };
       assertCurrentActor();
@@ -660,6 +665,10 @@ export function usePdfAnnotationPublicationController({
             operation: durableOperation
           } : undefined);
           if (!recovery) {
+            if (priorPublication.outcome === "unknown" || priorPublication.pendingOperation) {
+              return { ...priorPublication, desiredVisibility: "private", state: "failed",
+                lastError: "没有可用于核实撤回对象的原始发布请求；本地批注已保留。" };
+            }
             return input.annotation.publication.desiredVisibility === "private" &&
               input.annotation.publication.state === "failed"
               ? { ...input.annotation.publication }
@@ -700,8 +709,7 @@ export function usePdfAnnotationPublicationController({
         });
       } else {
         assertPublicSource();
-        const durableOperation = priorPublication.pendingOperation ?? (input.restartReplay
-          ? priorPublication.pendingCreateOperation : undefined);
+        const durableOperation = priorPublication.pendingOperation ?? priorPublication.pendingCreateOperation;
         if (durableOperation) {
           operation = durableOperation;
         } else {

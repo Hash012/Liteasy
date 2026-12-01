@@ -296,6 +296,27 @@ test("keeps browser-only annotation persistence for non-Tauri development", () =
   expect(window.localStorage.getItem(autoPublicKey)).toBe("true");
 });
 
+test("keeps the exact pending create when withdrawal is saved before its remote ID is known", () => {
+  const original = annotation("annotation-retract");
+  const pendingOperation = {
+    operation: "upsert" as const, annotationId: original.id, queueKey: `${original.paperIdentity.paperId}:${original.id}`,
+    revision: 1, updatedAt: "2026-08-10T00:00:00Z", body: "original body", literatureId: "literature-1",
+    sourcePassage: { anchorHash: "original-anchor", excerpt: "original excerpt", rects: [] }
+  };
+  const publication = {
+    desiredVisibility: "private" as const, state: "pending_retract" as const, outcome: "unknown" as const,
+    actorBinding: { endpoint: "https://community.example.invalid", issuer: "https://identity.example.invalid",
+      subject: "owner", scopeType: "user" as const, scopeId: "owner", sessionGeneration: "runtime:1" },
+    pendingOperation
+  };
+  const recovered = recoverPdfAnnotationPrivateState({
+    annotations: [{ ...original, publication, revision: 2 }], autoPublic: false, version: 2
+  });
+  expect(recovered.issues).toEqual([]);
+  expect(recovered.annotations[0].publication).toEqual(publication);
+  expect(recovered.replayItems[0]).toMatchObject({ operation: "retract", queueKey: pendingOperation.queueKey });
+});
+
 test("recovers pending retract with its original revision and stable queue key", () => {
   const pendingRetract = {
     ...annotation("annotation-retract"),

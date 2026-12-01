@@ -184,7 +184,9 @@ export function createForumClient({
       return { ...result, ...(source.locator ? { locator: source.locator } : {}) };
     },
     lookupAnnotationPublications: async (operations: readonly ForumAnnotationPublicationOperation[], actorBinding: PublicationActorBinding) => {
-      const failures = (message: string) => ({ results: operations.map((operation) => failedPublication(operation, message)) });
+      const failures = (message: string, details?: ForumFailureDetails) => ({
+        results: operations.map((operation) => failedPublication(operation, message, details))
+      });
       const actorIsCurrent = () => samePublicationActor(actorBinding, getActorBinding?.()) &&
         normalizePublicationActorBinding(actorBinding)?.endpoint === normalizePublicationActorBinding({ ...actorBinding, endpoint: apiBaseUrl })?.endpoint;
       if (!actorIsCurrent()) return failures("账号或会话已变化，请由原账号核实发布结果。");
@@ -206,11 +208,18 @@ export function createForumClient({
           if (query && counts.get(query.queueKey) === 1 && result.status === "matched" && result.annotationId === query.annotationId && result.revision === query.revision &&
               result.updatedAt === query.updatedAt && result.operationDigest === query.operationDigest &&
               receipt?.annotationId === query.annotationId && receipt?.queueKey === query.queueKey) return receipt;
+          if (query && counts.get(query.queueKey) === 1 && result.annotationId === query.annotationId) {
+            if (result.status === "not_found") return { annotationId: query.annotationId, queueKey: query.queueKey,
+              code: "PUBLICATION_LOOKUP_NOT_FOUND", error: "未找到原发布回执；原请求和本地批注已保留。" };
+            if (result.status === "conflict") return { annotationId: query.annotationId, queueKey: query.queueKey,
+              code: "PUBLICATION_LOOKUP_CONFLICT", error: "论坛记录与原请求版本不符；原请求和本地批注已保留。" };
+          }
           return { annotationId: result.annotationId, queueKey: result.queueKey, error: "原发布结果尚未核实；原请求和本地批注已保留。" };
         });
         return { results: normalizePublicationResults(operations, { results: receipts }) };
       } catch (error) {
-        return failures(forumPostFailure(error).error);
+        const { error: message, ...details } = forumPostFailure(error);
+        return failures(message, details);
       }
     },
     readPublicationAuthorProfile: async (actorBinding: PublicationActorBinding) => {

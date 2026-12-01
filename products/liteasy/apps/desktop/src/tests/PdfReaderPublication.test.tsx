@@ -16,6 +16,7 @@ import {
 } from "../app/features/pdf/pdfAnnotationStorage";
 import { resolvePaperIdentity } from "../app/features/paper-identity/paperIdentity";
 import type { Paper } from "../app/features/workspace/workspace.types";
+import type { PublicationActorBinding } from "../app/features/forum/publicationActorBinding";
 
 const paper: Paper = {
   doi: "10.1000/reader",
@@ -202,11 +203,21 @@ test("persists the prepared publication envelope from the real reader before ret
 });
 
 test("shows an unknown withdrawal without asserting that a lost response left it public", async () => {
-  renderStoredAnnotation(publicationAnnotation({ desiredVisibility: "private", state: "failed", outcome: "unknown",
+  const onChange = renderStoredAnnotation(publicationAnnotation({ desiredVisibility: "private", state: "failed", outcome: "unknown",
     actorBinding: { endpoint: "https://community.example.invalid", issuer: "https://identity.example.invalid",
       subject: "synthetic-a", scopeId: "synthetic-a", scopeType: "user", sessionGeneration: "runtime:1" },
     remoteAnnotationId: "remote-1", remoteRevision: 2, lastError: "撤回结果待核实。connection lost" }));
   expect(await screen.findByRole("status", { name: "撤回结果待核实：connection lost" })).toBeInTheDocument();
+  await userEvent.click(pdfAnnotationAction("Publication evidence", "重试撤回"));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ operation: "retract", resumePublication: true })));
+});
+
+test("can publish again after a confirmed withdrawal that retains the remote ID", async () => {
+  const onChange = renderStoredAnnotation(publicationAnnotation({
+    desiredVisibility: "private", state: "not_published", remoteAnnotationId: "remote-1", remoteRevision: 2
+  }));
+  await userEvent.click(publicationToggle());
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ operation: "update", resumePublication: true })));
 });
 
 test("requeues a current publish revision when note editing races literature hint collection", async () => {
@@ -366,6 +377,32 @@ test("replays a restart-durable unknown create outcome through the reader", asyn
     operation: "publish",
     restartReplay: true
   })));
+});
+
+test("waits for the matching forum session and saves a recovered operation after hydration", async () => {
+  const actor: PublicationActorBinding = {
+    endpoint: "https://community.example.invalid", issuer: "https://identity.example.invalid",
+    subject: "owner", scopeType: "user", scopeId: "owner", sessionGeneration: "runtime:1"
+  };
+  const publication: PdfAnnotationPublication = { actorBinding: actor, desiredVisibility: "public", state: "pending_create" };
+  savePdfAnnotations(pdfAnnotationStorageKey(paper), [publicationAnnotation(publication)]);
+  const persisted = vi.fn();
+  const onChange = vi.fn(async ({ onPreparedPublication }: Parameters<NonNullable<
+    React.ComponentProps<typeof PdfReader>["onChangeAnnotationPublication"]
+  >>[0]) => {
+    await onPreparedPublication?.(publication);
+    persisted();
+    return publication;
+  });
+  const reader = (publicationActor: PublicationActorBinding | null, currentPaper = paper) =>
+    <PdfReader publicationActor={publicationActor} onChangeAnnotationPublication={onChange} selectedPapers={[currentPaper]} zoom={100} />;
+  const view = renderWithPdfAnnotations(reader(null));
+  await screen.findByRole("button", { name: "展开批注：Publication evidence" });
+  view.rerender(reader({ ...actor, sessionGeneration: "another-runtime:1" }));
+  expect(onChange).not.toHaveBeenCalled();
+  view.rerender(reader(actor, { ...paper, title: "Updated metadata" }));
+  await waitFor(() => expect(persisted).toHaveBeenCalledOnce());
+  expect(onChange).toHaveBeenCalledOnce();
 });
 
 test("restarts a requested retract after an unknown create outcome through the reader", async () => {

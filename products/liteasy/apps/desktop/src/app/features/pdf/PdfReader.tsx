@@ -4,7 +4,8 @@ import { SearchHighlight, SearchOptions } from "../search/SearchOptions";
 import { noteLabels } from "../notes/noteLabels";
 import { comparePdfAnnotations, type PdfAnnotationSort } from "./pdfAnnotationSort";
 import { navigatePdfAnnotationList } from "./pdfAnnotationNavigation";
-import { PdfAnnotationDeleteDialog } from "./PdfAnnotationDeleteDialog";
+import { annotationMayBeOnForum, PdfAnnotationDeleteDialog } from "./PdfAnnotationDeleteDialog";
+import { samePublicationActor, type PublicationActorBinding } from "../forum/publicationActorBinding";
 import { PdfAnnotationSortPicker } from "./PdfAnnotationSortPicker";
 import { PdfAnnotationFilters, emptyPdfAnnotationFacets, matchesPdfAnnotationFacets } from "./PdfAnnotationFilters";
 import { compilePdfAnnotationQuery, teamPdfAnnotation } from "./pdfAnnotationQuery";
@@ -320,6 +321,7 @@ type PdfReaderProps = {
   onAddSelectionToConversation?: (context: ReaderConversationContext) => void;
   onSelectionChanged?: (selection: PdfReaderSelectionSnapshot | null) => void;
   onChangeAnnotationPublication?: (input: PdfAnnotationPublicationChange) => Promise<PdfAnnotationPublication>;
+  publicationActor?: PublicationActorBinding | null;
   loadOrganizationAnnotations?: (paper: Paper) => Promise<TeamAnnotation[]>;
   organizationAnnotationActorId?: string;
   canModerateOrganizationAnnotations?: boolean;
@@ -1567,6 +1569,7 @@ export function PdfReader({
   loadOrganizationAnnotations,
   organizationAnnotationActorId,
   onChangeAnnotationPublication,
+  publicationActor,
   onDeleteOrganizationAnnotation,
   onShareAnnotationToOrganization,
   onUpdateOrganizationAnnotation
@@ -1753,6 +1756,7 @@ export function PdfReader({
   const [hydratedAnnotationSource, setHydratedAnnotationSource] = useState<{
     storageKey: string | null;
     contentHash?: string;
+    replayItems?: ReturnType<typeof recoverPdfAnnotationPrivateState>["replayItems"];
   } | null>(null);
   // A replacement at the same path must finish reading before its hash can be saved.
   const hydratedAnnotationStorageKey = hydratedAnnotationSource?.storageKey === annotationStorageKey &&
@@ -2163,7 +2167,6 @@ export function PdfReader({
     annotationsRef.current = browserState.annotations;
     setAutoPublicAnnotations(browserState.autoPublic);
     let cancelled = false;
-    let readSucceeded = !isUserPaperArtifactStoreAvailable();
 
     if (!activePaper?.id) {
       setHydratedAnnotationSource({ storageKey: annotationStorageKey, contentHash: activePaper?.contentHash });
@@ -2179,14 +2182,13 @@ export function PdfReader({
         const stored = snapshot === undefined
           ? browserState
           : recoverPdfAnnotationPrivateState(snapshot, fallbackPaperIdentity);
-        readSucceeded = true;
         setAnnotations(stored.annotations);
         annotationsRef.current = stored.annotations;
         setAutoPublicAnnotations(stored.autoPublic);
         if (stored.issues.length > 0) {
           setStatus("部分批注附加信息损坏；用户内容已保留，可检查后重试。");
         }
-        queueMicrotask(() => replayRecoveredPublications(stored));
+        setHydratedAnnotationSource({ storageKey: annotationStorageKey, contentHash: activePaper.contentHash, replayItems: stored.replayItems });
       })
       .catch((error: unknown) => {
         // A failed native read must never be followed by writing an empty browser fallback.
@@ -2196,19 +2198,19 @@ export function PdfReader({
           setAnnotationLoadError(`无法读取批注：${detail}。请重试恢复，磁盘内容保持不变。`);
           setStatus("批注尚未恢复，保存暂不可用。");
         } else {
-          queueMicrotask(() => replayRecoveredPublications(browserState));
-        }
-      })
-      .finally(() => {
-        if (!cancelled && readSucceeded) {
-          setHydratedAnnotationSource({ storageKey: annotationStorageKey, contentHash: activePaper.contentHash });
+          setHydratedAnnotationSource({ storageKey: annotationStorageKey, contentHash: activePaper.contentHash, replayItems: browserState.replayItems });
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [activePaper, activePaper?.contentHash, annotationStorageKey, autoPublicStorageKey, annotationLoadAttempt]);
+  }, [activePaper?.id, activePaper?.contentHash, annotationStorageKey, autoPublicStorageKey, annotationLoadAttempt]);
+
+  useEffect(() => {
+    if (!hydratedAnnotationStorageKey || !hydratedAnnotationSource?.replayItems || annotationLoadError) return;
+    replayRecoveredPublications(hydratedAnnotationSource.replayItems);
+  }, [hydratedAnnotationStorageKey, hydratedAnnotationSource, annotationLoadError, publicationActor, onChangeAnnotationPublication]);
 
   useEffect(() => {
     setSelection(null);
@@ -2737,10 +2739,10 @@ export function PdfReader({
     setAnnotations(next);
   }
 
-  function replayRecoveredPublications(recovery: ReturnType<typeof recoverPdfAnnotationPrivateState>) {
+  function replayRecoveredPublications(replayItems: ReturnType<typeof recoverPdfAnnotationPrivateState>["replayItems"]) {
     if (!annotationMutationIsCurrent() || !activePaper || !onChangeAnnotationPublication) return;
-    for (const item of recovery.replayItems) {
-      const annotation = recovery.annotations.find((candidate) => candidate.id === item.annotationId);
+    for (const item of replayItems) {
+      const annotation = annotationsRef.current.find((candidate) => candidate.id === item.annotationId);
       if (!annotation || annotation.revision !== item.revision ||
         restartOperation(annotation) !== item.operation) continue;
       queueRestartPublication(annotation, item.operation, item.queueKey);
@@ -2754,6 +2756,7 @@ export function PdfReader({
       `${annotation.paperIdentity.paperId}:${annotation.id}`
   ) {
     if (!annotationMutationIsCurrent()) return;
+    if (publicationActor !== undefined && !samePublicationActor(annotation.publication.actorBinding, publicationActor)) return;
     const attemptKey = `${queueKey}:${annotation.revision}:${operation}`;
     if (replayedPublicationKeysRef.current.has(attemptKey)) return;
     replayedPublicationKeysRef.current.add(attemptKey);
@@ -2885,6 +2888,10 @@ export function PdfReader({
   }
 
   function requestPublication(annotation: PdfAnnotationV2, operation: "publish" | "update" | "retract") {
+    if (publicationActor === null) {
+      setStatus("论坛账号尚未就绪，请在登录恢复后重试。");
+      return;
+    }
     const desiredVisibility = operation === "retract" ? "private" : "public";
     publicationIntentsRef.current.set(annotation.id, desiredVisibility);
     const pending = revisePdfAnnotation(annotation, {
@@ -3481,7 +3488,7 @@ export function PdfReader({
     const annotation = annotationsRef.current.find((item) => item.id === annotationId);
     if (!annotation) return;
     if (!isPublic && !publicationTransportsRef.current.has(annotationId) &&
-      annotation.publication.state === "pending_create" && !annotation.publication.remoteAnnotationId) {
+      annotation.publication.state === "pending_create" && !annotationMayBeOnForum(annotation.publication)) {
       publicationIntentsRef.current.set(annotationId, "private");
       const cancelled = revisePdfAnnotation(annotation, {
         publication: { desiredVisibility: "private", state: "not_published" },
@@ -3550,7 +3557,7 @@ export function PdfReader({
     let transport = publicationTransportsRef.current.get(annotation.id);
 
     publicationIntentsRef.current.set(annotation.id, "private");
-    if (pendingCreate && !transport) {
+    if (pendingCreate && !transport && !annotationMayBeOnForum(annotation.publication)) {
       remove();
       return;
     }
@@ -3591,7 +3598,7 @@ export function PdfReader({
         remove();
         return;
       }
-      if (transport?.operation === "retract" || annotation.publication.state === "pending_retract") {
+      if (transport?.operation === "retract") {
         return;
       }
       const createdPublication = settledPublication ?? latest?.publication ?? annotation.publication;
@@ -3613,11 +3620,11 @@ export function PdfReader({
       setCurrentAnnotations((current) => current.map((item) => item.id === annotation.id ? pending : item));
       await Promise.resolve();
       if (!stillCurrent()) return;
-      const retracted = await applyPublication(pending, "retract");
+      const retracted = await applyPublication(pending, "retract", false, undefined, { resumePublication: true });
       if (retracted?.state === "not_published") remove();
       return;
     }
-    if (!annotation.publication.remoteAnnotationId && !annotation.publication.pendingCreateOperation) {
+    if (!annotationMayBeOnForum(annotation.publication)) {
       remove();
       return;
     }
@@ -3636,7 +3643,7 @@ export function PdfReader({
     setAnnotationPopup(null);
     await Promise.resolve();
     if (!stillCurrent()) return;
-    const retracted = await applyPublication(pending, "retract");
+    const retracted = await applyPublication(pending, "retract", false, undefined, { resumePublication: true });
     if (retracted?.state === "not_published") remove();
   }
 
@@ -4073,9 +4080,15 @@ export function PdfReader({
                               {objectWorkbench?.captureAnnotation ? <MenuItem icon={<WhiteboardRegular />}
                                 onClick={() => { if (activePaper) void objectWorkbench.captureAnnotation?.(annotationCaptureInput(annotation), "board").catch((error) => setStatus(error.message)); }}>加入研究白板</MenuItem> : null}
                               {annotation.kind !== "text" && annotation.kind !== "ink" && !annotation.quickAsk ? <>
-                                <MenuItem icon={<GlobeRegular />} onClick={() => setAnnotationPublic(annotation.id, annotation.publication.desiredVisibility !== "public")}>
-                                  {annotation.publication.desiredVisibility === "public" ? "从论坛撤回" : "公开到论坛"}
+                                <MenuItem icon={<GlobeRegular />} onClick={() => setAnnotationPublic(annotation.id,
+                                  annotation.publication.desiredVisibility !== "public" && annotation.publication.state !== "pending_retract" &&
+                                  !annotationMayBeOnForum(annotation.publication))}>
+                                  {annotation.publication.desiredVisibility === "public" ? "从论坛撤回"
+                                    : annotation.publication.state === "pending_retract" || annotationMayBeOnForum(annotation.publication)
+                                      ? "重试撤回" : "公开到论坛"}
                                 </MenuItem>
+                                {annotation.publication.state === "failed" && annotation.publication.desiredVisibility === "public"
+                                  ? <MenuItem icon={<GlobeRegular />} onClick={() => setAnnotationPublic(annotation.id, true)}>重试公开</MenuItem> : null}
                                 {onShareAnnotationToOrganization ? <MenuItem icon={<ShareRegular />} disabled={sharingAnnotationId !== null}
                                   onClick={() => void shareAnnotationToOrganization(annotation)}>共享批注到组织</MenuItem> : null}
                               </> : null}

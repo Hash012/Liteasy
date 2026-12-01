@@ -2436,6 +2436,7 @@ export function AppShell({
         paperRelationsTransport={effectiveModelTransport}
         onLoadForumFeed={forum.loadFeed}
         onChangeAnnotationPublication={pdfAnnotationPublication.actions.changePublication}
+        publicationActor={accountSession ? getPublicationActorBinding() ?? null : null}
         onStartAnalysis={startReaderScopedAnalysis}
         onAddReaderContextToConversation={addReaderContextToConversation}
         onReaderSelectionChanged={extensionRuntime.actions.publishReaderSelection}

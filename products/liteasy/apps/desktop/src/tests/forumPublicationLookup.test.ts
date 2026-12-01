@@ -30,7 +30,10 @@ test.each(["not_found", "conflict", "duplicate", "wrong_digest", "incomplete"])(
     return { ok: true, json: async () => ({ results }) } as Response;
   });
   const client = createForumClient({ apiBaseUrl: actor.endpoint, sessionId: "synthetic", getActorBinding: () => actor, fetchImpl: fetchImpl as typeof fetch });
-  expect((await client.lookupAnnotationPublications([original], actor)).results[0]).toMatchObject({ state: "failed", pendingOperation: original });
+  const result = (await client.lookupAnnotationPublications([original], actor)).results[0];
+  expect(result).toMatchObject({ state: "failed", pendingOperation: original });
+  if (status === "not_found") expect(result).toMatchObject({ code: "PUBLICATION_LOOKUP_NOT_FOUND" });
+  if (status === "conflict") expect(result).toMatchObject({ code: "PUBLICATION_LOOKUP_CONFLICT" });
   expect(fetchImpl).toHaveBeenCalledOnce();
 });
 

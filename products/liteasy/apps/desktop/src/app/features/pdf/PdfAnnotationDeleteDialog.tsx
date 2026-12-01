@@ -1,6 +1,11 @@
 import { useEffect, useRef } from "react";
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from "@fluentui/react-components";
-import type { PdfAnnotationV2 } from "./pdfAnnotationStorage";
+import type { PdfAnnotationPublication, PdfAnnotationV2 } from "./pdfAnnotationStorage";
+
+export function annotationMayBeOnForum(publication: PdfAnnotationPublication) {
+  return Boolean((publication.state !== "not_published" && publication.remoteAnnotationId) || publication.pendingOperation ||
+    publication.pendingCreateOperation || publication.outcome === "unknown");
+}
 
 export function PdfAnnotationDeleteDialog({ annotation, onCancel, onConfirm, restoreFocus }: {
   annotation: PdfAnnotationV2; onCancel(): void; onConfirm(): void; restoreFocus(): void;
@@ -12,7 +17,7 @@ export function PdfAnnotationDeleteDialog({ annotation, onCancel, onConfirm, res
     return () => { cancelAnimationFrame(frame); requestAnimationFrame(restoreFocus); };
   }, []);
   const publication = annotation.publication;
-  const needsRetraction = Boolean(publication.remoteAnnotationId || publication.pendingCreateOperation ||
+  const needsRetraction = Boolean(annotationMayBeOnForum(publication) ||
     publication.state === "pending_create" || publication.state === "pending_retract");
   return <Dialog open onOpenChange={(_, data) => { if (!data.open) onCancel(); }}>
     <DialogSurface aria-label="删除批注确认" className="pdf-annotation-delete-dialog">

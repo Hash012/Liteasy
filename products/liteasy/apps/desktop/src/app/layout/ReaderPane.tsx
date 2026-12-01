@@ -84,6 +84,7 @@ type ReaderPaneProps = {
   onOpenVisualization?: (data: VisualizationTabData) => void;
   onLoadForumFeed?: (query: ForumFeedQuery) => Promise<ForumPost[]>;
   onChangeAnnotationPublication?: (input: PdfAnnotationPublicationChange) => Promise<PdfAnnotationPublication>;
+  publicationActor?: import("../features/forum/publicationActorBinding").PublicationActorBinding | null;
   onDeleteOrganizationAnnotation?: (input: { annotation: TeamAnnotation; paper: Paper }) => Promise<void>;
   onShareAnnotationToOrganization?: (input: {
     annotation: PdfAnnotation;
@@ -164,6 +165,7 @@ export function ReaderPane({
   onOpenVisualization,
   onLoadForumFeed,
   onChangeAnnotationPublication,
+  publicationActor,
   onDeleteOrganizationAnnotation,
   onShareAnnotationToOrganization,
   onUpdateOrganizationAnnotation,
@@ -265,6 +267,7 @@ export function ReaderPane({
             onAddSelectionToConversation={onAddReaderContextToConversation}
             onSelectionChanged={onReaderSelectionChanged}
             onChangeAnnotationPublication={onChangeAnnotationPublication}
+            publicationActor={publicationActor}
             onDeleteOrganizationAnnotation={onDeleteOrganizationAnnotation}
             onShareAnnotationToOrganization={onShareAnnotationToOrganization}
             onUpdateOrganizationAnnotation={onUpdateOrganizationAnnotation}
