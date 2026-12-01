@@ -4,19 +4,40 @@ use profile::{commit, prepare_backup, prepare_restore, validate_profile};
 use rusqlite::{params, Connection};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-fn fixture() -> (PathBuf, Connection) {
-    let root = std::env::temp_dir().join(format!(
+
+fn create_fixture_root() -> PathBuf {
+    static NEXT_FIXTURE_ID: AtomicU64 = AtomicU64::new(0);
+    let prefix = format!(
         "liteasy-recovery-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
-    ));
+    );
+    loop {
+        let fixture_id = NEXT_FIXTURE_ID.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("{prefix}-{fixture_id}"));
+        match fs::create_dir(&root) {
+            Ok(()) => return root,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("failed to create fixture directory {root:?}: {error}"),
+        }
+    }
+}
+
+fn fixture() -> (PathBuf, Connection) {
+    let root = create_fixture_root();
     fs::create_dir_all(root.join("data/objects")).unwrap();
     fs::create_dir_all(root.join("library/.liteasy/paper-artifacts/paper-hash")).unwrap();
     fs::create_dir_all(root.join("external")).unwrap();
