@@ -23,8 +23,9 @@
 
 ### 云端模型用量与启用条件
 
-- 先执行 `030_cloud_model_usage.sql` 对应迁移，再部署 API、管理端与新版桌面。本次正式生成接口只接受新版请求：请求头 `X-Idempotency-Key` 为 UUID v4，正文仅含 `prompt` 和可选的 `images`、`outputFormat`。旧格式不再受理。使用独立的 OpenAI 项目凭据和官方 Responses API；不得将这组凭据复用到其他转发或可视化服务。
-- `LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT` 为全平台每日 token 上限，默认 `0`（关闭生成）。按获批预算及所选模型的最高适用单价设置，不将 token 上限当作独立的货币阈值。启用需配置 `LITEASY_MODEL_SOURCE_KEY_SECRET`、固定 `https://api.openai.com/v1`、部署认可的模型，并在管理端设置有效的 OpenAI 策略。策略配置的代理 URL 应与桌面账号 API 同源，避免向第三方发送登录令牌。验证 Keycloak 签发的桌面访问令牌带可信 `email_verified=true`。只在防火墙与私有网络确保唯有覆写 `X-Liteasy-Client-IP` 的受控网关可访问 API 时，才启用 `LITEASY_MODEL_TRUST_GATEWAY_IP`。
+- 先执行 `030_cloud_model_usage.sql` 对应迁移，再部署 API、管理端与新版桌面。本次正式生成接口只接受新版请求：请求头 `X-Idempotency-Key` 为 UUID v4，正文仅含 `prompt` 和可选的 `images`、`outputFormat`。旧格式不再受理。使用上游专用凭据，不得将这组凭据复用到其他转发或可视化服务。
+- `LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT` 为全平台每日 token 上限，默认 `0`（关闭生成）。按获批预算及所选模型的最高适用单价设置，不将 token 上限当作独立的货币阈值。启用需配置 `LITEASY_MODEL_SOURCE_KEY_SECRET`、`LITEASY_MODEL_OPENAI_BASE_URL`、`LITEASY_MODEL_OPENAI_API_KEY`、`LITEASY_MODEL_OPENAI_MODEL`，并在管理端设置有效的 `openai` 策略。策略中的代理 URL 仍应与桌面账号 API 同源，不是第三方上游地址。验证 Keycloak 签发的桌面访问令牌带可信 `email_verified=true`。只在防火墙与私有网络确保唯有覆写 `X-Liteasy-Client-IP` 的受控网关可访问 API 时，才启用 `LITEASY_MODEL_TRUST_GATEWAY_IP`。
+- `LITEASY_MODEL_OPENAI_BASE_URL` 接受官方地址 `https://api.openai.com/v1` 或经审核的第三方 HTTPS 基础地址。填上游要求的版本路径，不加 `/responses`，不携带凭据、查询参数或片段；服务端不会跟随重定向。Key 和模型 ID 必须与该上游对应。第三方需兼容 `/responses/input_tokens` 与 `/responses`，并在普通响应及流式结束事件回传 `usage.input_tokens`、`usage.output_tokens` 和 `usage.input_tokens_details.cached_tokens`。仅支持 Chat Completions 的服务不能作为此云端计量上游。第三方会接收请求内容，启用前应审核数据处理条款并限制服务端出站访问。
 - 用户默认每天 500 万 tokens，北京时间 00:00 开始新额度。按请求接受日结算；缓存命中包含在输入中，不能再加一次。未确认的上游消耗保留在当日预留中，不记作实际用量，也不尝试用同一 ID 重新提交给上游。该预留不影响下一业务日，不意味着供应商费用为零。运维应监控未确认记录、计量错误和平台额度耗尽；遇到用量突破预留上界时，当日云端生成停止。维护任务清理超过 30 天的个人用量和请求记录；全平台按日聚合不含用户标识。
 - `GET /v1/model/usage` 只按身份返回本人统计；管理端 `GET /v1/admin/model-usage` 读取平台汇总，`POST /v1/admin/model-usage/user` 查询用户，`POST /v1/admin/model-usage/set` 需管理员新鲜 MFA，按日期和修订号调整今天的额度并写审计。自设 API 和本地开发云不进入正式报表。
 
@@ -159,7 +160,7 @@ Intuecho 的组织可见性和组织邀请使用独立内部边界。服务 toke
 
 配额读取通过 `POST /v1/admin/quotas/get` 执行，设置通过 `POST /v1/admin/quotas/set` 执行。设置要求新鲜 MFA、原因、幂等键和 `expectedRevision`，与更新者、已用字节和追加写审计事件在同一 PostgreSQL 事务中返回。组织目标必须是真实 active 组织，已删除的用户不能重新配置配额。
 
-桌面模型策略通过 `GET /v1/model-policy` 读取，只返回 Liteasy 代理端点、默认 provider、策略版本和修订号，不返回上游地址、实际部署模型或凭据。`POST /v1/model/generate` 与流式路由先校验 `liteasy-desktop` Bearer token，再校验严格字段、240,000 字符输入上限、结构化输出和当前策略；实际模型固定为部署配置，客户端请求其他模型或 provider 会被拒绝。OpenAI 使用 Responses API，DeepSeek 使用 Chat Completions；流式输出转换为桌面消费的 NDJSON。上游错误正文既不回传也不记录，带 traceId 的服务日志只记录主体、provider、状态类别、错误正文大小、输入/输出长度和耗时，不记录 prompt 或文献正文；未配置或不可用时返回稳定 503，不生成假回答。
+桌面模型策略通过 `GET /v1/model-policy` 读取，只返回 Liteasy 代理端点、通用云端标识、策略版本和同步时间，不返回上游地址、实际部署模型或凭据。`POST /v1/model/generate` 与流式路由先校验 `liteasy-desktop` Bearer token，再校验严格字段、240,000 字符输入上限、结构化输出和当前策略；实际模型固定为部署配置，客户端请求其他模型或 provider 会被拒绝。计量上游使用 OpenAI Responses 协议，流式输出转换为桌面消费的 NDJSON。上游错误正文既不回传也不记录，不记录 prompt 或文献正文；计数失败不发送生成请求，用量无法确认则保留已提交请求的额度预留，不退回无计量转发。
 
 外部文献检索通过 `POST /v1/research/external-knowledge` 执行，只接受 `liteasy-desktop` Bearer token。管理员只能启用固定协议的 `crossref`、`openalex` 和 `semantic_scholar` connector；每类 connector 的官方 HTTPS API 地址由服务端白名单固定，不提供任意 JSON 抓取器。Crossref/OpenAlex 使用 `LITEASY_RETRIEVAL_CONTACT_EMAIL`，Semantic Scholar 可通过部署 secret 注入可选 API key；请求超时和 PDF 大小上限分别由 `LITEASY_RETRIEVAL_TIMEOUT_MS`、`LITEASY_RETRIEVAL_MAX_PDF_BYTES` 限制。
 

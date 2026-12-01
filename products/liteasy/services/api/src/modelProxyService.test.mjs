@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ModelProxyError, ModelProxyService } from "./modelProxyService.mjs";
-import { ModelUpstreamError } from "./modelUpstreamProviders.mjs";
+import { createModelUpstreamProviders, ModelUpstreamError } from "./modelUpstreamProviders.mjs";
 
 const image = { mediaType: "image/png", base64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString("base64"), label: "Private research figure" };
 const context = { requestId: "00000000-0000-4000-8000-000000000001", subjectId: "user_1", traceId: "trace_model_1" };
@@ -63,6 +63,22 @@ test("does not forward when storage is unavailable, a quota is exhausted, or pol
 test("releases a preflight hold without generating if not enough quota remains for the counted input", async () => {
   const { instance, events } = service({ provider: { async countInput() { return 295; } } });
   await assert.rejects(instance.generate(body(), context), { code: "model_quota_insufficient", status: 429 });
+  assert.deepEqual(events, ["reserve", ["finish", undefined]]);
+});
+
+test("does not fall back to unmetered generation if a third-party endpoint cannot count input tokens", async () => {
+  const requests = [];
+  const providers = createModelUpstreamProviders({ providers: { openai: {
+    apiKey: "deployment-key", baseUrl: "https://models.example/v1", model: "deployment-model"
+  } } }, {
+    async fetchImpl(url) {
+      requests.push(url);
+      return new Response(null, { status: 404 });
+    }
+  });
+  const { instance, events } = service({ provider: providers.openai });
+  await assert.rejects(instance.generate(body(), context), { code: "model_provider_rejected", status: 502 });
+  assert.deepEqual(requests, ["https://models.example/v1/responses/input_tokens"]);
   assert.deepEqual(events, ["reserve", ["finish", undefined]]);
 });
 

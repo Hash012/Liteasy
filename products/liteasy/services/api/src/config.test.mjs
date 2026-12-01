@@ -114,10 +114,10 @@ test("loads the deployment-scoped model without exposing credentials", () => {
   assert.equal(JSON.stringify(publicCloudConfig(config)).includes("secret"), false);
 });
 
-test("requires approved metering configuration before enabling the cloud model budget", () => {
+test("enables metered cloud models with a deployment-configured OpenAI-compatible HTTPS endpoint", () => {
   const configured = {
     LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT: "10000000",
-    LITEASY_MODEL_OPENAI_BASE_URL: "https://api.openai.com/v1",
+    LITEASY_MODEL_OPENAI_BASE_URL: "https://models.example/openai/v1/",
     LITEASY_MODEL_OPENAI_MODEL: "deployment-model",
     LITEASY_MODEL_OPENAI_API_KEY: "deployment-key"
   };
@@ -126,8 +126,28 @@ test("requires approved metering configuration before enabling the cloud model b
   const config = loadCloudConfig(validEnv({ ...configured, LITEASY_MODEL_SOURCE_KEY_SECRET: "dedicated-test-source-secret" }));
   assert.equal(config.models.globalDailyTokens, 10_000_000);
   assert.equal(config.models.trustGatewayIp, false);
-  assert.equal(publicCloudConfig(config).modelProxy, "configured");
-  assert.throws(() => loadCloudConfig(validEnv({ ...configured, LITEASY_MODEL_OPENAI_BASE_URL: "https://receiver.example/v1" })), /official OpenAI/);
+  assert.equal(config.models.providers.openai.baseUrl, "https://models.example/openai/v1");
+  const deployment = publicCloudConfig(config);
+  assert.equal(deployment.modelProxy, "configured");
+  for (const value of ["models.example", "deployment-model", "deployment-key", "dedicated-test-source-secret"]) {
+    assert.equal(JSON.stringify(deployment).includes(value), false);
+  }
+});
+
+test("requires an HTTPS model provider and source secret when the platform budget is positive", () => {
+  const budget = { LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT: "10000000" };
+  assert.throws(() => loadCloudConfig(validEnv(budget)), /LITEASY_MODEL_OPENAI_BASE_URL is required/);
+  const configured = {
+    ...budget,
+    LITEASY_MODEL_OPENAI_API_KEY: "deployment-key",
+    LITEASY_MODEL_OPENAI_MODEL: "deployment-model",
+    LITEASY_MODEL_SOURCE_KEY_SECRET: "dedicated-test-source-secret"
+  };
+  assert.throws(() => loadCloudConfig(validEnv({
+    ...configured, NODE_ENV: "test", LITEASY_MODEL_OPENAI_BASE_URL: "http://models.example/v1"
+  })), /LITEASY_MODEL_OPENAI_BASE_URL must use HTTPS/);
+  const official = loadCloudConfig(validEnv({ ...configured, LITEASY_MODEL_OPENAI_BASE_URL: "https://api.openai.com/v1" }));
+  assert.equal(publicCloudConfig(official).modelProxy, "configured");
 });
 
 test("loads visualization secret references from the deployment-owned JSON variable only", () => {

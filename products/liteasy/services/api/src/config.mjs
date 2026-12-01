@@ -161,7 +161,7 @@ function requireServiceEndpoint(env, name, environment) {
   return value;
 }
 
-function optionalModelProvider(env, provider, environment) {
+function optionalModelProvider(env, provider, environment, { requiredForMetering = false } = {}) {
   const prefix = `LITEASY_MODEL_${provider.toUpperCase()}`;
   const names = {
     apiKey: `${prefix}_API_KEY`,
@@ -169,10 +169,13 @@ function optionalModelProvider(env, provider, environment) {
     model: `${prefix}_MODEL`
   };
   const configured = Object.values(names).some((name) => Boolean(env[name]?.trim()));
-  if (!configured) return undefined;
+  if (!configured && !requiredForMetering) return undefined;
 
   const baseUrl = requireHttpUrl(env, names.baseUrl, environment);
   const parsed = new URL(baseUrl);
+  if (requiredForMetering && parsed.protocol !== "https:") {
+    throw new Error(`cloud_config_invalid: ${names.baseUrl} must use HTTPS`);
+  }
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error(`cloud_config_invalid: ${names.baseUrl} cannot contain credentials, query, or fragment`);
   }
@@ -278,15 +281,12 @@ export function loadCloudConfig(env = process.env) {
   if (mobileClientId && [desktopClientId, adminClientId, managementClientId, intuechoServiceClientId, visualizationServiceClientId, literatureServiceClientId].includes(mobileClientId)) {
     throw new Error("cloud_config_invalid: LITEASY_IDP_MOBILE_CLIENT_ID must be a distinct public client");
   }
-  const openai = optionalModelProvider(env, "openai", environment);
-  const modelProviders = openai ? { openai } : {};
   const tokenBudget = env.LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT?.trim();
   const globalDailyTokens = !tokenBudget || tokenBudget === "0" ? 0 : parsePositiveInteger(
     tokenBudget, "LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT", 0, 1_000_000_000
   );
-  if (globalDailyTokens && modelProviders.openai?.baseUrl.replace(/\/$/, "") !== "https://api.openai.com/v1") {
-    throw new Error("cloud_config_invalid: metered cloud models require the official OpenAI Responses endpoint");
-  }
+  const openai = optionalModelProvider(env, "openai", environment, { requiredForMetering: globalDailyTokens > 0 });
+  const modelProviders = openai ? { openai } : {};
   const sourceKeySecret = globalDailyTokens ? requireDeploymentSecret(env, "LITEASY_MODEL_SOURCE_KEY_SECRET") : undefined;
   return Object.freeze({
     allowedOrigins: Object.freeze(parseAllowedOrigins(required(env, "LITEASY_ALLOWED_ORIGINS"), environment)),

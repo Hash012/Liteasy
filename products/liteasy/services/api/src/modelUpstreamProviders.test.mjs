@@ -10,7 +10,7 @@ function config() {
     providers: {
       openai: {
         apiKey: "deployment-openai-secret",
-        baseUrl: "https://api.openai.example/v1",
+        baseUrl: "https://models.example/openai/v1",
         model: "gpt-6.1-terra",
         provider: "openai"
       }
@@ -25,7 +25,7 @@ test("counts the exact metered Responses input and reads only terminal usage, wi
   const providers = createModelUpstreamProviders(config(), {
     async fetchImpl(url, init) {
       const body = JSON.parse(init.body);
-      requests.push({ url, body, redirect: init.redirect });
+      requests.push({ url, body, authorization: init.headers.Authorization, redirect: init.redirect });
       if (url.endsWith("/input_tokens")) return Response.json({ input_tokens: 90 });
       if (body.stream) return new Response(`data: {"type":"response.output_text.delta","delta":"answer"}\n\ndata: ${JSON.stringify({ type: "response.completed", response: { usage } })}\n\n`);
       return Response.json({ status: "completed", output_text: "answer", usage });
@@ -40,6 +40,12 @@ test("counts the exact metered Responses input and reads only terminal usage, wi
   assert.deepEqual(generation, requests[0].body);
   assert.equal(max_output_tokens, 42);
   assert.equal(store, false);
+  assert.deepEqual(requests.map(({ url }) => url), [
+    "https://models.example/openai/v1/responses/input_tokens",
+    "https://models.example/openai/v1/responses",
+    "https://models.example/openai/v1/responses"
+  ]);
+  assert.ok(requests.every(({ authorization }) => authorization === "Bearer deployment-openai-secret"));
   assert.ok(requests.every(({ redirect }) => redirect === "error"));
 });
 
@@ -62,7 +68,7 @@ test("uses only the deployment model and credential for OpenAI Responses", async
   });
 
   assert.equal(result.answer, "Grounded answer");
-  assert.equal(observed.url, "https://api.openai.example/v1/responses");
+  assert.equal(observed.url, "https://models.example/openai/v1/responses");
   assert.equal(observed.body.model, "gpt-6.1-terra");
   assert.equal(observed.body.input, "Explain the paper");
   assert.equal(observed.headers.Authorization, "Bearer deployment-openai-secret");
