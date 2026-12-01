@@ -20,7 +20,11 @@ const actor: PublicationActorBinding = { endpoint: "https://community.example.in
 
 const authorProfile = { author: { id: actor.subject, name: "Synthetic Owner", initials: "SO" },
   profile: { revision: 3, educationStage: "undergraduate", institutions: [{ name: "Original University" }] } };
-beforeEach(() => { readAuthorProfile.mockReset(); readAuthorProfile.mockResolvedValue(authorProfile); });
+beforeEach(() => {
+  vi.stubEnv("VITE_FORUM_API_URL", actor.endpoint);
+  readAuthorProfile.mockReset();
+  readAuthorProfile.mockResolvedValue(authorProfile);
+});
 
 function fixture() {
   const root = createThinReadingDocument({ ...createThinReadingFixture(), artifactId: "durable-publication" });
@@ -50,7 +54,7 @@ function setup(input: { save?: ReturnType<typeof vi.fn>; getActorBinding?: () =>
   return { actions, document, save, store };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 test("awaits durable original operation storage before sending and stores its receipt afterwards", async () => {
   let finishSave!: (path: string) => void;

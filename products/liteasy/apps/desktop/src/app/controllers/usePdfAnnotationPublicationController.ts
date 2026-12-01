@@ -158,14 +158,13 @@ function failedPublication(
   pendingCreateOperation?: PendingCreateRecovery["operation"]
 ): PdfAnnotationPublication {
   const message = errorMessage(error, "论坛发布请求失败，请稍后重试。");
+  const pendingCreate = pendingCreateOperation ?? priorPublication?.pendingCreateOperation;
   return {
     ...(priorPublication?.actorBinding ? { actorBinding: priorPublication.actorBinding } : {}),
     ...(priorPublication?.authorProfile ? { authorProfile: priorPublication.authorProfile } : {}),
     ...(priorPublication?.pendingOperation ? { pendingOperation: priorPublication.pendingOperation, outcome: "unknown" as const } : {}),
     desiredVisibility: operation === "retract" ? "private" : "public",
-    lastError: priorPublication?.pendingOperation
-      ? `${operation === "retract" ? "撤回" : "发布"}结果待核实。${message}`
-      : operation === "retract" && !message.includes("论坛仍公开")
+    lastError: !priorPublication?.pendingOperation && operation === "retract" && !message.includes("论坛仍公开")
       ? `撤回未完成，论坛仍公开。${message}`
       : message,
     ...(priorPublication?.remoteAnnotationId
@@ -174,7 +173,7 @@ function failedPublication(
     ...(priorPublication?.remoteRevision !== undefined
       ? { remoteRevision: priorPublication.remoteRevision }
       : {}),
-    ...(pendingCreateOperation ? { pendingCreateOperation } : {}),
+    ...(pendingCreate ? { pendingCreateOperation: pendingCreate } : {}),
     state: "failed"
   };
 }
@@ -562,8 +561,11 @@ export function usePdfAnnotationPublicationController({
     requestClient: PublicationForumClient
   ): Promise<PdfAnnotationPublication> {
     const queueKey = `${JSON.stringify(requestActor)}:${input.annotation.paperIdentity.paperId}:${input.annotation.id}`;
+    const paperKey = `${JSON.stringify(requestActor)}:${input.paper.id}`;
     let priorPublication = latestPublicationRef.current.get(queueKey) ?? input.annotation.publication;
     let operation: ForumAnnotationPublicationOperation | undefined;
+    let publicationBeforeSend: PdfAnnotationPublication | undefined;
+    let dispatchStarted = false;
     function assertPublicSource() {
       if (input.paper.libraryReference?.scopeType === "organization" || input.paper.sourcePath?.startsWith("org://")) {
         throw new Error("组织来源尚未允许公开发布；已有论坛批注仍可撤回。");
@@ -610,6 +612,7 @@ export function usePdfAnnotationPublicationController({
       if (!approved) throw new Error("PUBLICATION_PREVIEW_CANCELLED");
       assertCurrentActor();
       if (value.operation === "upsert") assertPublicSource();
+      publicationBeforeSend = priorPublication;
       const { pendingCreateOperation: _legacyPending, ...prior } = priorPublication;
       priorPublication = {
         ...prior,
@@ -624,6 +627,7 @@ export function usePdfAnnotationPublicationController({
       await input.onPreparedPublication(priorPublication);
       assertCurrentActor();
       latestPublicationRef.current.set(queueKey, priorPublication);
+      dispatchStarted = true;
       const response = await requestClient.applyAnnotationPublications([value], requestActor);
       assertCurrentActor();
       return response;
@@ -701,7 +705,6 @@ export function usePdfAnnotationPublicationController({
         if (durableOperation) {
           operation = durableOperation;
         } else {
-          const paperKey = `${JSON.stringify(requestActor)}:${input.paper.id}`;
           const currentPaper = boundPapersRef.current.get(paperKey) ?? input.paper;
           let confirmedLiterature = input.restartReplay
             ? await literatureMetadataRepository.load(currentPaper.id)
@@ -733,10 +736,19 @@ export function usePdfAnnotationPublicationController({
 
       const response = await sendOperation(operation);
       const result = response.results[0];
-      if (result?.state === "failed" && result.code === "AUTHOR_PROFILE_CHANGED") {
-        // The service rejects before writing or creating a ledger entry; a new preview is required.
+      const rejection = dispatchStarted && result?.state === "failed" &&
+        result.annotationId === operation.annotationId && result.queueKey === operation.queueKey ? result : undefined;
+      const staleProfile = rejection?.code === "AUTHOR_PROFILE_CHANGED";
+      const missingLiterature = rejection?.code === "LITERATURE_NOT_FOUND" && operation.operation === "upsert";
+      const freshAttemptNotApplied = rejection?.notApplied && publicationBeforeSend &&
+        !publicationBeforeSend.pendingOperation && !publicationBeforeSend.pendingCreateOperation;
+      if (staleProfile || missingLiterature || freshAttemptNotApplied) {
+        if (missingLiterature) boundPapersRef.current.delete(paperKey);
         const { pendingOperation: _pending, pendingCreateOperation: _legacy, authorProfile: _profile, outcome: _outcome, ...unchanged } = priorPublication;
-        const rejected: PdfAnnotationPublication = { ...unchanged, state: "failed", lastError: "公开作者资料已变化，本次未发送。请重新预览后确认发布。" };
+        const lastError = staleProfile ? "公开作者资料已变化，本次未发布。请重新预览后确认发布。"
+          : missingLiterature ? "论坛未找到已确认的文献（LITERATURE_NOT_FOUND）。请使用 Liteasy 云端重新确认文献身份后重试。"
+          : rejection?.error;
+        const rejected: PdfAnnotationPublication = { ...unchanged, state: "failed", lastError };
         latestPublicationRef.current.set(queueKey, rejected);
         pendingCreateRecoveryRef.current.delete(queueKey);
         return rejected;
@@ -781,19 +793,19 @@ export function usePdfAnnotationPublicationController({
       return publication;
     } catch (error) {
       if (error instanceof Error && error.message === "PUBLICATION_PREVIEW_CANCELLED") return { ...priorPublication, lastError: "已取消本次发送，内容仍保留在本机。" };
-      if (input.operation === "publish" && operation?.operation === "upsert" &&
-        !priorPublication.remoteAnnotationId) {
+      const pendingCreate = dispatchStarted && input.operation === "publish" && operation?.operation === "upsert" &&
+        !priorPublication.remoteAnnotationId ? operation : undefined;
+      if (pendingCreate) {
         pendingCreateRecoveryRef.current.set(queueKey, {
           annotation: input.annotation,
-          operation
+          operation: pendingCreate
         });
       }
       return failedPublication(
         input.operation,
         error,
-        priorPublication,
-        input.operation === "publish" && operation?.operation === "upsert" &&
-          !priorPublication.remoteAnnotationId ? operation : undefined
+        dispatchStarted ? priorPublication : publicationBeforeSend ?? priorPublication,
+        pendingCreate
       );
     }
   }

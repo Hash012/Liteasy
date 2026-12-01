@@ -399,7 +399,8 @@ export async function collectPdfLiteratureHints(
 
 function publicationStatus(publication: PdfAnnotationPublication) {
   if (publication.state === "failed" && publication.outcome === "unknown") {
-    return `${publication.desiredVisibility === "private" ? "撤回" : "发布"}结果待核实${publication.lastError ? `：${publication.lastError}` : ""}`;
+    const detail = publication.lastError?.replace(/^(?:发布|撤回)结果待核实[：。]\s*/, "");
+    return `${publication.desiredVisibility === "private" ? "撤回" : "发布"}结果待核实${detail ? `：${detail}` : ""}`;
   }
   if (publication.state === "published") return "已公开到论坛";
   if (publication.state === "pending_retract") return "正在从论坛撤回";

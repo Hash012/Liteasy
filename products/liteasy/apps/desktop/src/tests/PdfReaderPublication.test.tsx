@@ -205,7 +205,7 @@ test("shows an unknown withdrawal without asserting that a lost response left it
   renderStoredAnnotation(publicationAnnotation({ desiredVisibility: "private", state: "failed", outcome: "unknown",
     actorBinding: { endpoint: "https://community.example.invalid", issuer: "https://identity.example.invalid",
       subject: "synthetic-a", scopeId: "synthetic-a", scopeType: "user", sessionGeneration: "runtime:1" },
-    remoteAnnotationId: "remote-1", remoteRevision: 2, lastError: "connection lost" }));
+    remoteAnnotationId: "remote-1", remoteRevision: 2, lastError: "撤回结果待核实。connection lost" }));
   expect(await screen.findByRole("status", { name: "撤回结果待核实：connection lost" })).toBeInTheDocument();
 });
 

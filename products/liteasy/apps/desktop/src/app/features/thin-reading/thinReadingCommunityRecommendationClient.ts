@@ -1,4 +1,4 @@
-import { accountAuthenticatedFetch } from "../account/accountAuthenticatedFetch";
+import { forumAuthenticatedFetch } from "../forum/forumAuthenticatedFetch";
 import type { ModelTransportResponse } from "../models/modelHttpClient";
 import type { ThinReadingRecommendationScope } from "./thinReading.types";
 
@@ -69,7 +69,7 @@ function communityScopePayload(scope: ThinReadingRecommendationScope, literature
 async function defaultTransport(
   request: ThinReadingCommunityRecommendationTransportRequest
 ): Promise<ModelTransportResponse> {
-  return accountAuthenticatedFetch(request.url, {
+  return forumAuthenticatedFetch(request.url, {
     body: request.body,
     headers: request.headers,
     method: request.method

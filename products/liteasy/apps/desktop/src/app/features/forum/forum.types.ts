@@ -86,9 +86,12 @@ export type ForumAnnotationPublicationFailure = {
   code?: string;
   error: string;
   message?: string;
+  notApplied?: true;
   pendingOperation: ForumAnnotationPublicationOperation;
   queueKey: string;
   state: "failed";
+  status?: number;
+  traceId?: string;
 };
 
 export type ForumAnnotationPublicationResult =

@@ -197,7 +197,7 @@ describe("usePdfAnnotationPublicationController", () => {
     expect(context.applyAnnotationPublications).not.toHaveBeenCalled();
   });
 
-  test("only a definitive changed-profile rejection permits a fresh explicitly reviewed operation", async () => {
+  test("a definitive changed-profile rejection permits a fresh explicitly reviewed operation", async () => {
     const apply = vi.fn(async ([operation]: ForumAnnotationPublicationOperation[]) => ({ results: [{
       annotationId: operation.annotationId, queueKey: operation.queueKey, state: "failed", code: "AUTHOR_PROFILE_CHANGED", error: "profile changed"
     }] }));
@@ -210,6 +210,66 @@ describe("usePdfAnnotationPublicationController", () => {
     expect(preview).toHaveBeenCalledTimes(2);
     expect(apply.mock.calls[0][0][0]).toHaveProperty("expectedAuthorProfileRevision", 3);
     expect(apply.mock.calls[1][0][0]).toHaveProperty("expectedAuthorProfileRevision", 4);
+  });
+
+  test("keeps a fresh not-applied attempt out of recovery and allows a new reviewed publish", async () => {
+    const apply = vi.fn(async ([operation]: ForumAnnotationPublicationOperation[]) => ({ results: [receipt(operation)] }))
+      .mockImplementationOnce(async ([operation]) => ({ results: [{
+        annotationId: operation.annotationId, queueKey: operation.queueKey, state: "failed",
+        error: "请求未发送。", notApplied: true, pendingOperation: operation
+      }] }));
+    const context = setup({ applyAnnotationPublications: apply });
+    const currentPaper = paper({ literature: literature() });
+
+    const failed = await context.result.current.actions.changePublication({ annotation: annotation(), operation: "publish", paper: currentPaper });
+    expect(failed).toMatchObject({ state: "failed", lastError: "请求未发送。" });
+    expect(failed.pendingOperation).toBeUndefined();
+    expect(failed.pendingCreateOperation).toBeUndefined();
+    expect(failed.outcome).toBeUndefined();
+
+    const retry = await context.result.current.actions.changePublication({
+      annotation: annotation({ publication: failed, note: "Edited before retry", revision: 2 }), operation: "publish", paper: currentPaper
+    });
+    expect(retry.state).toBe("published");
+    expect(apply.mock.calls[1][0][0]).toMatchObject({ body: "Edited before retry", revision: 2 });
+    expect(context.lookupAnnotationPublications).not.toHaveBeenCalled();
+  });
+
+  test("keeps an earlier uncertain write after a later authentication rejection", async () => {
+    const apply = vi.fn(async ([operation]: ForumAnnotationPublicationOperation[]) => ({ results: [{
+      annotationId: operation.annotationId, queueKey: operation.queueKey, state: "failed" as const,
+      error: "请重新登录。", notApplied: true as const, pendingOperation: operation
+    }] })).mockRejectedValueOnce(new Error("response lost"));
+    const context = setup({ applyAnnotationPublications: apply });
+    const currentPaper = paper({ literature: literature() });
+
+    const first = await context.result.current.actions.changePublication({ annotation: annotation(), operation: "publish", paper: currentPaper });
+    const retry = await context.result.current.actions.changePublication({
+      annotation: annotation({ publication: first, revision: 2 }), operation: "publish", paper: currentPaper
+    });
+
+    expect(first.outcome).toBe("unknown");
+    expect(retry).toMatchObject({ pendingOperation: first.pendingOperation, state: "failed", outcome: "unknown", lastError: "请重新登录。" });
+    expect(apply.mock.calls[1][0][0]).toEqual(apply.mock.calls[0][0][0]);
+  });
+
+  test("rebuilds an explicitly rejected publication with the newly confirmed literature ID", async () => {
+    const apply = vi.fn(async ([operation]: ForumAnnotationPublicationOperation[]) => ({ results: [receipt(operation)] }))
+      .mockImplementationOnce(async ([operation]) => ({ results: [{
+        annotationId: operation.annotationId, queueKey: operation.queueKey, state: "failed",
+        error: "LITERATURE_NOT_FOUND", code: "LITERATURE_NOT_FOUND", pendingOperation: operation
+      }] }));
+    const context = setup({ applyAnnotationPublications: apply });
+    const first = await context.result.current.actions.changePublication({ annotation: annotation(), operation: "publish", paper: paper({ literature: literature() }) });
+    expect(first.lastError).toContain("重新确认文献身份");
+    expect(first.pendingOperation).toBeUndefined();
+    expect(first.outcome).toBeUndefined();
+
+    const retry = await context.result.current.actions.changePublication({ annotation: annotation({ publication: first, revision: 2 }),
+      operation: "publish", paper: paper({ literature: literature({ literatureId: "intuecho-confirmed-2" }) }) });
+
+    expect(retry.state).toBe("published");
+    expect(apply.mock.calls[1][0][0]).toMatchObject({ queueKey: apply.mock.calls[0][0][0].queueKey, literatureId: "intuecho-confirmed-2" });
   });
 
   test("keeps a legacy unknown create untouched when readonly reconciliation cannot find it", async () => {
@@ -287,6 +347,9 @@ describe("usePdfAnnotationPublicationController", () => {
     });
     expect(result.state).toBe("failed");
     expect(result.lastError).toContain("disk unavailable");
+    expect(result.pendingOperation).toBeUndefined();
+    expect(result.pendingCreateOperation).toBeUndefined();
+    expect(result.outcome).toBeUndefined();
     expect(context.applyAnnotationPublications).not.toHaveBeenCalled();
   });
 
@@ -1022,7 +1085,7 @@ describe("usePdfAnnotationPublicationController", () => {
 
     expect(first).toMatchObject({
       desiredVisibility: "public",
-      lastError: `发布结果待核实。${error}`,
+      lastError: error,
       pendingCreateOperation: operations[0],
       state: "failed"
     });
@@ -1123,9 +1186,9 @@ describe("usePdfAnnotationPublicationController", () => {
       paper: paper()
     }));
 
-    expect(result).toMatchObject({ desiredVisibility: "private", state: "failed" });
-    expect(result.lastError).toContain("撤回结果待核实");
-    expect(result.lastError).toContain("论坛发布请求失败");
+    expect(result).toMatchObject({
+      desiredVisibility: "private", state: "failed", outcome: "unknown", lastError: "论坛发布请求失败，请稍后重试。"
+    });
     expect(result.pendingOperation).toMatchObject({ operation: "retract", revision: 4 });
     expect(result).toMatchObject({ remoteAnnotationId: "remote-existing", remoteRevision: 3 });
   });

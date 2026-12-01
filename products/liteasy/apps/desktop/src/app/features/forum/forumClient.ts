@@ -1,8 +1,11 @@
-import { accountAuthenticatedFetch } from "../account/accountAuthenticatedFetch";
+import { AccountRequestNotDispatchedError } from "../account/accountAuthenticatedFetch";
+import { forumAuthenticatedFetch, ForumEndpointNotTrustedError } from "./forumAuthenticatedFetch";
+import { CloudServiceError, readCloudServiceError } from "../network/cloudErrorMessage";
 import type { CommunitySourceReference, CommunitySourceRevision } from "./communitySourceReference";
 import { desktopAnnotationPublicationPayload } from "../../../../../../../intuecho/packages/contracts/src/desktopAnnotationPublicationPayload.js";
 import { sha256Hex } from "../paper-identity/paperIdentity";
 import type {
+  ForumAnnotationPublicationFailure,
   ForumAnnotationPublicationOperation,
   ForumAnnotationPublicationReceipt,
   ForumAnnotationPublicationResult,
@@ -26,9 +29,40 @@ function joinUrl(baseUrl: string, path: string) {
   return `${baseUrl.replace(/\/$/, "")}${path}`;
 }
 
+type ForumFailureDetails = Pick<ForumAnnotationPublicationFailure, "code" | "message" | "notApplied" | "status" | "traceId">;
+
+function forumPostFailure(error: unknown): ForumFailureDetails & { error: string } {
+  if (error instanceof CloudServiceError) {
+    const { code, message, status, traceId } = error;
+    const notApplied = status === 401 || (status === 400 && code === "INVALID_ANNOTATIONS") ||
+      (status === 403 && (code === "access_token_audience_mismatch" || code === "identity_display_name_missing"));
+    const advice = status === 401 ? "请重新登录 Liteasy 后重试。" : message;
+    return {
+      code, message, status, traceId,
+      ...(notApplied ? { notApplied: true as const } : {}),
+      error: `${advice}（HTTP ${status}，错误码：${code}${traceId ? `，追踪编号：${traceId}` : ""}）`
+    };
+  }
+  if (error instanceof AccountRequestNotDispatchedError) {
+    return {
+      code: error.code, notApplied: true,
+      error: error.code === "account_session_renewal_failed"
+        ? "登录续期未完成，本次未发送到论坛。请检查网络或重新登录 Liteasy。"
+        : "账号或会话已变化，本次未发送到论坛。请检查当前登录账号。"
+    };
+  }
+  if (error instanceof ForumEndpointNotTrustedError) {
+    return { code: "forum_endpoint_not_trusted", error: error.message, notApplied: true };
+  }
+  if (error instanceof Error && error.message === "请先登录 Liteasy 再打开论坛发布页。") {
+    return { error: error.message, notApplied: true };
+  }
+  return { error: "无法确认论坛是否收到请求，请检查网络后重试。" };
+}
+
 export function createForumClient({
   apiBaseUrl = import.meta.env.VITE_FORUM_API_URL ?? "http://127.0.0.1:4040",
-  fetchImpl = accountAuthenticatedFetch,
+  fetchImpl = forumAuthenticatedFetch,
   getSessionId,
   getActorBinding,
   sessionId
@@ -58,17 +92,16 @@ export function createForumClient({
       headers: { "Content-Type": "application/json", ...authenticationHeaders(true) },
       method: "POST"
     });
-    const body = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(body.message ?? body.error ?? "论坛请求失败");
+      throw await readCloudServiceError(response, { code: "FORUM_REQUEST_FAILED", message: "论坛请求未完成。" });
     }
-    return body as T;
+    return await response.json().catch(() => ({})) as T;
   }
 
   function failedPublication(
     operation: ForumAnnotationPublicationOperation,
     error = "论坛发布响应无法验证，请稍后重试。",
-    details: { code?: string; message?: string } = {}
+    details: ForumFailureDetails = {}
   ): ForumAnnotationPublicationResult {
     return {
       annotationId: operation.annotationId,
@@ -108,8 +141,10 @@ export function createForumClient({
       seenQueueKeys.add(operation.queueKey);
       if (candidate.annotationId !== operation.annotationId) continue;
       if (typeof candidate.error === "string" && candidate.error.trim()) {
+        const code = typeof candidate.code === "string" && candidate.code.trim() ? candidate.code
+          : candidate.error === "AUTHOR_PROFILE_CHANGED" || candidate.error === "LITERATURE_NOT_FOUND" ? candidate.error : undefined;
         byQueueKey.set(operation.queueKey, failedPublication(operation, candidate.error, {
-          ...(typeof candidate.code === "string" && candidate.code.trim() ? { code: candidate.code } : {}),
+          ...(code ? { code } : {}),
           ...(typeof candidate.message === "string" && candidate.message.trim() ? { message: candidate.message } : {})
         }));
         continue;
@@ -175,7 +210,7 @@ export function createForumClient({
         });
         return { results: normalizePublicationResults(operations, { results: receipts }) };
       } catch (error) {
-        return failures(error instanceof Error ? error.message : "发布结果查询暂不可用，请稍后核实。");
+        return failures(forumPostFailure(error).error);
       }
     },
     readPublicationAuthorProfile: async (actorBinding: PublicationActorBinding) => {
@@ -184,7 +219,9 @@ export function createForumClient({
           normalizePublicationActorBinding({ ...actorBinding, endpoint: apiBaseUrl })?.endpoint) throw new Error("账号或会话已变化，请重新确认发布资料。");
       };
       assertActor();
-      const value = await postJson<unknown>("/v1/integrations/desktop/publication-profile", {});
+      const value = await postJson<unknown>("/v1/integrations/desktop/publication-profile", {}).catch((error) => {
+        throw new Error(forumPostFailure(error).error);
+      });
       assertActor();
       const profile = normalizePublicationAuthorProfile(value);
       if (!profile || profile.author.id !== actorBinding.subject) throw new Error("无法核实当前发布身份和资料，请重新登录后确认。");
@@ -222,11 +259,9 @@ export function createForumClient({
         const sendableResults = new Map(sendable.map((operation, index) => [operation, normalized[index]]));
         return { results: operations.map((operation) => duplicateFailures.get(operation) ?? sendableResults.get(operation)!) };
       } catch (error) {
-        const message = error instanceof Error && error.message === "请先登录 Liteasy 再打开论坛发布页。"
-          ? error.message
-          : "论坛发布请求失败，请稍后重试。";
+        const { error: message, ...details } = forumPostFailure(error);
         return { results: operations.map((operation) =>
-          duplicateFailures.get(operation) ?? failedPublication(operation, message)) };
+          duplicateFailures.get(operation) ?? failedPublication(operation, message, details)) };
       }
     },
     async createDraftHandoff(context: ForumContext, update?: ForumDraftUpdate) {

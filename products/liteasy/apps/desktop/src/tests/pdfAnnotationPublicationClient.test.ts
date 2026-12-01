@@ -227,12 +227,43 @@ describe("PDF annotation publication client", () => {
       results: [{
         annotationId: operation.annotationId,
         error: "请先登录 Liteasy 再打开论坛发布页。",
+        notApplied: true,
         pendingOperation: operation,
         queueKey: operation.queueKey,
         state: "failed"
       }]
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [400, "INVALID_ANNOTATIONS", true],
+    [401, "DESKTOP_AUTH_REQUIRED", true],
+    [403, "identity_display_name_missing", true],
+    [503, "identity_service_unavailable", undefined]
+  ])("reports HTTP %i and trace ID without treating unknown writes as rejected", async (status, code, notApplied) => {
+    const operation = createUpsertOperation(annotation(), literature);
+    const fetchMock = vi.fn(async () => Response.json({ code, message: "论坛返回的诊断。", traceId: "req-windows" }, { status }));
+    const client = createForumClient({ apiBaseUrl: "https://community.example.test", fetchImpl: fetchMock, sessionId: "desktop-session" });
+
+    const { results: [result] } = await client.applyAnnotationPublications([operation]);
+
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith("https://community.example.test/v1/pdf-annotations:sync", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ operations: [operation] })
+    }));
+    expect(result).toMatchObject({ code, status, traceId: "req-windows", pendingOperation: operation, state: "failed" });
+    expect(result?.state === "failed" && result.notApplied).toBe(notApplied);
+    expect(result).toHaveProperty("error", expect.stringContaining(`HTTP ${status}，错误码：${code}，追踪编号：req-windows`));
+  });
+
+  test.each(["AUTHOR_PROFILE_CHANGED", "LITERATURE_NOT_FOUND"])("recognizes the real Intuecho error-only batch response %s", async (code) => {
+    const operation = createUpsertOperation(annotation(), literature);
+    const client = createForumClient({
+      fetchImpl: vi.fn(async () => Response.json({ results: [{ annotationId: operation.annotationId, queueKey: operation.queueKey, error: code }] })),
+      sessionId: "desktop-session"
+    });
+
+    await expect(client.applyAnnotationPublications([operation])).resolves.toMatchObject({ results: [{ code, state: "failed" }] });
   });
 
   test("rejects a retract receipt for a different remote annotation", async () => {

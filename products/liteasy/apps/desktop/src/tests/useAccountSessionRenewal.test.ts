@@ -18,7 +18,7 @@ beforeEach(() => {
   clearStoredAccountSession();
   storeAccountSession(session());
 });
-afterEach(() => { cleanup(); clearStoredAccountSession(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); clearStoredAccountSession(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 function setup(invoke = vi.fn(async (_command: string, _args?: Record<string, unknown>): Promise<unknown> => session("renewed-a"))) {
   const settings = createSeededSettingsStore({ "models.control_plane_endpoint": endpoint });
@@ -39,6 +39,7 @@ test("renews a five-minute login before expiry and continues renewing without ch
 });
 
 test("model and forum requests after sleep wait for one shared renewal and send its token", async () => {
+  vi.stubEnv("VITE_FORUM_API_URL", "https://forum.example.test");
   let finish!: (value: unknown) => void;
   const invoke = vi.fn(async () => new Promise((resolve) => { finish = resolve; })), context = setup(invoke);
   const transport = createBearerModelTransport({ getAccessToken: () => loadStoredAccountSession()?.sessionId });
