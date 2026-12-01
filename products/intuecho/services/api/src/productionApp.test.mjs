@@ -91,6 +91,32 @@ function runtime(overrides = {}) {
   };
 }
 
+test("allows authenticated desktop preflights from macOS and Windows without weakening route authorization", async () => {
+  const origins = ["http://tauri.localhost", "tauri://localhost"];
+  const instance = runtime();
+  const app = await createProductionIntuechoApp(instance, { ...config(), allowedOrigins: origins });
+  try {
+    for (const url of ["/v1/pdf-annotations:sync", "/v1/integrations/desktop/publication-profile"]) {
+      for (const origin of [...origins, "null", "https://untrusted.example.test"]) {
+        const preflight = await app.inject({ method: "OPTIONS", url, headers: {
+          origin, "access-control-request-method": "POST", "access-control-request-headers": "authorization, content-type"
+        } });
+        assert.equal(preflight.statusCode, 204);
+        assert.equal(preflight.headers["access-control-allow-origin"], origins.includes(origin) ? origin : undefined);
+        if (origins.includes(origin)) {
+          assert.match(preflight.headers["access-control-allow-headers"], /authorization/);
+          const unauthenticated = await app.inject({ method: "POST", url, headers: { origin }, payload: {} });
+          assert.equal(unauthenticated.statusCode, 401);
+          assert.equal(unauthenticated.headers["access-control-allow-origin"], origin);
+        }
+      }
+    }
+    assert.deepEqual(instance.calls, []);
+  } finally {
+    await app.close();
+  }
+});
+
 test("production governance routes bind user and platform-review identities separately", async () => {
   const calls = [];
   const instance = runtime({ communityGovernanceRepository: {

@@ -81,10 +81,10 @@ test("requires HTTPS and non-loopback services outside tests", () => {
   );
 });
 
-test("accepts the fixed Tauri origin alongside HTTPS browser origins in staging", () => {
+test("accepts the exact Windows and macOS Tauri origins alongside HTTPS browser origins in staging", () => {
   const config = loadIntuechoProductionConfig(environment({
     INTUECHO_ADMIN_API_URL: "https://api.staging.liteasyclaw.com",
-    INTUECHO_ALLOWED_ORIGINS: "https://community.staging.liteasyclaw.com,http://tauri.localhost",
+    INTUECHO_ALLOWED_ORIGINS: "https://community.staging.liteasyclaw.com,http://tauri.localhost,tauri://localhost",
     INTUECHO_IDP_DISCOVERY_URL: "https://auth.staging.liteasyclaw.com/realms/liteasy/.well-known/openid-configuration",
     INTUECHO_IDP_INTROSPECTION_URL: "https://auth.staging.liteasyclaw.com/realms/liteasy/protocol/openid-connect/token/introspect",
     INTUECHO_IDP_ISSUER: "https://auth.staging.liteasyclaw.com/realms/liteasy",
@@ -96,7 +96,8 @@ test("accepts the fixed Tauri origin alongside HTTPS browser origins in staging"
 
   assert.deepEqual(config.allowedOrigins, [
     "https://community.staging.liteasyclaw.com",
-    "http://tauri.localhost"
+    "http://tauri.localhost",
+    "tauri://localhost"
   ]);
   assert.throws(
     () => loadIntuechoProductionConfig(environment({
@@ -113,6 +114,10 @@ test("accepts the fixed Tauri origin alongside HTTPS browser origins in staging"
     })),
     /must use HTTPS/
   );
+  for (const origin of ["null", "tauri://localhost/", "tauri://localhost:1420", "tauri://untrusted", "http://tauri.localhost/"]) {
+    assert.throws(() => loadIntuechoProductionConfig(environment({ INTUECHO_ALLOWED_ORIGINS: origin })),
+      /INTUECHO_ALLOWED_ORIGINS/);
+  }
 });
 
 test("pins the production PMLR adapter to the official origin", () => {

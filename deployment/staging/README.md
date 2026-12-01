@@ -838,6 +838,7 @@ sudoedit /etc/liteasy/staging/intuecho-api.env
 - `LITEASY_RECOMMENDATION_CONTACT_EMAIL` 和 `LITEASY_RETRIEVAL_CONTACT_EMAIL` 都要替换成第 3 节记录的真实 `<RESEARCH_CONTACT_EMAIL>`；`operations@liteasyclaw.com` 并未在仓库中证明存在，不能自行假定。
 - 不需要的模型密钥保持注释，不要填写假值。
 - 不得删除 TLS、OIDC audience 或独立 client 的检查项。
+- `INTUECHO_ALLOWED_ORIGINS` 保留部署模板中的 Windows `http://tauri.localhost` 和 macOS `tauri://localhost`。更新已有部署时，在 `/etc/liteasy/staging/intuecho-api.env` 保留现有 Web 来源并追加缺失的桌面来源，随支持这些来源的 Intuecho API 镜像重新创建服务；不要添加 `*` 或 `null`。部署后分别检查两个来源对 `/v1/pdf-annotations:sync` 的预检响应是否回显对应的 `Access-Control-Allow-Origin`。
 
 检查文件所有权和权限：
 

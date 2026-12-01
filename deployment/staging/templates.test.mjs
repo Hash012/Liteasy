@@ -25,7 +25,9 @@ test("service templates satisfy the production configuration parsers", () => {
   assert.ok(cloudConfig.allowedOrigins.includes("http://tauri.localhost"));
   assert.ok(cloudConfig.allowedOrigins.includes("tauri://localhost"));
   loadMigrationDatabaseConfig(liteasy);
-  loadIntuechoProductionConfig(intuecho);
+  const forumConfig = loadIntuechoProductionConfig(intuecho);
+  assert.ok(forumConfig.allowedOrigins.includes("http://tauri.localhost"));
+  assert.ok(forumConfig.allowedOrigins.includes("tauri://localhost"));
   loadIntuechoMigrationConfig(intuecho);
   loadIdentityManagementConfig(environment("identity-management"));
 });
