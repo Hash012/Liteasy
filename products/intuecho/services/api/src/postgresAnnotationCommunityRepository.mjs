@@ -1,3 +1,4 @@
+import { platformAnnotationSummary, platformAppealVersion, platformAuditSummary, platformForumPage } from "./platformForumPage.mjs";
 import { scopedPlatformTags } from "./scopedPlatformTags.mjs";
 import { communityPageOptions, communityPageCursor } from "./communityPagination.mjs";
 import { collaborationMetadata, assertSourceSnapshot } from "./collaborationMetadata.mjs";
@@ -1936,6 +1937,55 @@ export class PostgresAnnotationCommunityRepository {
     });
   }
 
+
+  async listPlatformForum(query) {
+    const parts = {
+      annotations: {
+        select: "item.*", table: "annotations item", time: "item.updated_at", subject: "item.author_id",
+        scope: "item.visibility = 'public'",
+        status: "($2::text IS NULL OR (item.withdrawn_at IS NOT NULL) = ($2 = 'withdrawn'))"
+      },
+      appeals: {
+        select: "item.*, annotation.body AS annotation_body, annotation.author_name, annotation.author_id, tags.name AS tag_name",
+        table: "annotation_tag_appeals item JOIN annotations annotation ON annotation.id = item.annotation_id JOIN tags ON tags.id = item.tag_id",
+        time: "item.created_at", subject: "CASE WHEN item.submitted_visibility = 'public' AND item.submitted_revision IS NOT NULL THEN item.submitted_by END",
+        scope: "annotation.visibility = 'public' AND (item.submitted_visibility = 'public' OR item.submitted_visibility IS NULL)",
+        status: "($2::text IS NULL OR item.status = $2)"
+      },
+      audit: {
+        select: "item.*",
+        table: `(SELECT id, annotation_id, NULL::text AS appeal_id, action, reason, admin_user_id, trace_id, created_at
+                   FROM annotation_moderation_audit WHERE platform_public
+                 UNION ALL
+                 SELECT id, annotation_id, appeal_id, decision, reason, admin_user_id, trace_id, created_at
+                   FROM annotation_tag_appeal_audit WHERE platform_public) item`,
+        time: "item.created_at", subject: "item.admin_user_id",
+        scope: "($8::text IS NULL OR item.trace_id = $8) AND ($9::text IS NULL OR coalesce(item.appeal_id, item.annotation_id) = $9)", status: "($2::text IS NULL OR item.action = $2)"
+      }
+    }[query.kind];
+    const scan = async (after) => (await this.pool.query(`
+      SELECT ${parts.select}, to_char(${parts.time} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS page_time
+        FROM ${parts.table}
+       WHERE ${parts.scope} AND ${parts.status}
+         AND ($1::text IS NULL OR ${parts.subject} = $1)
+         AND ($3::timestamptz IS NULL OR ${parts.time} >= $3)
+         AND ($4::timestamptz IS NULL OR ${parts.time} < $4)
+         AND ($5::timestamptz IS NULL OR (${parts.time}, item.id) < ($5, $6::text))
+         AND ($7::text IS NULL OR item.id = $7)
+         ${query.kind === "audit" ? "" : "AND $8::text IS NULL AND $9::text IS NULL"}
+       ORDER BY ${parts.time} DESC, item.id DESC LIMIT 50
+    `, [query.subjectId, query.status, query.from, query.to, after?.time, after?.id, query.id, query.traceId, query.resourceId])).rows;
+    return platformForumPage(query, scan, async (row) => {
+      const annotation = query.kind === "annotations" ? row : await this.#row(row.annotation_id);
+      if (annotation?.visibility !== "public" || (await this.#rootAudience(annotation))?.visibility !== "public") return null;
+      if (query.kind === "audit") return platformAuditSummary(row);
+      if (query.kind === "annotations") return platformAnnotationSummary(row);
+      const appeal = platformAppealSummary(row);
+      return { ...appeal, authorId: appeal.detailsAvailable ? row.author_id : null,
+        reviewVersion: appeal.detailsAvailable ? platformAppealVersion(row, annotation) : null };
+    });
+  }
+
   async listTagAppeals(status = "pending") {
     const result = await this.pool.query(`
       SELECT appeal.*, annotation.body AS annotation_body,
@@ -1965,6 +2015,9 @@ export class PostgresAnnotationCommunityRepository {
       if (!appeal) throw new AnnotationCommunityError("TAG_APPEAL_NOT_FOUND", 404);
       if (appeal.submitted_visibility !== "public" || annotation?.visibility !== "public" || (await this.#rootAudience(annotation, client))?.visibility !== "public") throw new AnnotationCommunityError("TAG_APPEAL_NOT_FOUND", 404);
       if (appeal.status !== "pending") throw new AnnotationCommunityError("TAG_APPEAL_ALREADY_RESOLVED", 409);
+      if (input.expectedVersion !== undefined && input.expectedVersion !== platformAppealVersion(appeal, annotation)) {
+        throw new AnnotationCommunityError("TAG_APPEAL_REVIEW_CONFLICT", 409);
+      }
       const tagState = input.decision === "accepted" ? "removed" : "upheld";
       const resolved = await client.query(`
         UPDATE annotation_tag_appeals
@@ -1975,9 +2028,9 @@ export class PostgresAnnotationCommunityRepository {
       await client.query("UPDATE annotation_tags SET state = $3, updated_at = now() WHERE annotation_id = $1 AND tag_id = $2 AND origin = 'platform'", [appeal.annotation_id, appeal.tag_id, tagState]);
       await client.query(`
         INSERT INTO annotation_tag_appeal_audit(
-          id, appeal_id, annotation_id, tag_id, decision, admin_user_id, reason, trace_id
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-      `, [`appealaudit_${randomUUID()}`, appealId, appeal.annotation_id, appeal.tag_id, input.decision, adminUserId, input.reason, traceId]);
+          id, appeal_id, annotation_id, tag_id, decision, admin_user_id, reason, trace_id, platform_public
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `, [`appealaudit_${randomUUID()}`, appealId, appeal.annotation_id, appeal.tag_id, input.decision, adminUserId, input.reason, traceId, appeal.submitted_revision != null]);
       await recordPostgresCommunitySourceEvent(client, { kind: "tag_appeal_result", sourceId: appealId, annotationId: appeal.annotation_id, actorId: adminUserId });
       return { appealId, decision: input.decision, resolvedAt: resolved.rows[0].resolved_at.toISOString() };
     });
@@ -2006,6 +2059,7 @@ export class PostgresAnnotationCommunityRepository {
       return this.#moderateAnnotation(client, {
         action: input.action,
         authority: "platform",
+        expectedUpdatedAt: input.expectedUpdatedAt,
         authorizedRow,
         moderatorId: input.adminId,
         reason: input.reason,
@@ -2014,19 +2068,29 @@ export class PostgresAnnotationCommunityRepository {
     });
   }
 
-  async #moderateAnnotation(client, { action, authority, authorizedRow, moderatorId, reason, traceId }) {
+  async #moderateAnnotation(client, { action, authority, authorizedRow, moderatorId, reason, traceId, expectedUpdatedAt }) {
     const linkedReply = authorizedRow.source_reply_id
       ? await this.#replyRow(authorizedRow.source_reply_id, client, true)
       : null;
     const annotation = await this.#row(authorizedRow.id, client, true);
     if (
-      !this.#sameAudienceState(authorizedRow, annotation) ||
-      Number(annotation.revision) !== Number(authorizedRow.revision) ||
+      !annotation ||
+      (expectedUpdatedAt === undefined && (!this.#sameAudienceState(authorizedRow, annotation) ||
+        Number(annotation.revision) !== Number(authorizedRow.revision))) ||
       (authority === "organization" && annotation.visibility !== "organization") ||
       !await this.#rootAudience(annotation, client) ||
       (annotation.source_reply_id && linkedReply?.derived_annotation_id !== annotation.id)
     ) {
       throw new AnnotationCommunityError("ANNOTATION_NOT_FOUND", 404);
+    }
+    if (expectedUpdatedAt !== undefined) {
+      if (annotation.visibility !== "public") throw new AnnotationCommunityError("ANNOTATION_NOT_FOUND", 404);
+      const { rows: [version] } = await client.query(
+        "SELECT updated_at = $2::timestamptz AS matches FROM annotations WHERE id = $1",
+        [annotation.id, expectedUpdatedAt]
+      );
+      if (!version.matches || !this.#sameAudienceState(authorizedRow, annotation) ||
+          Number(annotation.revision) !== Number(authorizedRow.revision)) throw new AnnotationCommunityError("ANNOTATION_MODERATION_CONFLICT", 409);
     }
     if (
       action === "restore" &&
@@ -2055,9 +2119,9 @@ export class PostgresAnnotationCommunityRepository {
     }
     const auditId = `annotationaudit_${randomUUID()}`;
     await client.query(`
-      INSERT INTO annotation_moderation_audit(id, annotation_id, linked_reply_id, action, reason, admin_user_id, trace_id)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-    `, [auditId, annotation.id, annotation.source_reply_id, action, reason, moderatorId, traceId]);
+      INSERT INTO annotation_moderation_audit(id, annotation_id, linked_reply_id, action, reason, admin_user_id, trace_id, platform_public)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `, [auditId, annotation.id, annotation.source_reply_id, action, reason, moderatorId, traceId, authority === "platform" && annotation.visibility === "public"]);
     await recordPostgresCommunitySourceEvent(client, { kind: "moderation", sourceId: auditId, annotationId: annotation.id, actorId: moderatorId });
     return { action, annotationId: annotation.id, ok: true };
   }

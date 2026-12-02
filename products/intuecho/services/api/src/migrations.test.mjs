@@ -38,7 +38,8 @@ test("loads ordered immutable forum migrations", () => {
     "029_community_command_receipts.sql",
     "030_structured_collaboration.sql",
     "031_community_read_indexes.sql",
-    "032_restore_annotation_target_constraints.sql"
+    "032_restore_annotation_target_constraints.sql",
+    "033_platform_forum_audit.sql"
   ]);
   assert.match(migrations[0].checksum, /^[a-f0-9]{64}$/);
   assert.match(migrations[0].sql, /CREATE TABLE moderation_audit/);

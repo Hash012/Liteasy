@@ -1,3 +1,4 @@
+import { platformForumQuery } from "./platformForumPage.mjs";
 import {
   academicProfileSchema,
   annotationRatingSchema,
@@ -95,6 +96,9 @@ const messages = {
   PLATFORM_TAG_APPEAL_NOT_ALLOWED: "这个平台标签已经申诉或完成审核。",
   PLAZA_REQUIRES_PUBLIC_VISIBILITY: "只有公开批注可以进入广场。",
   REPLY_VISIBILITY_MISMATCH: "回复的可见范围必须与原批注一致。",
+  INVALID_PLATFORM_FORUM_QUERY: "日期、状态或查询标识无效，请检查筛选条件。",
+  INVALID_ANNOTATION_MODERATION: "请填写 8–1,000 个字符的治理原因。",
+  TAG_APPEAL_REVIEW_CONFLICT: "申诉材料已更新，请重新查看。",
   TAG_APPEAL_ALREADY_RESOLVED: "这项标签申诉已经完成审核。",
   TAG_APPEAL_NOT_FOUND: "找不到这项标签申诉。"
 };
@@ -113,6 +117,7 @@ export function registerAnnotationCommunityRoutes(app, repository, {
       return reply.code(error.status).send({
         code: error.code,
         error: error.code,
+        traceId: reply.request.id,
         message: messages[error.code] ?? "请求未能完成，请稍后重试。"
       });
     }
@@ -362,6 +367,32 @@ export function registerAnnotationCommunityRoutes(app, repository, {
   }));
 
   if (requireAdmin) {
+    app.get("/v1/admin/forum/pending-count", async (request, reply) => route(reply, async () => {
+      if (!requireAdmin(request, reply)) return;
+      return { count: (await repository.listTagAppeals("pending")).length };
+    }));
+
+    for (const kind of ["annotations", "appeals", "audit"]) {
+      app.get(`/v1/admin/forum/${kind}`, async (request, reply) => route(reply, async () => {
+        if (!requireAdmin(request, reply)) return;
+        return repository.listPlatformForum(platformForumQuery(kind, request.query));
+      }));
+    }
+
+    app.post("/v1/admin/forum/annotations/:annotationId/moderate", async (request, reply) => route(reply, async () => {
+      const admin = requireAdmin(request, reply);
+      if (!admin) return;
+      const input = validated(annotationModerationSchema, request.body, "INVALID_ANNOTATION_MODERATION");
+      const { expectedUpdatedAt } = request.body;
+      platformForumQuery("annotations", { from: expectedUpdatedAt });
+      if (!expectedUpdatedAt) throw new AnnotationCommunityError("INVALID_ANNOTATION_MODERATION");
+      const result = await repository.moderateAnnotation({
+        ...input, expectedUpdatedAt, adminId: admin.id ?? admin.subject,
+        annotationId: request.params.annotationId, traceId: request.id
+      });
+      return { ...result, traceId: request.id };
+    }));
+
     app.get("/v1/admin/annotations", async (request, reply) => route(reply, async () => {
       const admin = requireAdmin(request, reply);
       return admin ? { annotations: await repository.listAdminAnnotations() } : undefined;
@@ -385,6 +416,19 @@ export function registerAnnotationCommunityRoutes(app, repository, {
       const status = String(request.query?.status ?? "pending");
       if (!["pending", "accepted", "rejected"].includes(status)) throw new AnnotationCommunityError("INVALID_TAG_APPEAL_STATUS");
       return { appeals: await repository.listTagAppeals(status) };
+    }));
+
+    app.post("/v1/admin/forum/appeals/:appealId/resolve", async (request, reply) => route(reply, async () => {
+      const admin = requireAdmin(request, reply);
+      if (!admin) return;
+      const input = validated(tagAppealResolutionSchema, request.body, "INVALID_TAG_APPEAL_RESOLUTION");
+      const { expectedVersion } = request.body;
+      if (typeof expectedVersion !== "string" || !/^[a-f0-9]{64}$/.test(expectedVersion)) {
+        throw new AnnotationCommunityError("INVALID_TAG_APPEAL_RESOLUTION");
+      }
+      const result = await repository.resolveTagAppeal(request.params.appealId, admin.id ?? admin.subject,
+        { ...input, expectedVersion }, request.id);
+      return { ...result, traceId: request.id };
     }));
 
     app.post("/v1/admin/annotation-tag-appeals/:appealId/resolve", async (request, reply) => route(reply, async () => {

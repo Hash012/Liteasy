@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import cors from "@fastify/cors";
 import Fastify from "fastify";
 import {
@@ -127,7 +128,7 @@ function knownError(error) {
 }
 
 export async function createProductionIntuechoApp(runtime, config, { logger = false } = {}) {
-  const app = Fastify({ bodyLimit: 1024 * 1024, logger });
+  const app = Fastify({ bodyLimit: 1024 * 1024, genReqId: () => `trace_${randomUUID()}`, logger, requestIdHeader: false });
   function requireAdmin(request) {
     if (!request.intuechoAdmin) throw new ProductionIdentityError("authentication_required");
     return requireFreshAdminMfa(request.intuechoAdmin, { environment: config.environment });

@@ -531,7 +531,7 @@ test("requires a centrally confirmed administrator and fresh MFA for moderation"
     assert.equal(instance.calls.some((item) => item.adminAuthorization === "admin-1"), true);
     const moderation = instance.calls.find((item) => item.moderatePost).moderatePost;
     assert.equal(moderation.adminId, "admin-1");
-    assert.match(moderation.traceId, /^req-/);
+    assert.match(moderation.traceId, /^trace_[0-9a-f-]{36}$/);
   } finally {
     await app.close();
   }
@@ -602,11 +602,11 @@ test("governs annotations and platform tag appeals through the isolated admin bo
     const moderation = instance.calls.find((item) => item.moderateAnnotation).moderateAnnotation;
     assert.equal(moderation.adminId, "admin-1");
     assert.equal(moderation.annotationId, "annotation-1");
-    assert.match(moderation.traceId, /^req-/);
+    assert.match(moderation.traceId, /^trace_[0-9a-f-]{36}$/);
     const resolution = instance.calls.find((item) => item.resolveTagAppeal).resolveTagAppeal;
     assert.equal(resolution.adminId, "admin-1");
     assert.equal(resolution.appealId, "appeal-1");
-    assert.match(resolution.traceId, /^req-/);
+    assert.match(resolution.traceId, /^trace_[0-9a-f-]{36}$/);
   } finally {
     await app.close();
   }
@@ -626,7 +626,7 @@ test("re-verifies platform administration and fresh MFA before account deletion"
     const call = instance.calls.find((item) => item.deleteAccount).deleteAccount;
     assert.equal(call.requestedBy, "admin-1");
     assert.equal(call.subjectId, "user-1");
-    assert.match(call.traceId, /^req-/);
+    assert.match(call.traceId, /^trace_[0-9a-f-]{36}$/);
     assert.equal(instance.calls.some((item) => item.adminAuthorization === "admin-1"), true);
   } finally {
     await app.close();

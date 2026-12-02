@@ -1,3 +1,5 @@
+import { AnnotationCommunityError } from "./annotationCommunityError.mjs";
+import { platformAnnotationSummary, platformAppealVersion, platformAuditSummary, platformForumPage } from "./platformForumPage.mjs";
 import { scopedPlatformTags } from "./scopedPlatformTags.mjs";
 import { communityPageOptions, communityPageCursor } from "./communityPagination.mjs";
 import { collaborationMetadata, assertSourceSnapshot } from "./collaborationMetadata.mjs";
@@ -40,13 +42,7 @@ const confirmedLiteratureProviders = new Set([
 ]);
 const literatureResolverActor = "literature_resolver";
 
-export class AnnotationCommunityError extends Error {
-  constructor(code, status = 400) {
-    super(code);
-    this.code = code;
-    this.status = status;
-  }
-}
+export { AnnotationCommunityError } from "./annotationCommunityError.mjs";
 
 export function assertExpectedReplyParent(parent, expectedParent) {
   if (!expectedParent) return;
@@ -467,6 +463,10 @@ export function initializeAnnotationCommunitySqlite(db) {
   if (!replyColumns.has("moderation_reason")) db.exec("ALTER TABLE annotation_replies_v2 ADD COLUMN moderation_reason TEXT");
   if (!replyColumns.has("moderated_by")) db.exec("ALTER TABLE annotation_replies_v2 ADD COLUMN moderated_by TEXT");
   const moderationAuditColumns = new Set(db.prepare("PRAGMA table_info(annotation_moderation_audit_v2)").all().map((column) => column.name));
+  for (const table of ["annotation_moderation_audit_v2", "annotation_tag_appeal_audit_v2"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+    if (!columns.some((column) => column.name === "platform_public")) db.exec(`ALTER TABLE ${table} ADD COLUMN platform_public INTEGER`);
+  }
   if (!moderationAuditColumns.has("linked_reply_id")) db.exec("ALTER TABLE annotation_moderation_audit_v2 ADD COLUMN linked_reply_id TEXT");
   const publicationColumns = new Set(db.prepare("PRAGMA table_info(desktop_annotation_publications_v2)").all().map((column) => column.name));
   if (!publicationColumns.has("operation_digest")) {
@@ -2058,8 +2058,8 @@ export class SqliteAnnotationCommunityRepository {
           .run(action === "withdraw" ? now : null, action === "withdraw" ? reason : null, action === "withdraw" ? `${authority}:${moderatorId}`.slice(0, 200) : null, now, linkedReplyId);
       }
       const auditId = `annotationaudit_${randomUUID()}`;
-      this.db.prepare("INSERT INTO annotation_moderation_audit_v2(id, annotation_id, linked_reply_id, action, reason, admin_user_id, trace_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(auditId, annotation.id, linkedReplyId, action, reason, moderatorId, traceId, now);
+      this.db.prepare("INSERT INTO annotation_moderation_audit_v2(id, annotation_id, linked_reply_id, action, reason, admin_user_id, trace_id, created_at, platform_public) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(auditId, annotation.id, linkedReplyId, action, reason, moderatorId, traceId, now, Number(authority === "platform" && annotation.visibility === "public"));
       recordSqliteCommunitySourceEvent(this.db, { kind: "moderation", sourceId: auditId, annotationId: annotation.id, actorId: moderatorId });
     })();
     return { action, annotationId: annotation.id, ok: true };
@@ -2220,6 +2220,58 @@ export class SqliteAnnotationCommunityRepository {
     return { appealId: id, status: "pending" };
   }
 
+
+  async listPlatformForum(query) {
+    const parts = {
+      annotations: {
+        select: "item.*", table: "annotations_v2 item", time: "item.updated_at", subject: "item.author_id",
+        scope: "item.visibility = 'public'",
+        status: "(@status IS NULL OR (item.withdrawn_at IS NOT NULL) = (@status = 'withdrawn'))"
+      },
+      appeals: {
+        select: "item.*, annotation.body AS annotation_body, annotation.author_name, annotation.author_id, tags.tag_name",
+        table: "annotation_tag_appeals_v2 item JOIN annotations_v2 annotation ON annotation.id = item.annotation_id JOIN annotation_tags_v2 tags ON tags.annotation_id = item.annotation_id AND tags.tag_slug = item.tag_slug AND tags.origin = 'platform'",
+        time: "item.created_at", subject: "CASE WHEN item.submitted_visibility = 'public' AND item.submitted_revision IS NOT NULL THEN item.submitted_by END",
+        scope: "annotation.visibility = 'public' AND (item.submitted_visibility = 'public' OR item.submitted_visibility IS NULL)",
+        status: "(@status IS NULL OR item.status = @status)"
+      },
+      audit: {
+        select: "item.*",
+        table: `(SELECT id, annotation_id, NULL AS appeal_id, action, reason, admin_user_id, trace_id, created_at
+                   FROM annotation_moderation_audit_v2 WHERE platform_public
+                 UNION ALL
+                 SELECT id, annotation_id, appeal_id, decision, reason, admin_user_id, trace_id, created_at
+                   FROM annotation_tag_appeal_audit_v2 WHERE platform_public) item`,
+        time: "item.created_at", subject: "item.admin_user_id",
+        scope: "(@traceId IS NULL OR item.trace_id = @traceId) AND (@resourceId IS NULL OR coalesce(item.appeal_id, item.annotation_id) = @resourceId)", status: "(@status IS NULL OR item.action = @status)"
+      }
+    }[query.kind];
+    const scan = (after) => this.db.prepare(`
+      SELECT ${parts.select}, ${parts.time} AS page_time
+        FROM ${parts.table}
+       WHERE ${parts.scope} AND ${parts.status}
+         AND (@subject IS NULL OR ${parts.subject} = @subject)
+         AND (@from IS NULL OR ${parts.time} >= @from)
+         AND (@to IS NULL OR ${parts.time} < @to)
+         AND (@time IS NULL OR (${parts.time}, item.id) < (@time, @cursorId))
+         AND (@id IS NULL OR item.id = @id)
+         ${query.kind === "audit" ? "" : "AND @traceId IS NULL AND @resourceId IS NULL"}
+       ORDER BY ${parts.time} DESC, item.id DESC LIMIT 50
+    `).all({
+      subject: query.subjectId ?? null, status: query.status ?? null, from: query.from ?? null, to: query.to ?? null,
+      time: after?.time ?? null, cursorId: after?.id ?? null, id: query.id ?? null, traceId: query.traceId ?? null, resourceId: query.resourceId ?? null
+    });
+    return platformForumPage(query, scan, async (row) => {
+      const annotation = query.kind === "annotations" ? row : this.#annotationRow(row.annotation_id);
+      if (annotation?.visibility !== "public" || this.#rootAudience(annotation)?.visibility !== "public") return null;
+      if (query.kind === "audit") return platformAuditSummary(row);
+      if (query.kind === "annotations") return platformAnnotationSummary(row);
+      const appeal = platformAppealSummary(row);
+      return { ...appeal, authorId: appeal.detailsAvailable ? row.author_id : null,
+        reviewVersion: appeal.detailsAvailable ? platformAppealVersion(row, annotation) : null };
+    });
+  }
+
   listTagAppeals(status = "pending") {
     return this.db.prepare(`
       SELECT appeal.*, annotation.body AS annotation_body,
@@ -2242,6 +2294,9 @@ export class SqliteAnnotationCommunityRepository {
     const annotation = this.#annotationRow(appeal.annotation_id);
     if (appeal.submitted_visibility !== "public" || annotation?.visibility !== "public" || this.#rootAudience(annotation)?.visibility !== "public") throw new AnnotationCommunityError("TAG_APPEAL_NOT_FOUND", 404);
     if (appeal.status !== "pending") throw new AnnotationCommunityError("TAG_APPEAL_ALREADY_RESOLVED", 409);
+    if (input.expectedVersion !== undefined && input.expectedVersion !== platformAppealVersion(appeal, annotation)) {
+      throw new AnnotationCommunityError("TAG_APPEAL_REVIEW_CONFLICT", 409);
+    }
     const now = new Date().toISOString();
     const tagState = input.decision === "accepted" ? "removed" : "upheld";
     this.db.transaction(() => {
@@ -2249,8 +2304,8 @@ export class SqliteAnnotationCommunityRepository {
         .run(input.decision, adminUserId, input.reason, now, appealId);
       this.db.prepare("UPDATE annotation_tags_v2 SET state = ?, updated_at = ? WHERE annotation_id = ? AND tag_slug = ? AND origin = 'platform'")
         .run(tagState, now, appeal.annotation_id, appeal.tag_slug);
-      this.db.prepare("INSERT INTO annotation_tag_appeal_audit_v2(id, appeal_id, annotation_id, tag_slug, decision, admin_user_id, reason, trace_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(`appealaudit_${randomUUID()}`, appealId, appeal.annotation_id, appeal.tag_slug, input.decision, adminUserId, input.reason, traceId, now);
+      this.db.prepare("INSERT INTO annotation_tag_appeal_audit_v2(id, appeal_id, annotation_id, tag_slug, decision, admin_user_id, reason, trace_id, created_at, platform_public) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(`appealaudit_${randomUUID()}`, appealId, appeal.annotation_id, appeal.tag_slug, input.decision, adminUserId, input.reason, traceId, now, Number(appeal.submitted_revision != null));
       recordSqliteCommunitySourceEvent(this.db, { kind: "tag_appeal_result", sourceId: appealId, annotationId: appeal.annotation_id, actorId: adminUserId });
     })();
     return { appealId, decision: input.decision, resolvedAt: now };
@@ -2271,7 +2326,12 @@ export class SqliteAnnotationCommunityRepository {
 
   moderateAnnotation(input) {
     const annotation = this.#annotationRow(input.annotationId);
-    if (!annotation) throw new AnnotationCommunityError("ANNOTATION_NOT_FOUND", 404);
+    if (!annotation || (input.expectedUpdatedAt !== undefined && annotation.visibility !== "public")) {
+      throw new AnnotationCommunityError("ANNOTATION_NOT_FOUND", 404);
+    }
+    if (input.expectedUpdatedAt !== undefined && annotation.updated_at !== input.expectedUpdatedAt) {
+      throw new AnnotationCommunityError("ANNOTATION_MODERATION_CONFLICT", 409);
+    }
     return this.#moderateAnnotation({
       action: input.action,
       annotation,

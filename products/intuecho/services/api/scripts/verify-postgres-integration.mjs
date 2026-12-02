@@ -142,7 +142,8 @@ try {
     "029_community_command_receipts.sql",
     "030_structured_collaboration.sql",
     "031_community_read_indexes.sql",
-    "032_restore_annotation_target_constraints.sql"
+    "032_restore_annotation_target_constraints.sql",
+    "033_platform_forum_audit.sql"
   ];
   assert.equal(migrated.applied.every((name) => expectedMigrations.includes(name)), true);
   const stagedMigrationRows = await pool.query("SELECT name FROM schema_migrations ORDER BY name");
@@ -326,7 +327,7 @@ try {
       fs.writeFileSync(path.join(beforeTriggerRepair, item.name), item.sql);
     }
     const upgraded = await migrateIntuecho(migrationPool, { applicationRole: application.user, directory: beforeTriggerRepair });
-    assert.deepEqual(upgraded.applied, expectedMigrations.slice(25, -1));
+    assert.deepEqual(upgraded.applied, expectedMigrations.slice(25, 31));
   } finally {
     fs.rmSync(beforeTriggerRepair, { force: true, recursive: true });
   }
@@ -344,7 +345,7 @@ try {
   const sourceConfirmedMigration = await migrateIntuecho(migrationPool, {
     applicationRole: application.user
   });
-  assert.deepEqual(sourceConfirmedMigration.applied, [triggerRepair.name]);
+  assert.deepEqual(sourceConfirmedMigration.applied, [triggerRepair.name, "033_platform_forum_audit.sql"]);
   const repairedTriggers = await pool.query(`
     SELECT tgname, tgdeferrable, tginitdeferred
     FROM pg_catalog.pg_trigger

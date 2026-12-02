@@ -1,3 +1,4 @@
+import { platformForumQuery } from "../src/platformForumPage.mjs";
 import assert from "node:assert/strict";
 import { PostgresAnnotationCommunityRepository } from "../src/postgresAnnotationCommunityRepository.mjs";
 
@@ -34,15 +35,43 @@ export async function verifyPlatformGovernanceVisibility({ pool, literatureId })
   assert.equal(redacted.reason, "");
   assert.equal(redacted.annotationBody, "");
   assert.equal(redacted.submittedBy, "");
+  assert.deepEqual((await repository.listPlatformForum(platformForumQuery("appeals", {
+    id: legacy.appeal.appealId, subjectId: author.id
+  }))).items, []);
   await assert.rejects(repository.resolveTagAppeal(legacy.appeal.appealId, "platform-admin", { decision: "accepted", reason: "Historical audience unknown." }, "trace-legacy"), (error) => error.code === "TAG_APPEAL_NOT_FOUND");
   const resubmitted = await repository.appealPlatformTag(legacy.annotation.id, "platform-privacy-fixture", author.id, "New public material explicitly resubmitted by the author.");
   assert.equal(resubmitted.appealId, legacy.appeal.appealId);
   assert.equal((await repository.listTagAppeals()).find((row) => row.appealId === legacy.appeal.appealId).detailsAvailable, true);
-  await repository.resolveTagAppeal(legacy.appeal.appealId, "platform-admin", { decision: "accepted", reason: "Fresh material reviewed under its public audience." }, "trace-public");
+  const readAppeal = async () => (await repository.listPlatformForum(platformForumQuery("appeals", { id: legacy.appeal.appealId }))).items[0];
+  const priorReview = await readAppeal();
+  await repository.appealPlatformTag(legacy.annotation.id, "platform-privacy-fixture", author.id, "Public clarification submitted before the review was complete.");
+  const review = { decision: "accepted", reason: "Fresh material reviewed under its public audience." };
+  await assert.rejects(repository.resolveTagAppeal(legacy.appeal.appealId, "platform-admin",
+    { ...review, expectedVersion: priorReview.reviewVersion }, "trace-public-stale"), { code: "TAG_APPEAL_REVIEW_CONFLICT" });
+  await repository.resolveTagAppeal(legacy.appeal.appealId, "platform-admin",
+    { ...review, expectedVersion: (await readAppeal()).reviewVersion }, "trace-public");
+
+  const query = (kind, filters = {}) => repository.listPlatformForum(platformForumQuery(kind, filters));
+  const publicId = legacy.annotation.id;
+  const [visible] = (await query("annotations", { id: publicId })).items;
+  assert.equal(visible.id, publicId);
+  assert.deepEqual((await query("annotations", { id: cases[0].annotation.id })).items, []);
+  const moderation = { annotationId: publicId, action: "withdraw", adminId: "platform-admin",
+    reason: "Public annotation moderation verification.", traceId: "trace-new-public", expectedUpdatedAt: visible.updatedAt };
+  const submitted = await Promise.allSettled([repository.moderateAnnotation(moderation), repository.moderateAnnotation(moderation)]);
+  assert.equal(submitted.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(submitted.find((result) => result.status === "rejected").reason.status, 409);
+  assert.equal((await query("audit", { traceId: moderation.traceId, resourceId: publicId })).items.length, 1);
+  assert.equal((await query("audit", { traceId: "trace-public" })).items.length, 1);
 
   await repository.updateAnnotation(cases[0].annotation.id, author, { visibility: "public" });
   assert.equal((await repository.listTagAppeals()).some((row) => row.appealId === cases[0].appeal.appealId), false);
   await repository.appealPlatformTag(cases[0].annotation.id, "platform-privacy-fixture", author.id, "Public resubmission intentionally replaces the old private material.");
   assert.equal((await repository.listTagAppeals()).find((row) => row.appealId === cases[0].appeal.appealId).submittedRevision, 2);
+  const first = await query("annotations", { subjectId: author.id, limit: "1" });
+  const second = await query("annotations", { subjectId: author.id, limit: "1", cursor: first.nextCursor });
+  assert.equal(first.items.length, 1);
+  assert.equal(second.items.length, 1);
+  assert.notEqual(first.items[0].id, second.items[0].id);
   return { publicListsOnly: true, historicalAppealsRedacted: true, authorResubmission: true };
 }
