@@ -185,7 +185,7 @@ async function executeKnowledgeTurn(
   const author = async (source: string, evidenceIds: string[], images?: Awaited<ReturnType<typeof contextSnapshotImages>>) => {
     if (artifactType !== "ppt" && artifactType !== "tree") throw new Error("当前资源尚不支持这种产物格式。");
     const settings = environment.knowledge.settings;
-    const gateway = withModelContextBudget(createModelGatewayFromSettings(settings, { cloudTransport: environment.knowledge.modelTransport }), agentContextLimit(settings["assistant.context_window"]), input.reportContextUsage);
+    const gateway = withModelContextBudget(createModelGatewayFromSettings(settings, { feature: "workspace_agent", cloudTransport: environment.knowledge.modelTransport }), agentContextLimit(settings["assistant.context_window"]), input.reportContextUsage);
     const activityId = `${input.runId}:artifact-authoring`;
     input.reportManagerActivity({ activityId, kind: "handoff", label: "创作结构化内容", status: "running", detail: "正在依据来源编写并校验可保存的内容。" });
     try {
@@ -221,7 +221,7 @@ async function executeKnowledgeTurn(
       })) };
     }
     const settings = environment.knowledge.settings;
-    const gateway = withModelContextBudget(createModelGatewayFromSettings(settings, { cloudTransport: environment.knowledge.modelTransport }), agentContextLimit(settings["assistant.context_window"]), input.reportContextUsage);
+    const gateway = withModelContextBudget(createModelGatewayFromSettings(settings, { feature: "workspace_agent", cloudTransport: environment.knowledge.modelTransport }), agentContextLimit(settings["assistant.context_window"]), input.reportContextUsage);
     const basePrompt = withGenerationPrompt(contextSnapshotPrompt(input.context.objectSnapshot, question), getGenerationPrompt("assistant", settings));
     const limit = agentContextLimit(settings["assistant.context_window"]);
     const historyBudget = Math.max(0, limit - Math.min(4096, Math.floor(limit / 4)) - modelInputTokens({ prompt: basePrompt, images }) - 100);

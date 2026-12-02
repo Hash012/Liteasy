@@ -5,6 +5,7 @@ import { getAccountSessionGeneration, loadStoredAccountSession } from "../accoun
 import { isLoopbackAccountEndpoint } from "../account/desktopIdentityClient";
 
 export type InboxNotice = { body: string; id: string; publishedAt: string; readAt: string | null; tag: string; title: string };
+export type InboxStartupReminder = InboxNotice & { expiresAt: string | null };
 export type InboxFeedback = { body: string; createdAt: string; id: string; resolutionAt: string | null; status: "pending" | "resolved"; title: string };
 export type InboxPage<T> = { items: T[]; next: string | null };
 
@@ -29,10 +30,10 @@ export function createInboxClient(endpoint: string, actor: string, generation: s
     return session;
   }
 
-  async function request<Result>(path: string, signal: AbortSignal, body?: Record<string, string>) {
+  async function request<Result>(path: string, signal: AbortSignal, body?: Record<string, string | string[]>) {
     const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
     const response = await accountAuthenticatedFetch(`${endpoint.replace(/\/+$/, "")}/v1/inbox/${path}`, {
-      cache: "no-store", redirect: "error", signal: requestSignal,
+      cache: "no-store", keepalive: path === "notices/dismiss", redirect: "error", signal: requestSignal,
       headers: {
         Accept: "application/json", Authorization: `Bearer ${currentSession().sessionId}`,
         ...(body ? { "Content-Type": "application/json" } : {})
@@ -48,7 +49,10 @@ export function createInboxClient(endpoint: string, actor: string, generation: s
 
   const pagePath = (path: string, after: string | null) => after ? `${path}?after=${encodeURIComponent(after)}` : path;
   return {
-    summary: (signal: AbortSignal) => request<{ unreadCount: number }>("summary", signal),
+    summary: (signal: AbortSignal, startup = false) => request<{ unreadCount: number; startupReminders?: InboxStartupReminder[] }>(
+      startup ? "summary?startup=1" : "summary", signal
+    ),
+    dismissReminders: (ids: string[], signal: AbortSignal) => request<{ dismissed: true }>("notices/dismiss", signal, { ids }),
     notices: (after: string | null, signal: AbortSignal) => request<InboxPage<InboxNotice>>(pagePath("notices", after), signal),
     markRead: (id: string, signal: AbortSignal) => request<{ read: true }>("notices/read", signal, { id }),
     feedback: (after: string | null, signal: AbortSignal) => request<InboxPage<InboxFeedback>>(pagePath("feedback", after), signal),

@@ -89,13 +89,16 @@ function publicResult(answer) {
   };
 }
 
-function publicError(error) {
+function publicError(error, phase) {
   if (error instanceof ModelProxyError) return error;
   if (error instanceof AccountLifecycleError) return new ModelProxyError("model_account_ineligible", 403);
   if (error instanceof ModelUpstreamError) {
     return new ModelProxyError(error.code, error.status);
   }
-  return new ModelProxyError("model_provider_unavailable", 503);
+  const failure = new ModelProxyError("model_provider_unavailable", 503);
+  failure.diagnosticPhase = phase;
+  failure.diagnosticCode = phase === "accounting" ? "model_accounting_unavailable" : "internal_error";
+  return failure;
 }
 
 export class ModelProxyService {
@@ -107,23 +110,27 @@ export class ModelProxyService {
   }
 
   async #prepare(body, context, state) {
+    state.phase = "admission";
     const input = generationInput(body);
     const policy = await this.loadPolicy();
     const provider = Object.hasOwn(this.providers, policy.defaultProvider) ? this.providers[policy.defaultProvider] : null;
     if (!provider?.countInput || !provider.generateMetered || !provider.streamMetered) {
       throw new ModelProxyError("model_provider_unavailable", 503);
     }
+    if (policy.defaultProvider === "openai") context.setDiagnosticRoute?.();
     if (input.images?.length && provider.supportsImages !== true) throw new ModelProxyError("model_images_unsupported", 415);
     const { reservedTokens, resetsAt } = await this.usageRepository.reserve({
       requestId: context.requestId, subject: context.subjectId, source: context.sourceIp
     });
     state.reserved = true;
+    state.phase = "provider";
     const modelInput = { ...input, signal: context.signal };
     const inputTokens = await provider.countInput(modelInput);
     if (inputTokens + minimumOutputTokens > maxCloudRequestTokens) throw new ModelProxyError("model_prompt_too_large", 413);
     const outputLimit = Math.min(maximumOutputTokens, reservedTokens - inputTokens);
     if (outputLimit < minimumOutputTokens) throw new ModelProxyError("model_quota_insufficient", 429, { resetsAt });
     if (context.signal?.aborted) throw new ModelProxyError("model_request_aborted", 499);
+    state.phase = "accounting";
     state.bound = inputTokens + outputLimit;
     await this.usageRepository.submit(context.requestId, context.subjectId, state.bound);
     return { input: { ...modelInput, outputLimit }, provider };
@@ -149,6 +156,7 @@ export class ModelProxyService {
     const state = {};
     try {
       const { input, provider } = await this.#prepare(body, context, state);
+      state.phase = "provider";
       const { answer, usage, complete } = await provider.generateMetered(input);
       await this.#finish(state, context, usage);
       if (!usage) throw new ModelProxyError("model_usage_pending", 502);
@@ -158,7 +166,7 @@ export class ModelProxyService {
       }
       return publicResult(answer);
     } catch (error) {
-      throw publicError(error);
+      throw publicError(error, state.phase);
     } finally {
       await this.#finish(state, context);
     }
@@ -170,6 +178,7 @@ export class ModelProxyService {
     let settled = false;
     try {
       const { input, provider } = await this.#prepare(body, context, state);
+      state.phase = "provider";
       for await (const { delta, usage, complete } of provider.streamMetered(input)) {
         if (complete !== undefined) {
           await this.#finish(state, context, usage);
@@ -185,7 +194,7 @@ export class ModelProxyService {
       if (!settled) throw new ModelProxyError("model_usage_pending", 502);
       if (!outputChars) throw new ModelProxyError("model_provider_response_invalid", 502);
     } catch (error) {
-      throw publicError(error);
+      throw publicError(error, state.phase);
     } finally {
       await this.#finish(state, context);
     }

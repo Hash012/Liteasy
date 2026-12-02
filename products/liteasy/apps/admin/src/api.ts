@@ -1,4 +1,11 @@
 import type {
+  AiErrorDetails,
+  AiErrorQuery,
+  AiErrorSummary,
+  AccountDirectoryDetail,
+  AccountDirectoryRow,
+  DirectoryAccount,
+  DirectoryAccountStatus,
   AdminApiErrorBody,
   AdminIdentity,
   AdminInboxFeedback,
@@ -15,7 +22,18 @@ import type {
   PlatformRole,
   RetrievalSource,
   StorageQuota,
+  LibraryScope,
+  OrganizationSearchResult,
+  SupportGrantStatus,
+  SupportGrantSummary,
   VisualizationAuditRow,
+  VisualizationDashboardAccountQuota,
+  VisualizationDashboardArtifact,
+  VisualizationDashboardData,
+  VisualizationDashboardDetail,
+  VisualizationDashboardKind,
+  VisualizationDashboardRange,
+  VisualizationDashboardSamples,
   VisualizationEntitlement,
   VisualizationProviderRoute,
   VisualizationProviderRouteMutation,
@@ -86,18 +104,39 @@ export function createAdminApiClient({
     return request<T>(cloudUrl, path, { cache: "no-store", method: "GET", signal });
   }
 
-  function cloudPost<T>(path: string, body: Record<string, unknown>) {
-    return request<T>(cloudUrl, path, { body: JSON.stringify(body), method: "POST" });
+  function cloudPost<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal) {
+    return request<T>(cloudUrl, path, { body: JSON.stringify(body), method: "POST", signal });
   }
 
   return {
-    accountStatus(input: { reason: string; status: "active" | "disabled" | "deleted"; subjectId: string }) {
+    aiErrorSummary(input: AiErrorQuery, signal: AbortSignal) {
+      return cloudPost<AiErrorSummary>("/v1/admin/diagnostics/ai/query", { ...input, view: "summary" }, signal);
+    },
+    aiErrorDetails(input: AiErrorQuery, signal: AbortSignal) {
+      return cloudPost<AiErrorDetails>("/v1/admin/diagnostics/ai/query", { ...input, view: "details" }, signal);
+    },
+    accounts(input: { q?: string; offset?: number; role?: PlatformRole | ""; status?: DirectoryAccountStatus | "" }, signal?: AbortSignal) {
+      const params = new URLSearchParams();
+      if (input.q) params.set("q", input.q);
+      if (input.role) params.set("role", input.role);
+      if (input.status) params.set("status", input.status);
+      if (input.offset) params.set("offset", String(input.offset));
+      return cloudGet<{ accounts: AccountDirectoryRow[]; next: number | null }>(`/v1/admin/accounts?${params}`, signal);
+    },
+    account(subjectId: string, signal?: AbortSignal) {
+      return cloudGet<{ account: AccountDirectoryDetail }>(`/v1/admin/accounts/${encodeURIComponent(subjectId)}`, signal);
+    },
+    notificationRecipients(q: string, offset: number, signal?: AbortSignal) {
+      const params = new URLSearchParams({ q, offset: String(offset) });
+      return cloudGet<{ accounts: DirectoryAccount[]; next: number | null }>(`/v1/admin/notification-recipients?${params}`, signal);
+    },
+    accountStatus(input: { idempotencyKey?: string; reason: string; status: "active" | "disabled" | "deleted"; subjectId: string }) {
       return cloudPost<{ account: { status: string; subjectId: string } }>("/v1/admin/accounts/status", {
         ...input,
-        idempotencyKey: idempotencyKey("account-status")
+        idempotencyKey: input.idempotencyKey ?? idempotencyKey("account-status")
       });
     },
-    audit(input: { action?: string; before?: string; limit?: number } = {}) {
+    audit(input: { action?: string; before?: string; limit?: number; supportGrantId?: string } = {}) {
       return cloudPost<{ events: AuditEvent[]; nextBefore: string | null }>("/v1/admin/audit/list", input);
     },
     downloadSupportDocument(input: { documentId: string; grantId: string }) {
@@ -133,23 +172,35 @@ export function createAdminApiClient({
         method: "GET"
       });
     },
-    grantRole(input: { reason: string; role: PlatformRole; subjectId: string }) {
+    grantRole(input: { idempotencyKey?: string; reason: string; role: PlatformRole; subjectId: string }) {
       return cloudPost<{ grant: { grantId: string } }>("/v1/admin/roles/grant", {
         ...input,
-        idempotencyKey: idempotencyKey("grant-role")
+        idempotencyKey: input.idempotencyKey ?? idempotencyKey("grant-role")
       });
+    },
+    searchOrganizations(q: string, offset: number, signal: AbortSignal) {
+      const params = new URLSearchParams({ q, offset: String(offset) });
+      return cloudGet<{ organizations: OrganizationSearchResult[]; next: number | null }>(`/v1/admin/organizations/search?${params}`, signal);
+    },
+    supportGrants(status: SupportGrantStatus, mine: boolean, offset: number, signal: AbortSignal) {
+      const params = new URLSearchParams({ status, mine: String(mine), offset: String(offset) });
+      return cloudGet<{ grants: SupportGrantSummary[]; next: number | null }>(`/v1/admin/support-access?${params}`, signal);
+    },
+    inspectSupportDocument(input: LibraryScope & { documentId: string }) {
+      return cloudPost<{ document: { documentId: string; fileName: string } }>("/v1/admin/support/documents/inspect", input);
     },
     grantSupport(input: {
       documentId: string;
       durationMinutes: number;
       granteeSubject: string;
+      idempotencyKey?: string;
       reason: string;
       scopeId: string;
       scopeType: "user" | "organization";
     }) {
       return cloudPost<{ grant: { expiresAt: string; grantId: string } }>("/v1/admin/support-access/grant", {
         ...input,
-        idempotencyKey: idempotencyKey("grant-support")
+        idempotencyKey: input.idempotencyKey ?? idempotencyKey("grant-support")
       });
     },
     identity() {
@@ -204,6 +255,9 @@ export function createAdminApiClient({
     cloudModelUsageForUser(subject: string) {
       return cloudPost<CloudModelUsage>("/v1/admin/model-usage/user", { subject });
     },
+    setCloudModelPlatformQuota(input: { expectedRevision: number; limitTokens: number; reason: string; idempotencyKey: string }) {
+      return cloudPost<{ limitTokens: number; revision: number }>("/v1/admin/model-usage/platform/set", input);
+    },
     setCloudModelQuota(input: { day: string; subject: string; expectedRevision: number; limitTokens: number; reason: string }) {
       return cloudPost<{ today: CloudModelUsageToday }>("/v1/admin/model-usage/set", {
         ...input, idempotencyKey: idempotencyKey("cloud-model-quota")
@@ -218,16 +272,16 @@ export function createAdminApiClient({
     retrievalSources() {
       return cloudGet<{ sources: RetrievalSource[] }>("/v1/admin/retrieval-sources");
     },
-    revokeRole(input: { grantId: string; reason: string }) {
+    revokeRole(input: { idempotencyKey?: string; grantId: string; reason: string; subjectId?: string }) {
       return cloudPost<{ grantId: string; revoked: true }>("/v1/admin/roles/revoke", {
         ...input,
-        idempotencyKey: idempotencyKey("revoke-role")
+        idempotencyKey: input.idempotencyKey ?? idempotencyKey("revoke-role")
       });
     },
-    revokeSupport(input: { grantId: string; reason: string }) {
+    revokeSupport(input: { grantId: string; reason: string; idempotencyKey?: string }) {
       return cloudPost<{ grantId: string; revoked: true }>("/v1/admin/support-access/revoke", {
         ...input,
-        idempotencyKey: idempotencyKey("revoke-support")
+        idempotencyKey: input.idempotencyKey ?? idempotencyKey("revoke-support")
       });
     },
     saveModelPolicy(input: {
@@ -244,13 +298,14 @@ export function createAdminApiClient({
     saveQuota(input: {
       expectedRevision: number;
       limitBytes: number;
+      idempotencyKey?: string;
       reason: string;
       scopeId: string;
       scopeType: "user" | "organization";
     }) {
       return cloudPost<{ quota: StorageQuota }>("/v1/admin/quotas/set", {
         ...input,
-        idempotencyKey: idempotencyKey("set-quota")
+        idempotencyKey: input.idempotencyKey ?? idempotencyKey("set-quota")
       });
     },
     saveRetrievalSource(input: {
@@ -295,6 +350,25 @@ export function createAdminApiClient({
       return cloudGet<{ rows: VisualizationAuditRow[] }>(
         `/v1/admin/visualization/audit${params.size ? `?${params.toString()}` : ""}`
       );
+    },
+    visualizationDashboard(range: VisualizationDashboardRange, signal: AbortSignal) {
+      return cloudGet<VisualizationDashboardData>(`/v1/admin/visualization/dashboard?${new URLSearchParams(range)}`, signal);
+    },
+    visualizationDashboardDetails(input: VisualizationDashboardRange & {
+      kind: VisualizationDashboardKind; state?: string; subjectId?: string; routeId?: string; operation?: string; traceId?: string; cursor?: string;
+    }, signal: AbortSignal) {
+      return cloudGet<{ items: (VisualizationDashboardDetail | VisualizationDashboardArtifact)[]; next: string | null }>(
+        `/v1/admin/visualization/dashboard/details?${new URLSearchParams(input)}`, signal
+      );
+    },
+    visualizationDashboardAccountQuota(subjectId: string, signal: AbortSignal) {
+      const params = new URLSearchParams({ subjectId });
+      return cloudGet<{ quota: VisualizationDashboardAccountQuota | null }>(
+        `/v1/admin/visualization/dashboard/account-quota?${params}`, signal
+      );
+    },
+    visualizationDashboardSamples(signal: AbortSignal) {
+      return cloudGet<VisualizationDashboardSamples>("/v1/admin/visualization/dashboard/samples", signal);
     },
     listVisualizationProviderRoutes() {
       return cloudGet<{ routes: VisualizationProviderRoute[] }>("/v1/admin/visualization/providers");

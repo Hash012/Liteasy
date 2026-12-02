@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { withPostgresTransaction } from "./postgres.mjs";
+import { visualizationDashboard, visualizationDashboardDetails, visualizationDashboardSamples } from "./visualizationDashboardRepository.mjs";
 import { withAccountWriteTransaction } from "./accountDeletionFence.mjs";
 
 export class VisualizationRepositoryError extends Error {
@@ -281,6 +282,24 @@ function routeCostPolicyCombinations(route) {
     }
   }
   return combinations;
+}
+
+function quotaUsage(client, id, timezone, currentTime) {
+  return client.query(`
+    SELECT
+      COALESCE(SUM(u.units_delta) FILTER (WHERE COALESCE(r.created_at, u.created_at) >= date_trunc('day', $3::timestamptz, $2)), 0) AS daily_used,
+      COALESCE(SUM(u.units_delta) FILTER (WHERE COALESCE(r.created_at, u.created_at) >= date_trunc('month', $3::timestamptz, $2)), 0) AS monthly_used
+    FROM visualization_usage_ledger u
+    LEFT JOIN visualization_quota_reservations r ON r.reservation_id = u.reservation_id
+    WHERE u.subject_id = $1 AND (r.state IS DISTINCT FROM 'reserved' OR r.expires_at > $3)
+  `, [id, ianaTimezone(timezone), currentTime]);
+}
+
+function activeQuotaGroups(client, id, currentTime) {
+  return client.query(`
+    SELECT COUNT(DISTINCT COALESCE(reservation_group_id, reservation_id)) AS active_count FROM visualization_quota_reservations
+    WHERE subject_id = $1 AND state = 'reserved' AND expires_at > $2
+  `, [id, currentTime]);
 }
 
 function quotaPolicyView(row) {
@@ -584,6 +603,34 @@ export class PostgresVisualizationRepository {
        LIMIT $2
     `, [requestedSubject, limit]);
     return { policies: result.rows.map(quotaPolicyView) };
+  }
+
+  async dashboard(input) {
+    return visualizationDashboard(this.pool, input);
+  }
+
+  async dashboardSamples(sample) {
+    return visualizationDashboardSamples(this.pool, sample);
+  }
+
+  async dashboardAccountQuota(subject) {
+    const id = subjectId(subject);
+    return withPostgresTransaction(this.pool, async (client) => {
+      const { rows: [policy] } = await client.query("SELECT * FROM visualization_quota_policies WHERE subject_id = $1", [id]);
+      if (!policy) return { quota: null };
+      const currentTime = this.now();
+      const { rows: [usage] } = await quotaUsage(client, id, policy.timezone, currentTime);
+      const { rows: [active] } = await activeQuotaGroups(client, id, currentTime);
+      return { quota: {
+        timezone: policy.timezone, dailyUsed: Number(usage.daily_used), monthlyUsed: Number(usage.monthly_used),
+        dailyLimit: Number(policy.daily_units), monthlyLimit: Number(policy.monthly_units),
+        activeGroups: Number(active.active_count), maxConcurrency: Number(policy.max_concurrency)
+      } };
+    }, { isolation: "REPEATABLE READ" });
+  }
+
+  async dashboardDetails(input) {
+    return visualizationDashboardDetails(this.pool, input);
   }
 
   async listUsage(input = {}) {
@@ -1157,15 +1204,8 @@ export class PostgresVisualizationRepository {
         }
       }
       await this.#expireReservations(client, id, input.traceId ?? `trace_${randomUUID()}`, currentTime);
-      const usage = await client.query(`
-        SELECT
-          COALESCE(SUM(u.units_delta) FILTER (WHERE COALESCE(r.created_at, u.created_at) >= date_trunc('day', $3::timestamptz, $2)), 0) AS daily_used,
-          COALESCE(SUM(u.units_delta) FILTER (WHERE COALESCE(r.created_at, u.created_at) >= date_trunc('month', $3::timestamptz, $2)), 0) AS monthly_used
-          FROM visualization_usage_ledger u
-          LEFT JOIN visualization_quota_reservations r ON r.reservation_id = u.reservation_id
-         WHERE u.subject_id = $1
-      `, [id, ianaTimezone(policy.timezone ?? "UTC"), currentTime]);
-      const active = await client.query("SELECT COUNT(DISTINCT COALESCE(reservation_group_id, reservation_id)) AS active_count FROM visualization_quota_reservations WHERE subject_id = $1 AND state = 'reserved' AND expires_at > $2", [id, currentTime]);
+      const usage = await quotaUsage(client, id, policy.timezone ?? "UTC", currentTime);
+      const active = await activeQuotaGroups(client, id, currentTime);
       if (Number(usage.rows[0]?.daily_used ?? usage.rows[0]?.used_units ?? 0) + reservedUnits > Number(policy.daily_units)
         || Number(usage.rows[0]?.monthly_used ?? 0) + reservedUnits > Number(policy.monthly_units)) throw new Error("visualization_quota_exceeded");
       if (!reservationGroup && Number(active.rows[0]?.active_count ?? 0) >= Number(policy.max_concurrency)) {
@@ -1255,15 +1295,15 @@ export class PostgresVisualizationRepository {
       INSERT INTO visualization_provider_invocations(
         invocation_id, reservation_id, subject_id, route_id, route_revision,
         idempotency_key, provider_request_id, operation, state, response_max_bytes,
-        data_class, modality
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'started',$9,$10,$11)
+        data_class, modality, generation_request_id
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'started',$9,$10,$11,$12)
       ON CONFLICT (reservation_id, idempotency_key) DO NOTHING
       RETURNING *
     `, [
       invocationId, reservationId, subject, routeIdentifier, input.routeRevision,
       idempotencyKey, providerRequestId, input.operation,
       Number.isSafeInteger(input.responseMaxBytes) && input.responseMaxBytes > 0 ? input.responseMaxBytes : 2 * 1024 * 1024,
-      input.dataClass ?? null, input.modality ?? null
+      input.dataClass ?? null, input.modality ?? null, input.generationRequestId ?? null
     ]);
     if (result.rows[0]) {
       result.rows[0].replayed = false;

@@ -728,10 +728,10 @@ export class PostgresLibraryRepository {
     return result.rows.map(mapEntry);
   }
 
-  async getDownloadablePdf(scopeInput, documentId) {
+  async getDownloadablePdf(scopeInput, documentId, client = this.pool) {
     const scope = validateScope(scopeInput);
     if (typeof documentId !== "string" || !documentId) throw new LibraryRepositoryError("library_document_invalid");
-    const result = await this.pool.query(`
+    const result = await client.query(`
       SELECT entry.document_id, entry.file_name, entry.title,
              CASE WHEN literature_projection.snapshot IS NULL THEN entry.metadata
                   ELSE entry.metadata || jsonb_build_object('literature', literature_projection.snapshot)

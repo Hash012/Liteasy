@@ -14,6 +14,7 @@ test("marks a notification on click and preserves feedback text and request ID o
   const submit = vi.fn<InboxClient["submit"]>().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ feedback });
   const client: InboxClient = {
     summary: vi.fn().mockResolvedValue({ unreadCount: 1 }),
+    dismissReminders: vi.fn().mockResolvedValue({ dismissed: true }),
     notices: vi.fn().mockResolvedValue({ items: [notice], next: null }), markRead,
     feedback: vi.fn().mockResolvedValueOnce({ items: [], next: null }).mockResolvedValue({ items: [feedback], next: null }), submit
   };
@@ -54,16 +55,19 @@ test("does not keep a previous account's unread badge or send its token to a cha
   const endpoint = "https://api.liteasy.example";
   const account = { endpoint, issuer: "https://sso.liteasy.example", email: "owner@example.test", name: "Owner", sessionId: "owner-token", userId: "owner", expiresAt: "2099-01-01T00:00:00Z" };
   const owner = storeAccountSession(account);
-  const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ unreadCount: 7 }))).mockImplementation(() => new Promise(() => {}));
+  const reminder = { id: "owner-notice", title: "提醒", body: "通知内容", tag: "公告", publishedAt: "2026-11-30T00:00:00Z", readAt: null, expiresAt: null };
+  const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ unreadCount: 7, startupReminders: [reminder] }))).mockImplementation(() => new Promise(() => {}));
   vi.stubGlobal("fetch", fetchMock);
   const { result, rerender } = renderHook(({ session, url }) => useInboxController(session, url), { initialProps: { session: owner, url: endpoint } });
   await waitFor(() => expect(result.current.unreadCount).toBe(7));
+  expect(result.current.reminders).toEqual([reminder]);
   rerender({ session: owner, url: "https://other.example" });
+  expect(result.current.reminders).toEqual([]);
   expect(result.current.client).toBeUndefined();
   expect(result.current.unreadCount).toBe(0);
   expect(fetchMock).toHaveBeenCalledTimes(1);
   const other = storeAccountSession({ ...account, sessionId: "other-token", userId: "other" });
   rerender({ session: other, url: endpoint });
   expect(result.current.unreadCount).toBe(0);
-  expect(fetchMock).toHaveBeenLastCalledWith(`${endpoint}/v1/inbox/summary`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer other-token" }), redirect: "error" }));
+  expect(fetchMock).toHaveBeenLastCalledWith(`${endpoint}/v1/inbox/summary?startup=1`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer other-token" }), redirect: "error" }));
 });

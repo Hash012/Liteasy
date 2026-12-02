@@ -199,6 +199,54 @@ async function enablePersonalization(handler, sessionId = "test-session-1") {
   assert.equal(response.json.enabled, true);
 }
 
+test("local inbox sends broadcast and targeted notices and takes private feedback", async () => {
+  const owner = ensureTestSession("inbox-owner");
+  const other = ensureTestSession("inbox-other");
+  const admin = ensureTestSession("inbox-admin");
+  const database = createDatabase();
+  createPlatformAdminRepository(database).grantRole("user:inbox-admin", "platform_admin", "fixture");
+  database.prepare("UPDATE auth_sessions SET audience = 'liteasy-admin', mfa_verified_at = ? WHERE user_id = ?").run(new Date().toISOString(), "inbox-admin");
+  const call = (token, url, input) => invokeHandler({
+    handlerOptions: { database }, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    method: input === undefined ? "GET" : "POST", url, body: input === undefined ? undefined : JSON.stringify(input)
+  });
+  try {
+    const prefix = "/v1/admin/inbox/notices";
+    const personal = { id: randomUUID(), title: "指定通知", tag: "自定义", body: "详细内容", audience: "selected", recipients: ["inbox-owner"], expiresAt: null, expectedRevision: 0, showOnStartup: true };
+    const mass = { ...personal, id: randomUUID(), title: "全部用户", audience: "all", recipients: [], showOnStartup: false };
+    for (const notice of [personal, mass]) {
+      assert.equal((await call(admin, `${prefix}/draft`, notice)).json.notice.status, "draft");
+      assert.equal((await call(admin, `${prefix}/publish`, { id: notice.id, expectedRevision: 1 })).json.notice.status, "published");
+    }
+    assert.deepEqual((await call(owner, "/v1/inbox/summary")).json, { unreadCount: 2 });
+    const startup = async (token) => (await call(token, "/v1/inbox/summary?startup=1")).json.startupReminders.map((notice) => notice.id);
+    assert.deepEqual(await startup(owner), [personal.id]);
+    assert.deepEqual(await startup(other), []);
+    assert.equal((await call(owner, "/v1/inbox/notices/dismiss", { ids: ["invalid"] })).statusCode, 400);
+    for (let retry = 0; retry < 2; retry += 1) {
+      assert.equal((await call(owner, "/v1/inbox/notices/dismiss", { ids: [personal.id] })).statusCode, 200);
+    }
+    assert.deepEqual(await startup(owner), []);
+    assert.deepEqual((await call(owner, "/v1/inbox/summary")).json, { unreadCount: 2 });
+    assert.deepEqual((await call(other, "/v1/inbox/notices")).json.items.map((item) => item.id), [mass.id]);
+    assert.equal((await call(other, "/v1/inbox/notices/read", { id: personal.id })).statusCode, 404);
+    assert.equal((await call(owner, "/v1/inbox/notices/read", { id: personal.id })).statusCode, 200);
+    assert.deepEqual((await call(owner, "/v1/inbox/summary")).json, { unreadCount: 1 });
+    assert.equal((await call(admin, `${prefix}/revoke`, { id: mass.id, expectedRevision: 2 })).json.notice.status, "revoked");
+    assert.deepEqual((await call(other, "/v1/inbox/notices")).json.items, []);
+
+    const input = { idempotencyKey: randomUUID(), title: "反馈标题", body: "反馈正文" };
+    const { feedback } = (await call(owner, "/v1/inbox/feedback", input)).json;
+    assert.equal((await call(owner, "/v1/inbox/feedback", input)).json.feedback.id, feedback.id);
+    assert.deepEqual((await call(other, "/v1/inbox/feedback")).json.items, []);
+    assert.equal((await call(admin, "/v1/admin/inbox/feedback?status=pending")).json.items[0].subjectId, "inbox-owner");
+    await call(admin, "/v1/admin/inbox/feedback/resolve", { id: feedback.id, note: "内部备注" });
+    const visible = (await call(owner, "/v1/inbox/feedback")).json.items[0];
+    assert.equal(visible.status, "resolved");
+    assert.equal("note" in visible, false);
+  } finally { database.close(); }
+});
+
 test("allows browser CORS preflight from the desktop dev server", async () => {
   const response = await invokeHandler({
     method: "OPTIONS",
@@ -3031,9 +3079,7 @@ test("accepts deep-analysis prompts and rejects oversized JSON bodies", async ()
 
   const deepAnalysisResponse = await invokeHandler({
     body: JSON.stringify({
-      model: "gpt-5.5",
-      prompt: "x".repeat(128 * 1024),
-      provider: "openai"
+      prompt: "x".repeat(128 * 1024)
     }),
     handlerOptions: {
       providers: {
@@ -3051,7 +3097,7 @@ test("accepts deep-analysis prompts and rejects oversized JSON bodies", async ()
   assert.equal(deepAnalysisResponse.json.answer, "deep analysis accepted");
 
   const oversizedResponse = await invokeHandler({
-    body: JSON.stringify({ prompt: "x".repeat(520 * 1024) }),
+    body: JSON.stringify({ prompt: "x".repeat(8 * 1024 * 1024) }),
     headers: {
       "content-type": "application/json",
       host: "127.0.0.1:8787"

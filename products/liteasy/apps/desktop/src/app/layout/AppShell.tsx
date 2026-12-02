@@ -1,5 +1,6 @@
 import { usePdfProcessingController } from "../controllers/usePdfProcessingController";
 import { useInboxController } from "../controllers/useInboxController";
+import { InboxStartupDialog } from "../features/inbox/InboxStartupDialog";
 import { InboxPanel } from "../features/inbox/InboxPanel";
 import { usePickerReaderActivity } from "../controllers/useContextPickerCatalog";
 import { useResearchSkillsController } from "../controllers/useResearchSkillsController";
@@ -2241,7 +2242,7 @@ export function AppShell({
 
   function renderDockItem(itemId: DockItemId, regionId: DockRegionId) {
     if (itemId === "inbox") return <InboxPanel key={inbox.key} client={inbox.client}
-      visible={workbenchNavigation.isVisible("inbox")} onLogin={cloudAccount.actions.openLoginDialog} onRead={inbox.refreshBadge} />;
+      visible={workbenchNavigation.isVisible("inbox")} showNoticesRequest={inbox.showNoticesRequest} onLogin={cloudAccount.actions.openLoginDialog} onRead={inbox.refreshBadge} />;
     if (itemId === "metadata-editor") return <BibliographicMetadataEditor model={metadataEditor} />;
     if (itemId === "workflow-runs") return <WorkflowRuns />;
     if (itemId === "workflow-studio") return <WorkflowStudio />;
@@ -2825,6 +2826,9 @@ export function AppShell({
         />
         {publicationPreview.dialog}
         {communitySource.dialog}
+        {inbox.reminders.length > 0 && !loginDialogOpen && !globalSearch.visible && !workbenchCommands.open && !aiWorkbench.open &&
+          <InboxStartupDialog reminders={inbox.reminders} onClose={inbox.closeReminders}
+            onView={() => { inbox.viewNotices(); workbenchNavigation.open("inbox"); }} />}
         <AppDialogs
           academicProfile={profileActions.academicProfile}
           accountMessage={cloudAccount.model.accountMessage}

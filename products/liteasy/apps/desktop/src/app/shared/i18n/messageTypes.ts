@@ -143,6 +143,8 @@ export interface MessageParameters {
   "preview.unavailable": undefined;
   "reference.selection.guidance": undefined;
   "reference.selection.help": undefined;
+  "settings.aiDiagnostics.description": undefined;
+  "settings.aiDiagnostics.label": undefined;
   "settings.categories.aria": undefined;
   "settings.category.ai": undefined;
   "settings.category.all": undefined;

@@ -1,6 +1,6 @@
 use keyring::Entry;
 use openidconnect::reqwest;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -97,22 +97,58 @@ fn http_error(status: u16) -> String {
     format!("API 请求失败（HTTP {status}）：{detail}。")
 }
 
+#[derive(Debug, Serialize)]
+pub struct DirectModelRequestError {
+    code: &'static str,
+    message: String,
+    status: Option<u16>,
+}
+
+impl DirectModelRequestError {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            status: None,
+        }
+    }
+
+    fn network(error: reqwest::Error, message: &'static str) -> Self {
+        Self::new(
+            if error.is_timeout() {
+                "desktop_timeout"
+            } else {
+                "desktop_network"
+            },
+            message,
+        )
+    }
+}
+
 async fn execute_request(
     config: DirectModelConfig,
     body: Value,
     chunks: Channel<Vec<u8>>,
-) -> Result<String, String> {
-    let endpoint = normalized_endpoint(&config)?;
-    let url = Url::parse(&endpoint).map_err(|_| "API 地址无效。")?;
+) -> Result<String, DirectModelRequestError> {
+    let endpoint = normalized_endpoint(&config)
+        .map_err(|message| DirectModelRequestError::new("model_request_invalid", message))?;
+    let url = Url::parse(&endpoint)
+        .map_err(|_| DirectModelRequestError::new("model_request_invalid", "API 地址无效。"))?;
     let local_ollama = config.provider == "ollama"
         && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     let key = if local_ollama {
         None
     } else {
         Some(
-            credential(&config)?
+            credential(&config)
+                .map_err(|message| DirectModelRequestError::new("direct_auth", message))?
                 .get_password()
-                .map_err(|_| "请先在设置 → AI 接入中保存 API key。")?,
+                .map_err(|_| {
+                    DirectModelRequestError::new(
+                        "direct_auth",
+                        "请先在设置 → AI 接入中保存 API key。",
+                    )
+                })?,
         )
     };
     let client = reqwest::Client::builder()
@@ -120,7 +156,7 @@ async fn execute_request(
         .timeout(Duration::from_secs(180))
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|_| "无法初始化 API 连接。")?;
+        .map_err(|_| DirectModelRequestError::new("desktop_network", "无法初始化 API 连接。"))?;
     let suffix = if config.protocol == "anthropic" {
         "messages"
     } else {
@@ -142,12 +178,22 @@ async fn execute_request(
             request.bearer_auth(key)
         };
     }
-    let mut response = request
-        .send()
-        .await
-        .map_err(|_| "无法连接 API，请检查网络、代理和 API 地址。")?;
+    let mut response = request.send().await.map_err(|error| {
+        DirectModelRequestError::network(error, "无法连接 API，请检查网络、代理和 API 地址。")
+    })?;
     if !response.status().is_success() {
-        return Err(http_error(response.status().as_u16()));
+        let status = response.status().as_u16();
+        let code = match status {
+            401 | 403 => "direct_auth",
+            429 => "direct_limit",
+            500..=599 => "model_provider_unavailable",
+            _ => "direct_rejected",
+        };
+        return Err(DirectModelRequestError {
+            code,
+            message: http_error(status),
+            status: Some(status),
+        });
     }
     let streaming = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let mut result = Vec::new();
@@ -155,26 +201,31 @@ async fn execute_request(
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| "API 连接中断，请重试。")?
+        .map_err(|error| DirectModelRequestError::network(error, "API 连接中断，请重试。"))?
     {
         received += chunk.len();
         if received > 16 * 1024 * 1024 {
-            return Err("API 响应过大，请缩小生成范围。".into());
+            return Err(DirectModelRequestError::new(
+                "desktop_response_invalid",
+                "API 响应过大，请缩小生成范围。",
+            ));
         }
         if streaming {
-            chunks
-                .send(chunk.to_vec())
-                .map_err(|_| "生成接收窗口已关闭。")?;
+            chunks.send(chunk.to_vec()).map_err(|_| {
+                DirectModelRequestError::new("model_request_aborted", "生成接收窗口已关闭。")
+            })?;
         } else {
             result.extend_from_slice(&chunk);
         }
     }
     if streaming {
-        chunks
-            .send(Vec::new())
-            .map_err(|_| "生成接收窗口已关闭。")?;
+        chunks.send(Vec::new()).map_err(|_| {
+            DirectModelRequestError::new("model_request_aborted", "生成接收窗口已关闭。")
+        })?;
     }
-    String::from_utf8(result).map_err(|_| "API 响应不是有效的文本。".into())
+    String::from_utf8(result).map_err(|_| {
+        DirectModelRequestError::new("desktop_response_invalid", "API 响应不是有效的文本。")
+    })
 }
 
 #[tauri::command]
@@ -184,25 +235,38 @@ pub async fn request_direct_model(
     request_id: String,
     chunks: Channel<Vec<u8>>,
     state: State<'_, DirectModelState>,
-) -> Result<String, String> {
-    normalized_endpoint(&config)?;
+) -> Result<String, DirectModelRequestError> {
+    normalized_endpoint(&config)
+        .map_err(|message| DirectModelRequestError::new("model_request_invalid", message))?;
     if request_id.len() > 128 || body.to_string().len() > 8 * 1024 * 1024 {
-        return Err("API 请求过大或请求标识无效。".into());
+        return Err(DirectModelRequestError::new(
+            "model_request_invalid",
+            "API 请求过大或请求标识无效。",
+        ));
     }
     let (sender, receiver) = tokio::sync::oneshot::channel();
     {
-        let mut requests = state.requests.lock().map_err(|_| "API 请求状态不可用。")?;
+        let mut requests = state
+            .requests
+            .lock()
+            .map_err(|_| DirectModelRequestError::new("internal_error", "API 请求状态不可用。"))?;
         if requests.contains_key(&request_id) {
-            return Err("API 请求标识重复。".into());
+            return Err(DirectModelRequestError::new(
+                "model_request_invalid",
+                "API 请求标识重复。",
+            ));
         }
         let task = tauri::async_runtime::spawn(async move {
             let _ = sender.send(execute_request(config, body, chunks).await);
         });
         requests.insert(request_id.clone(), task);
     }
-    let result = receiver
-        .await
-        .unwrap_or_else(|_| Err("已停止生成。".into()));
+    let result = receiver.await.unwrap_or_else(|_| {
+        Err(DirectModelRequestError::new(
+            "model_request_aborted",
+            "已停止生成。",
+        ))
+    });
     if let Ok(mut requests) = state.requests.lock() {
         requests.remove(&request_id);
     }
@@ -300,8 +364,10 @@ mod tests {
             Channel::new(|_| Ok(())),
         ))
         .unwrap_err();
-        assert!(error.contains("401"));
-        assert!(!error.contains("echoed-secret"));
+        assert_eq!(error.code, "direct_auth");
+        assert_eq!(error.status, Some(401));
+        assert!(error.message.contains("401"));
+        assert!(!error.message.contains("echoed-secret"));
         server.join().unwrap();
     }
 

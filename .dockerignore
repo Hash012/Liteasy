@@ -20,6 +20,16 @@
 !products/liteasy/apps/
 !products/liteasy/apps/admin/
 !products/liteasy/apps/admin/**
+!products/liteasy/apps/desktop/
+!products/liteasy/apps/desktop/src/
+!products/liteasy/apps/desktop/src/app/
+!products/liteasy/apps/desktop/src/app/features/
+!products/liteasy/apps/desktop/src/app/features/visualization/
+!products/liteasy/apps/desktop/src/app/features/visualization/**
+!products/liteasy/packages/
+!products/liteasy/packages/shared/
+!products/liteasy/packages/shared/aiDiagnostics.mjs
+!products/liteasy/packages/shared/aiDiagnostics.d.mts
 !products/marketing/
 !products/marketing/**
 products/marketing/tests

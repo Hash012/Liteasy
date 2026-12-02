@@ -1,3 +1,4 @@
+import { AiDiagnosticError, type AiDiagnosticAttempt, type AiOperation } from "../ai-diagnostics/aiDiagnostics";
 import type { ModelExecutionTrace } from "./modelExecution";
 import { validateModelImages, type ModelImageInput } from "./modelImages";
 
@@ -14,6 +15,8 @@ export type ModelOutputFormat = {
 
 export type GenerateAnswerInput = {
   model: string;
+  diagnosticRetryId?: string;
+  diagnosticAttempt?: AiDiagnosticAttempt;
   maxOutputTokens?: number;
   onReasoningDelta?: (delta: string, accumulated: string) => void;
   onDelta?: (delta: string, accumulated: string) => void;
@@ -35,21 +38,29 @@ export type ModelGenerationResult = {
 type ModelGatewayDeps = {
   cloudModel: (input: GenerateAnswerInput) => Promise<ModelGenerationResult>;
   policy: ModelPolicy;
+  diagnostics?: AiOperation;
 };
 
 export function createModelGateway(deps: ModelGatewayDeps) {
   return {
     async generateAnswer(input: GenerateAnswerInput): Promise<ModelGenerationResult> {
-      validateModelImages(input.images);
-      if (!deps.policy.allowedProviders.includes(input.provider)) {
-        throw new Error(`当前云端策略未开放该 provider：${input.provider}`);
+      const operation = deps.diagnostics;
+      const attempt = operation?.start(input.diagnosticRetryId);
+      try {
+        validateModelImages(input.images);
+        if (!deps.policy.allowedProviders.includes(input.provider)) {
+          throw new AiDiagnosticError(`当前云端策略未开放该 provider：${input.provider}`, "model_account_ineligible");
+        }
+        if (!deps.policy.allowedModels.includes(input.model)) {
+          throw new AiDiagnosticError(`当前云端策略未开放该模型：${input.model}`, "model_account_ineligible");
+        }
+        const result = await deps.cloudModel(attempt ? { ...input, diagnosticAttempt: attempt } : input);
+        if (attempt) operation?.recovered(attempt);
+        return result;
+      } catch (error) {
+        if (attempt) operation?.failure(attempt, error, input.signal);
+        throw error;
       }
-
-      if (!deps.policy.allowedModels.includes(input.model)) {
-        throw new Error(`当前云端策略未开放该模型：${input.model}`);
-      }
-
-      return deps.cloudModel(input);
     }
   };
 }

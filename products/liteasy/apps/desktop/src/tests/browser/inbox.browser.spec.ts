@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 test("opens the inbox from the activity bar and sends account-bound feedback", async ({ page }) => {
   test.setTimeout(75_000);
   const notice = { id: "announcement", body: "这是群发通知。", publishedAt: "2026-11-30T00:00:00Z", tag: "新功能", title: "新版上线" };
+  let dismissed = false;
+  let startupRequests = 0;
   let readAt: string | null = null;
   let feedback: Record<string, unknown> | undefined;
   const bearer = "Bearer ltsy_inbox_browser_fixture";
@@ -18,7 +20,19 @@ test("opens the inbox from the activity bar and sends account-bound feedback", a
     } });
     if (!path.startsWith("/v1/inbox/")) return send({}, 404);
     expect(request.headers().authorization).toBe(bearer);
-    if (path.endsWith("/summary")) return send({ unreadCount: readAt ? 0 : 1 });
+    if (path.endsWith("/summary")) {
+      const startup = new URL(request.url()).searchParams.get("startup") === "1";
+      if (startup) startupRequests += 1;
+      return send({
+        unreadCount: readAt ? 0 : 1,
+        ...(startup ? { startupReminders: dismissed ? [] : [{ ...notice, readAt, expiresAt: null }] } : {})
+      });
+    }
+    if (path.endsWith("/notices/dismiss")) {
+      expect(request.postDataJSON()).toEqual({ ids: [notice.id] });
+      dismissed = true;
+      return send({ dismissed: true });
+    }
     if (path.endsWith("/notices/read")) {
       expect(request.postDataJSON()).toEqual({ id: notice.id });
       readAt = "2026-11-30T00:05:00Z";
@@ -40,11 +54,21 @@ test("opens the inbox from the activity bar and sends account-bound feedback", a
   const inbox = rail.getByRole("button", { name: /^站内信/ });
   await inbox.click({ timeout: 35_000 });
   const panel = page.getByRole("region", { name: "站内信" });
-  await panel.getByRole("button", { name: "登录", exact: true }).click();
-  const login = page.getByRole("dialog", { name: "轻量登录面板" });
-  await login.getByLabel("邮箱", { exact: true }).fill("test@example.invalid");
-  await login.getByLabel("密码", { exact: true }).fill("fixture-password-only");
-  await login.getByRole("button", { name: "登录", exact: true }).click();
+  async function signIn() {
+    await panel.getByRole("button", { name: "登录", exact: true }).click();
+    const login = page.getByRole("dialog", { name: "轻量登录面板" });
+    await login.getByLabel("邮箱", { exact: true }).fill("test@example.invalid");
+    await login.getByLabel("密码", { exact: true }).fill("fixture-password-only");
+    await login.getByRole("button", { name: "登录", exact: true }).click();
+  }
+  await signIn();
+  const reminder = page.getByRole("dialog", { name: "站内信提醒" });
+  await expect(reminder.getByText(notice.body)).toBeVisible();
+  await reminder.getByRole("button", { name: "查看站内信" }).click();
+  await expect(reminder).toBeHidden();
+  await expect.poll(() => dismissed).toBe(true);
+  expect(readAt).toBeNull();
+  expect(startupRequests).toBe(1);
   await expect(inbox).toHaveAccessibleName("站内信 · 1 条未读通知");
   await expect(selectedActivity).toHaveCount(1);
   await expect(inbox).toHaveAttribute("aria-pressed", "true");
@@ -68,4 +92,10 @@ test("opens the inbox from the activity bar and sends account-bound feedback", a
   await rail.getByRole("button", { name: "设置", exact: true }).click();
   await expect(inbox).toHaveAttribute("aria-pressed", "false");
   await expect(selectedActivity).toHaveCount(1);
+  await page.reload();
+  await inbox.click({ timeout: 35_000 });
+  await signIn();
+  await expect.poll(() => startupRequests).toBe(2);
+  await expect(panel.getByRole("button", { name: /新版上线/ })).toBeVisible();
+  await expect(reminder).toBeHidden();
 });

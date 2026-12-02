@@ -1125,6 +1125,8 @@ https://auth.staging.liteasyclaw.com/admin/
 
 注意：`--import-realm` 对已存在的 realm 使用忽略策略。修改仓库中的 realm JSON 后重启，不会自动更新已经存入 RDS 的 realm；后续变更必须通过受审的 Keycloak 管理操作或专门迁移完成。
 
+账号目录启用前，在已有的 `liteasy` realm 中创建 OpenID Connect 客户端范围 `accounts:read`，开启 Include in token scope，并仅把它作为 Optional 范围分配给 `liteasy-account-lifecycle`。同一客户端的 `accounts:write` 和 `sessions:revoke` 也改为 Optional。API 已在写入时显式请求这两个范围，目录查询的令牌只请求 `accounts:read`。部署对应版本的身份服务、Liteasy API 和管理后台后，用从未被授予角色的测试账号验证邮箱查询，再用通知发布员账号验证只能从通知页面查询收件人。身份服务继续校验服务账号、签发方和受众，管理员的角色与状态写入仍须通过 MFA。
+
 ### 11.8 创建产品平台管理员
 
 先通过真实预发布注册流程创建个人用户。在 Keycloak 管理页选择 `liteasy` realm，进入 `Users`，搜索并打开该用户；详情页显示的用户 ID（通常是 UUID，浏览器地址中也会出现）就是 IdP subject。核对邮箱和用户名后只记录这个非秘密 ID，不要复制 access token。然后在 ECS 仓库根目录只执行一次：

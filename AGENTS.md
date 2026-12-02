@@ -31,6 +31,8 @@ cd platform/identity-service && npm test
 
 功能代码进入对应 feature；feature 不得导入 layout 或 `AppShell`。开发专用实现不得进入 `products/*/services`；生产服务不得依赖 `development/`。
 
+新增功能时，凡是会影响用户完成操作的输入限制或使用前提，都必须在开发完成后的回复中主动告知用户，写清适用的操作或字段、具体要求（如必填、最少字符数、输入格式或数值范围），以及不符合时如何处理。
+
 ## Fluent 2 界面与图标基线
 
 GitHub `main` 的 `7c0da2c` 提交引入的 Fluent 2 图标与布局是产品界面基线：
@@ -80,5 +82,7 @@ GitHub `main` 的 `7c0da2c` 提交引入的 Fluent 2 图标与布局是产品界
 - 版本变更必须同步 `package.json`、`package-lock.json` 的根版本和根包版本、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 的应用包版本、`src-tauri/tauri.conf.json`。交付前核对现有 release/tag 与已交付版本，选择未占用且更高的版本；不要因模板或合并回退应用版本，也不要顺带更新无关依赖。
 
 ## 提交与拉取请求
+
+开发时不得擅自创建新的 Git 分支或工作树，临时验证用的分支和工作树也适用。确有需要时，先向用户说明用途、基于哪个分支或提交创建、改动将如何合并回目标分支。仅用于验证且无需合并时，说明验证结束后的清理安排。获得用户明确同意后方可创建。
 
 提交使用简短祈使式主题，常用 `feat:`、`test:`、`docs:`。

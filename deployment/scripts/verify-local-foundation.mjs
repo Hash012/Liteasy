@@ -95,9 +95,10 @@ export function verifyStaticFoundation() {
     assert.equal(client.publicClient, false, `${clientId} must be confidential`);
     assert.match(client.secret, /^\$\{[A-Z0-9_]+\}$/, `${clientId} must receive its secret from the environment`);
   }
+  assert.deepEqual(clients.get("liteasy-account-lifecycle").defaultClientScopes, []);
   assert.deepEqual(
-    new Set(clients.get("liteasy-account-lifecycle").defaultClientScopes),
-    new Set(["accounts:write", "sessions:revoke"])
+    new Set(clients.get("liteasy-account-lifecycle").optionalClientScopes),
+    new Set(["accounts:read", "accounts:write", "sessions:revoke"])
   );
   assert.equal(mapperAudience(clients.get("liteasy-account-lifecycle")), "liteasy-identity-management");
   assert.deepEqual(
@@ -159,8 +160,8 @@ export function verifyStaticFoundation() {
   return { clients: clients.size, compose: true, productUsers: 0, static: true };
 }
 
-async function responseJson(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(5_000) });
+async function responseJson(url, options) {
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(5_000) });
   if (!response.ok) throw new Error(`runtime probe failed: ${url} returned ${response.status}`);
   return response.json();
 }
@@ -205,6 +206,7 @@ async function introspectServiceToken(endpoint, verifier, clientId, token, expec
   assert.equal(body.client_id ?? body.azp, clientId);
   assert.equal(audiences.includes(expectedAudience), true, `${clientId} audience mismatch`);
   for (const scope of expectedScopes) assert.equal(scopes.has(scope), true, `${clientId} missing scope ${scope}`);
+  return scopes;
 }
 
 async function verifyProtectedIdentityRoute(baseUrl, token) {
@@ -275,6 +277,24 @@ export async function verifyRuntimeFoundation() {
     ["accounts:write", "sessions:revoke"]
   );
   await verifyProtectedIdentityRoute(adapterUrl, lifecycle);
+  const directoryToken = await serviceToken(
+    discovery.token_endpoint, "liteasy-account-lifecycle",
+    secrets.LITEASY_IDENTITY_MANAGEMENT_CLIENT_SECRET, "accounts:read"
+  );
+  const directoryScopes = await introspectServiceToken(
+    discovery.introspection_endpoint,
+    {
+      clientId: "liteasy-identity-introspection",
+      clientSecret: secrets.LITEASY_IDENTITY_INTROSPECTION_CLIENT_SECRET
+    },
+    "liteasy-account-lifecycle", directoryToken, issuer, "liteasy-identity-management", ["accounts:read"]
+  );
+  assert.equal(directoryScopes.has("accounts:write") || directoryScopes.has("sessions:revoke"), false);
+  const directory = await responseJson(`${adapterUrl}/v1/accounts?max=1`, {
+    headers: { authorization: `Bearer ${directoryToken}` }
+  });
+  assert.ok(Array.isArray(directory.accounts) && directory.accounts.length <= 1);
+
   await verifyRevocationEndpoint(
     discovery.revocation_endpoint,
     "liteasy-account-lifecycle",

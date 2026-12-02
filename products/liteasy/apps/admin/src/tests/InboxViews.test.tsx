@@ -11,15 +11,28 @@ test("saves a custom tag and multiple recipients and confirms publish separately
     return { notice: saved };
   });
   const changeInboxNotice = vi.fn(async () => ({ notice: saved }));
+  const notificationRecipients = vi.fn(async () => ({
+    accounts: [
+      { email: "one@example.test", nickname: "One", subjectId: "user-one", status: "active" },
+      { email: "two@example.test", nickname: "Two", subjectId: "user-two", status: "active" }
+    ],
+    next: null
+  }));
   const api = {
-    inboxNotices: vi.fn(async () => ({ items: saved ? [saved] : [], next: null })), saveInboxDraft, changeInboxNotice
+    notificationRecipients, inboxNotices: vi.fn(async () => ({ items: saved ? [saved] : [], next: null })), saveInboxDraft, changeInboxNotice
   } as unknown as AdminApiClient;
   render(<InboxNoticesView api={api} onReauthenticate={vi.fn()} />);
   fireEvent.change(screen.getByLabelText(/通知标题/), { target: { value: "版本已上线" } });
   fireEvent.change(screen.getByLabelText(/通知标签/), { target: { value: "抢先体验" } });
   fireEvent.change(screen.getByLabelText(/通知正文/), { target: { value: "包含新的功能" } });
   fireEvent.click(screen.getByRole("radio", { name: "指定用户" }));
-  fireEvent.change(screen.getByLabelText(/收件人账号 ID/), { target: { value: "user-one\nuser-two, user-one" } });
+  fireEvent.change(screen.getByLabelText(/搜索收件人/), { target: { value: "example.test" } });
+  fireEvent.click(await screen.findByRole("button", { name: /one@example.test/ }));
+  fireEvent.change(screen.getByLabelText(/搜索收件人/), { target: { value: "example.test" } });
+  fireEvent.click(await screen.findByRole("button", { name: /two@example.test/ }));
+  const startup = screen.getByRole("checkbox", { name: "下次打开桌面端时弹出" });
+  expect(startup).toBeChecked();
+  fireEvent.click(startup);
   fireEvent.click(screen.getByRole("button", { name: "预览草稿" }));
   const preview = screen.getByRole("dialog", { name: "通知预览" });
   expect(within(preview).getByText("发送对象：指定用户（2 人）")).toBeVisible();
@@ -28,11 +41,12 @@ test("saves a custom tag and multiple recipients and confirms publish separately
   fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
   fireEvent.click(await screen.findByRole("button", { name: "发布" }));
   const confirmation = screen.getByRole("dialog", { name: "确认发布通知" });
-  expect(within(confirmation).getByText("user-one、user-two")).toBeVisible();
+  expect(within(confirmation).getByText("one@example.test、two@example.test")).toBeVisible();
+  expect(within(confirmation).getByText("在站内信收件箱查看")).toBeVisible();
   expect(changeInboxNotice).not.toHaveBeenCalled();
   fireEvent.click(within(confirmation).getByRole("button", { name: "确认发布" }));
   await waitFor(() => expect(changeInboxNotice).toHaveBeenCalledWith("publish", { expectedRevision: 1, id: saved?.id }));
-  expect(saveInboxDraft).toHaveBeenCalledWith(expect.objectContaining({ audience: "selected", tag: "抢先体验", recipients: ["user-one", "user-two"], body: "包含新的功能" }));
+  expect(saveInboxDraft).toHaveBeenCalledWith(expect.objectContaining({ audience: "selected", showOnStartup: false, tag: "抢先体验", recipients: ["user-one", "user-two"], body: "包含新的功能" }));
 });
 
 test("processes user feedback with an internal note and switches status filters", async () => {

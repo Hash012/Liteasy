@@ -9,7 +9,7 @@ function displayTime(value: string) {
   return new Date(value).toLocaleString();
 }
 
-function useInboxPage<Item extends { id: string }>(fetchPage: ((after: string | null, signal: AbortSignal) => Promise<InboxPage<Item>>) | undefined, active: boolean) {
+function useInboxPage<Item extends { id: string }>(fetchPage: ((after: string | null, signal: AbortSignal) => Promise<InboxPage<Item>>) | undefined, active: boolean, reloadRequest?: number) {
   const [page, setPage] = useState<InboxPage<Item>>({ items: [], next: null });
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -35,12 +35,12 @@ function useInboxPage<Item extends { id: string }>(fetchPage: ((after: string | 
     load.current = revalidate;
     revalidate();
     return () => { pending.current?.abort(); load.current = () => {}; };
-  }, [active, fetchPage]);
+  }, [active, fetchPage, reloadRequest]);
   const reload = useCallback((more?: boolean) => load.current(more), []);
   return { ...page, setPage, loading, failed, load: reload };
 }
 
-export function InboxPanel({ client, onLogin, onRead, visible = true }: { client?: InboxClient; onLogin: () => void; onRead: () => void; visible?: boolean }) {
+export function InboxPanel({ client, onLogin, onRead, showNoticesRequest, visible = true }: { client?: InboxClient; onLogin: () => void; onRead: () => void; showNoticesRequest?: number; visible?: boolean }) {
   const [view, setView] = useState<"notices" | "feedback">("notices");
   const [opened, setOpened] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -52,7 +52,7 @@ export function InboxPanel({ client, onLogin, onRead, visible = true }: { client
   const lifetime = useRef<AbortController>();
   const reading = useRef(new Set<string>());
   const panelId = useId();
-  const notices = useInboxPage(client?.notices, view === "notices");
+  const notices = useInboxPage(client?.notices, view === "notices", showNoticesRequest);
   const feedback = useInboxPage(client?.feedback, view === "feedback");
   const active = view === "notices" ? notices : feedback;
   const reloadActive = active.load;
@@ -76,6 +76,10 @@ export function InboxPanel({ client, onLogin, onRead, visible = true }: { client
       window.removeEventListener("online", refresh);
     };
   }, [client, visible, reloadActive]);
+
+  useEffect(() => {
+    if (showNoticesRequest) setView("notices");
+  }, [showNoticesRequest]);
 
   async function toggleNotice(notice: InboxNotice) {
     const show = opened !== notice.id;

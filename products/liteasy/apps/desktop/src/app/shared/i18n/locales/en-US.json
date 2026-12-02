@@ -210,6 +210,8 @@
   "settings.section.metadata.description": "View the cloud synchronization status of paper metadata.",
   "settings.section.annotations.title": "Shared annotations",
   "settings.section.annotations.description": "Configure the synchronization service for public annotations.",
+  "settings.aiDiagnostics.label": "Automatically report AI errors",
+  "settings.aiDiagnostics.description": "Liteasy receives error codes, timestamps, features, app versions, and request IDs associated with this account. Reports exclude prompts, paper content, personal API addresses, and keys. Turning this off clears pending reports. Liteasy cloud models still record errors on the server.",
   "settings.page.aria": "Application settings",
   "settings.page.title": "Settings",
   "settings.page.description": "Find settings by task. Configure the application interface and document reading separately.",

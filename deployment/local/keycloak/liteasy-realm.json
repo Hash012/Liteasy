@@ -17,6 +17,11 @@
   "offlineSessionMaxLifespan": 2592000,
   "clientScopes": [
     {
+      "name": "accounts:read",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" }
+    },
+    {
       "name": "accounts:write",
       "protocol": "openid-connect",
       "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" }
@@ -193,7 +198,8 @@
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
-      "defaultClientScopes": ["accounts:write", "sessions:revoke"],
+      "defaultClientScopes": [],
+      "optionalClientScopes": ["accounts:read", "accounts:write", "sessions:revoke"],
       "protocol": "openid-connect",
       "protocolMappers": [
         {

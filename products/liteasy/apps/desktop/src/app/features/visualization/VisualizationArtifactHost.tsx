@@ -1,3 +1,4 @@
+import { beginAiOperation } from "../ai-diagnostics/aiDiagnostics";
 import { useEffect, useState } from "react";
 import { Button } from "@fluentui/react-components";
 import type { VisualizationArtifactV1 } from "./visualizationArtifact.types";
@@ -16,25 +17,36 @@ export function VisualizationArtifactHost({
 
   useEffect(() => {
     let active = true;
+    const operation = beginAiOperation("visualization", "visualization");
+    const attempt = operation.start();
     setRenderer(null);
     void loadVisualizationRenderer(artifact.implementation.rendererId)
       .then((loaded) => {
         if (active) setRenderer(loaded);
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (active) operation.failure(attempt, error, undefined, "render");
+      });
     return () => {
       active = false;
     };
   }, [artifact.artifactId, artifact.implementation.rendererId]);
 
   let rendered: unknown = null;
+  let renderFailed = false;
   if (renderer?.render) {
     try {
       rendered = renderer.render(artifact);
     } catch {
-      rendered = null;
+      renderFailed = true;
     }
   }
+
+  useEffect(() => {
+    if (!renderFailed) return;
+    const operation = beginAiOperation("visualization", "visualization");
+    operation.failure(operation.start(), undefined, undefined, "render", "desktop_response_invalid");
+  }, [artifact.artifactId, renderFailed]);
 
   return (
     <div

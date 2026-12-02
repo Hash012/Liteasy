@@ -50,3 +50,18 @@ test("fails closed for inactive, wrong-audience, wrong-client, and under-scoped 
     );
   }
 });
+
+test("requires the optional directory scope independently of the write scopes", async () => {
+  const token = (scope) => async () => Response.json({
+    active: true, aud: [config.audience], client_id: config.callerClientId, iss: config.issuer, scope
+  });
+  await authorizeManagementRequest("Bearer caller-token", config, token("accounts:read"), ["accounts:read"]);
+  await assert.rejects(
+    authorizeManagementRequest("Bearer caller-token", config, token("accounts:write sessions:revoke"), ["accounts:read"]),
+    /management_authorization_denied/
+  );
+  await assert.rejects(
+    authorizeManagementRequest("Bearer caller-token", config, token("accounts:read")),
+    /management_authorization_denied/
+  );
+});

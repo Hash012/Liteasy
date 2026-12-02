@@ -2,9 +2,13 @@ import userEvent from "@testing-library/user-event";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { AdminWorkspace } from "../AdminWorkspace";
-import type { AdminApiClient } from "../api";
+import { AdminApiError, type AdminApiClient } from "../api";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", "/");
+  sessionStorage.clear();
+});
 
 test("loads identity, policy, retrieval, audit, and forum data into task views", async () => {
   const api = {
@@ -121,56 +125,77 @@ test("loads only the permitted inbox area for a feedback operator", async () => 
 });
 
 
+const member = { subjectId: "member-1", email: "member@example.test", nickname: "Member", emailVerified: true, status: "active" as const, grants: [] };
 function statusApi() {
   return { identity: vi.fn(async () => ({ authentication: { fresh: true, methods: ["pwd", "mfa"] }, principal: { grants: [], roles: ["platform_admin"], subjectId: "admin" } })),
     modelPolicy: async () => null, retrievalSources: async () => ({ sources: [] }),
     governance: async () => ({ accountStatuses: [], organizations: [], roleGrants: [], supportGrants: [] }),
     audit: async () => ({ events: [], nextBefore: null }), forumAnnotations: async () => ({ annotations: [] }),
-    forumTagAppeals: async () => ({ appeals: [] }), accountStatus: vi.fn(async () => undefined) } as unknown as AdminApiClient;
+    forumTagAppeals: async () => ({ appeals: [] }),
+    accounts: vi.fn(async () => ({ accounts: [member], next: null })),
+    account: vi.fn(async () => ({ account: { ...member, availableRoles: ["platform_admin"], deletionReason: null, statusUpdatedAt: null, statusReason: null } })),
+    accountStatus: vi.fn(async () => undefined) } as unknown as AdminApiClient;
 }
 function renderStatusWorkspace(api: AdminApiClient) {
   return render(<AdminWorkspace api={api} onLogout={async () => undefined} onReauthenticate={async () => undefined}
     session={{ accessToken: "test-token", expiresAt: "2026-10-13T20:00:00.000Z", mode: "oauth", subjectId: "admin" }} />);
 }
 
-test.each([["禁用", "disabled"], ["删除", "deleted"]])("status picker submits the selected %s value only after confirmation", async (label, value) => {
-  const api = statusApi(); const user = userEvent.setup();
+test.each([["禁用账号", "disabled"], ["删除账号", "deleted"]])("status change %s requires explicit confirmation and a normalized reason", async (label, value) => {
+  const api = statusApi();
+  const user = userEvent.setup();
   renderStatusWorkspace(api);
-  await waitFor(() => expect(api.identity).toHaveBeenCalled());
-  await user.click(screen.getByRole("button", { name: "账号与角色" }));
-  const submit = screen.getByRole("button", { name: "提交变更" });
-  const form = submit.closest("form")!;
-  await user.type(within(form).getByRole("textbox", { name: /Subject ID/ }), "member-1");
-  await user.type(within(form).getByRole("textbox", { name: /原因/ }), "Approved synthetic status change");
-  await user.click(submit);
-  expect(screen.getByText("请选择目标状态后再提交。")).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "账号与角色" }));
+  await user.click(await screen.findByRole("link", { name: member.email }));
+  await user.click(await screen.findByRole("button", { name: label }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText(/member@example.test/)).toBeVisible();
   expect(api.accountStatus).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("combobox", { name: "目标状态" }));
-  await user.click(screen.getByRole("option", { name: label }));
-  expect(new FormData(form).get("status")).toBe(value);
-  await user.click(submit);
+  const reason = within(dialog).getByRole("textbox", { name: /变更原因/ });
+  await user.type(reason, " short ");
+  await user.click(within(dialog).getByRole("button", { name: "确认提交" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("8–1,000");
   expect(api.accountStatus).not.toHaveBeenCalled();
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认" }));
-  await waitFor(() => expect(api.accountStatus).toHaveBeenCalledWith({ subjectId: "member-1", status: value, reason: "Approved synthetic status change" }));
+  await user.clear(reason);
+  await user.type(reason, "  Ａpproved synthetic status change  ");
+  await user.click(within(dialog).getByRole("button", { name: "确认提交" }));
+  await waitFor(() => expect(api.accountStatus).toHaveBeenCalledWith({
+    subjectId: "member-1", status: value, reason: "Approved synthetic status change", idempotencyKey: expect.any(String)
+  }));
 });
 
-test("a rejected status update keeps the selected value and displays its error", async () => {
-  const api = statusApi(); vi.mocked(api.accountStatus).mockRejectedValue(new Error("permission denied"));
-  const user = userEvent.setup(); renderStatusWorkspace(api);
-  await waitFor(() => expect(api.identity).toHaveBeenCalled());
-  await user.click(screen.getByRole("button", { name: "账号与角色" }));
-  const form = screen.getByRole("button", { name: "提交变更" }).closest("form")!;
-  await user.type(within(form).getByRole("textbox", { name: /Subject ID/ }), "member-1");
-  await user.type(within(form).getByRole("textbox", { name: /原因/ }), "Approved synthetic status change");
-  await user.click(screen.getByRole("combobox", { name: "目标状态" }));
-  await user.click(screen.getByRole("option", { name: "禁用" }));
-  await user.click(screen.getByRole("button", { name: "提交变更" }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认" }));
-  expect(await screen.findByText("permission denied")).toBeInTheDocument();
-  expect(new FormData(form).get("status")).toBe("disabled");
-  expect(screen.getByRole("combobox", { name: "目标状态" })).toHaveTextContent("禁用");
+test("leaves a failed change in its confirmation and retries with the same operation key", async () => {
+  const api = statusApi();
+  vi.mocked(api.accountStatus).mockRejectedValue(new AdminApiError(503, { code: "account_lifecycle_pending_retry" }));
+  const user = userEvent.setup();
+  renderStatusWorkspace(api);
+  await user.click(await screen.findByRole("button", { name: "账号与角色" }));
+  await user.click(await screen.findByRole("link", { name: member.email }));
+  await user.click(await screen.findByRole("button", { name: "删除账号" }));
+  const dialog = screen.getByRole("dialog");
+  const reason = within(dialog).getByRole("textbox", { name: /变更原因/ });
+  await user.type(reason, "Approved synthetic status change");
+  const confirm = within(dialog).getByRole("button", { name: "确认提交" });
+  await user.click(confirm);
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("同一次操作");
+  expect(reason).toHaveValue("Approved synthetic status change");
+  await user.click(confirm);
+  expect(vi.mocked(api.accountStatus).mock.calls[1][0]).toEqual(vi.mocked(api.accountStatus).mock.calls[0][0]);
 });
 
+test("restores the directory search when the operator returns from the account detail", async () => {
+  const api = statusApi();
+  const user = userEvent.setup();
+  renderStatusWorkspace(api);
+  await user.click(await screen.findByRole("button", { name: "账号与角色" }));
+  await user.type(screen.getByRole("textbox", { name: /邮箱或 Subject ID/ }), member.email);
+  await user.click(screen.getByRole("button", { name: "查询" }));
+  await user.click(await screen.findByRole("link", { name: member.email }));
+  await user.click(await screen.findByRole("link", { name: "返回账号列表" }));
+  expect(screen.getByRole("textbox", { name: /邮箱或 Subject ID/ })).toHaveValue(member.email);
+  expect(await screen.findByRole("link", { name: member.email })).toBeVisible();
+  expect(api.accounts).toHaveBeenLastCalledWith({ q: member.email, role: "", status: "", offset: 0 }, expect.any(AbortSignal));
+});
 
 test("retrieval picker values preserve the existing named form payload", async () => {
   const api = statusApi();
@@ -188,4 +213,132 @@ test("retrieval picker values preserve the existing named form payload", async (
   expect(Object.fromEntries(new FormData(form))).toMatchObject({ sourceKind: "website", connectorType: "openalex", enabled: "false" });
   await user.click(within(form).getByRole("button", { name: "保存" }));
   await waitFor(() => expect(api.saveRetrievalSource).toHaveBeenCalledWith(expect.objectContaining({ sourceKind: "website", connectorType: "openalex", enabled: false, name: "Synthetic source" })));
+});
+
+test.each([[403, "fresh_authentication_required"], [401, "access_token_invalid"]])(
+  "reopens an MFA draft after sign-in for %s and waits for confirmation", async (status, code) => {
+  const api = statusApi();
+  const accountStatus = vi.mocked(api.accountStatus);
+  accountStatus.mockRejectedValueOnce(new AdminApiError(status, { code }));
+  const onReauthenticate = vi.fn(async () => undefined);
+  const session = { accessToken: "token", expiresAt: "2099-01-01T00:00:00Z", mode: "oauth" as const, subjectId: "admin" };
+  const workspace = <AdminWorkspace api={api} onLogout={vi.fn()} onReauthenticate={onReauthenticate} session={session} />;
+  const user = userEvent.setup();
+  const first = render(workspace);
+  await user.click(await screen.findByRole("button", { name: "账号与角色" }));
+  await user.click(await screen.findByRole("link", { name: member.email }));
+  await user.click(await screen.findByRole("button", { name: "禁用账号" }));
+  let dialog = screen.getByRole("dialog");
+  await user.type(within(dialog).getByRole("textbox", { name: /变更原因/ }), "Approved security change");
+  await user.click(within(dialog).getByRole("button", { name: "确认提交" }));
+  await user.click(await within(dialog).findByRole("button", { name: "重新验证 MFA" }));
+  expect(onReauthenticate).toHaveBeenCalledTimes(1);
+  first.unmount();
+  window.history.replaceState(null, "", "/");
+  render(workspace);
+  await user.click(await screen.findByRole("button", { name: "核对并继续上次操作" }));
+  dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("textbox", { name: /变更原因/ })).toHaveValue("Approved security change");
+  expect(accountStatus).toHaveBeenCalledTimes(1);
+  await user.click(within(dialog).getByRole("button", { name: "确认提交" }));
+  await waitFor(() => expect(accountStatus).toHaveBeenCalledTimes(2));
+  expect(accountStatus.mock.calls[1][0]).toEqual(accountStatus.mock.calls[0][0]);
+});
+
+test("quota hub opens one destination at a time and saves exact capacity for the selected account", async () => {
+  const api = statusApi();
+  const quota = {
+    configured: false, limitBytes: null, revision: 0, scopeId: member.subjectId, scopeType: "user" as const,
+    updatedAt: null, updatedBy: null, usedBytes: 2097152000
+  };
+  api.quota = vi.fn(async () => ({ quota }));
+  api.cloudModelUsage = vi.fn(async () => { throw new Error("offline"); });
+  api.saveQuota = vi.fn(async () => ({ quota: { ...quota, configured: true, limitBytes: 1610612736, revision: 1 } }));
+
+  const user = userEvent.setup();
+  renderStatusWorkspace(api);
+  await user.click(await screen.findByRole("button", { name: "配额" }));
+  expect(screen.queryByRole("textbox", { name: "搜索用户" })).toBeNull();
+  expect(api.cloudModelUsage).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "管理每日模型额度" }));
+  await waitFor(() => expect(api.cloudModelUsage).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("heading", { name: "云端文献存储配额" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "返回配额" }));
+  await user.click(screen.getByRole("button", { name: "管理云端文献存储配额" }));
+  expect(screen.queryByRole("heading", { name: "每日模型额度" })).toBeNull();
+
+  await user.type(screen.getByRole("textbox", { name: "搜索用户" }), member.email);
+  await user.click(await screen.findByRole("button", { name: /member@example.test/ }));
+  const amount = await screen.findByRole("textbox", { name: "新上限" });
+  expect(amount).toHaveValue("");
+  await user.type(amount, "1.5");
+  await user.click(screen.getByRole("combobox", { name: "容量单位" }));
+  await user.click(screen.getByRole("option", { name: "GiB" }));
+  await user.type(screen.getByRole("textbox", { name: "调整原因" }), "  Ａpproved new limit  ");
+  await user.click(screen.getByRole("button", { name: "核对变更" }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText(/现有文献会保留/)).toBeVisible();
+  expect(api.saveQuota).not.toHaveBeenCalled();
+  await user.click(within(dialog).getByRole("button", { name: "确认保存" }));
+  await waitFor(() => expect(api.saveQuota).toHaveBeenCalledWith({
+    scopeType: "user", scopeId: member.subjectId, limitBytes: 1610612736,
+    reason: "Approved new limit", expectedRevision: 0, idempotencyKey: expect.any(String)
+  }));
+  expect(await screen.findByText("存储配额已更新。")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "更换账号" }));
+  expect(screen.queryByRole("textbox", { name: "新上限" })).toBeNull();
+});
+
+test("PDF support creates a scoped grant after confirmation and revokes the selected grant", async () => {
+  const api = statusApi();
+  const admin = { ...member, subjectId: "admin", email: "admin@example.test", grants: [{ role: "platform_admin", state: "active" }] };
+  vi.mocked(api.accounts).mockImplementation(async (input) => ({
+    accounts: input.role ? [admin as unknown as typeof member] : [member], next: null
+  }));
+  const grant = {
+    documentId: "doc-001", documentName: "sample.pdf", expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    grantId: "grant-001", grantedAt: new Date().toISOString(), grantedBy: "admin", grantedByEmail: admin.email,
+    granteeSubject: "admin", granteeEmail: admin.email, reason: "Investigate PDF failure",
+    revokedAt: null, revokedBy: null, revokedReason: null, scopeId: member.subjectId,
+    scopeType: "user" as const, scopeName: member.email
+  };
+  api.supportGrants = vi.fn(async () => ({ grants: [], next: null }));
+  api.inspectSupportDocument = vi.fn(async () => ({ document: { documentId: grant.documentId, fileName: grant.documentName } }));
+  api.grantSupport = vi.fn(async () => {
+    vi.mocked(api.supportGrants).mockResolvedValue({ grants: [grant], next: null });
+    return { grant };
+  });
+  api.revokeSupport = vi.fn(async () => {
+    vi.mocked(api.supportGrants).mockResolvedValue({ grants: [], next: null });
+    return { grantId: grant.grantId, revoked: true as const };
+  });
+  const user = userEvent.setup();
+  renderStatusWorkspace(api);
+  await user.click(await screen.findByRole("button", { name: "PDF 支持授权" }));
+  await user.click(screen.getByRole("button", { name: "新建授权" }));
+  await user.type(screen.getByRole("textbox", { name: "搜索用户" }), member.email);
+  await user.click(await screen.findByRole("button", { name: /member@example.test/ }));
+  await user.type(screen.getByRole("textbox", { name: "文献 ID" }), grant.documentId);
+  await user.click(screen.getByRole("button", { name: "核对 PDF" }));
+  expect(api.inspectSupportDocument).toHaveBeenCalledWith({
+    documentId: grant.documentId, scopeType: "user", scopeId: member.subjectId
+  });
+  await user.type(await screen.findByRole("textbox", { name: "搜索受托管理员" }), admin.email);
+  await user.click(await screen.findByRole("button", { name: /admin@example.test/ }));
+  await user.type(screen.getByRole("textbox", { name: "授权原因" }), grant.reason);
+  await user.click(screen.getByRole("button", { name: "核对授权" }));
+  expect(api.grantSupport).not.toHaveBeenCalled();
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认授权" }));
+  await user.click(await screen.findByRole("button", { name: "查看授权 grant-001" }));
+  expect(api.grantSupport).toHaveBeenCalledWith(expect.objectContaining({
+    documentId: grant.documentId, scopeId: member.subjectId, granteeSubject: "admin", durationMinutes: 15
+  }));
+  expect(screen.getByRole("button", { name: "下载 PDF" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "撤销授权" }));
+  const dialog = screen.getByRole("dialog");
+  await user.type(within(dialog).getByRole("textbox", { name: "撤销原因" }), "Case complete");
+  await user.click(within(dialog).getByRole("button", { name: "确认撤销" }));
+  await waitFor(() => expect(api.revokeSupport).toHaveBeenCalledWith({
+    grantId: grant.grantId, reason: "Case complete", idempotencyKey: expect.any(String)
+  }));
 });

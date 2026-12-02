@@ -4,6 +4,7 @@ import { ModelProxyError } from "./modelProxyError.mjs";
 import { withPostgresTransaction } from "./postgres.mjs";
 
 export const defaultDailyTokenLimit = 5_000_000;
+export const maxPlatformDailyTokens = 1_000_000_000;
 export const maxDailyTokenOverride = 50_000_000;
 export const maxCloudRequestTokens = 128_000;
 
@@ -35,9 +36,9 @@ function requestRateError() {
 }
 
 export class PostgresCloudModelUsageRepository {
-  constructor(pool, { globalDailyTokens = 0, sourceKeySecret, timeoutMs = 60_000 } = {}) {
+  constructor(pool, { meteringEnabled = false, sourceKeySecret, timeoutMs = 60_000 } = {}) {
     this.pool = pool;
-    this.globalDailyTokens = globalDailyTokens;
+    this.meteringEnabled = meteringEnabled;
     this.sourceKeySecret = sourceKeySecret;
     this.timeoutMs = timeoutMs;
   }
@@ -47,14 +48,16 @@ export class PostgresCloudModelUsageRepository {
     const user = subject !== undefined;
     const { rows } = await this.pool.query(`
       SELECT dates.day::date::text AS day, usage.*
+        ${user ? "" : ", quota.limit_tokens, quota.revision"}
       FROM generate_series(($1::date - 6)::timestamp, $1::date::timestamp, interval '1 day') AS dates(day)
       LEFT JOIN ${user ? "cloud_model_user_days" : "cloud_model_platform_days"} usage
         ON usage.usage_day = dates.day::date ${user ? "AND usage.subject_id = $2" : ""}
+      ${user ? "" : "CROSS JOIN cloud_model_platform_quota quota"}
       ORDER BY dates.day DESC
     `, user ? [day, subject] : [day]);
     const days = rows.map((row) => ({ day: row.day, ...tokenCounts(row) }));
     const today = rows[0];
-    const limitTokens = user ? Number(today.limit_tokens ?? defaultDailyTokenLimit) : this.globalDailyTokens;
+    const limitTokens = user ? Number(today.limit_tokens ?? defaultDailyTokenLimit) : Number(today.limit_tokens);
     return {
       days,
       resetsAt,
@@ -63,13 +66,14 @@ export class PostgresCloudModelUsageRepository {
         limitTokens,
         reservedTokens: Number(today.reserved_tokens ?? 0),
         remainingTokens: availableTokens(today, limitTokens),
-        ...(user ? { revision: Number(today.revision ?? 0) } : {})
+        revision: Number(today.revision ?? 0),
+        ...(!user ? { meteringEnabled: this.meteringEnabled, blocked: today.blocked === true } : {})
       }
     };
   }
 
   async reserve({ requestId, subject, source }) {
-    if (!this.globalDailyTokens) throw new ModelProxyError("model_cloud_disabled", 503);
+    if (!this.meteringEnabled) throw new ModelProxyError("model_cloud_disabled", 503);
     const sourceKey = this.sourceKeySecret && source
       ? createHmac("sha256", this.sourceKeySecret).update(source).digest("hex") : null;
     return withAccountWriteTransaction(this.pool, subject, async (client) => {
@@ -79,6 +83,9 @@ export class PostgresCloudModelUsageRepository {
       if (status && status.status !== "active") throw new ModelProxyError("model_account_ineligible", 403);
 
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('cloud-model-admission', 0))");
+      const { rows: [quota] } = await client.query("SELECT limit_tokens FROM cloud_model_platform_quota");
+      const platformLimit = Number(quota.limit_tokens);
+      if (!platformLimit) throw new ModelProxyError("model_cloud_disabled", 503);
       const { day, resetsAt } = await currentDay(client);
       await client.query("INSERT INTO cloud_model_platform_days(usage_day) VALUES ($1) ON CONFLICT DO NOTHING", [day]);
       const { rows: [platform] } = await client.query("SELECT * FROM cloud_model_platform_days WHERE usage_day = $1 FOR UPDATE", [day]);
@@ -102,7 +109,7 @@ export class PostgresCloudModelUsageRepository {
       const { rows: [user] } = await client.query("SELECT * FROM cloud_model_user_days WHERE subject_id = $1 AND usage_day = $2 FOR UPDATE", [subject, day]);
       const userAvailable = availableTokens(user, Number(user.limit_tokens ?? defaultDailyTokenLimit));
       if (userAvailable < 16) throw new ModelProxyError("model_quota_exhausted", 429, { resetsAt });
-      const platformAvailable = availableTokens(platform, this.globalDailyTokens);
+      const platformAvailable = availableTokens(platform, platformLimit);
       if (platformAvailable < 16) throw new ModelProxyError("model_platform_quota_exhausted", 429, { resetsAt });
       const reservedTokens = Math.min(userAvailable, platformAvailable, maxCloudRequestTokens);
       await client.query("UPDATE cloud_model_platform_days SET reserved_tokens = reserved_tokens + $2 WHERE usage_day = $1", [day, reservedTokens]);
@@ -176,6 +183,17 @@ export class PostgresCloudModelUsageRepository {
     return { expiredCloudModelRequestsProcessed: rows.length };
   }
 
+  async setPlatformLimit(client, { limitTokens, expectedRevision }) {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('cloud-model-admission', 0))");
+    const { rows: [before] } = await client.query("SELECT limit_tokens FROM cloud_model_platform_quota");
+    const { rows: [updated] } = await client.query(`
+      UPDATE cloud_model_platform_quota SET limit_tokens = $1, revision = revision + 1
+      WHERE singleton AND revision = $2 RETURNING revision
+    `, [limitTokens, expectedRevision]);
+    if (!updated) throw new ModelProxyError("model_platform_quota_revision_conflict", 409);
+    return { limitTokens, previousLimitTokens: Number(before.limit_tokens), revision: updated.revision };
+  }
+
   async setLimit(client, { subject, day, limitTokens, expectedRevision }) {
     const current = await currentDay(client);
     if (current.day !== day) throw new ModelProxyError("model_quota_day_changed", 409, { resetsAt: current.resetsAt });
@@ -192,6 +210,7 @@ export class PostgresCloudModelUsageRepository {
     return {
       day,
       limitTokens,
+      resetsAt: current.resetsAt,
       previousLimitTokens: Number(before.limit_tokens ?? defaultDailyTokenLimit),
       remainingTokens: availableTokens(updated, limitTokens),
       reservedTokens: Number(updated.reserved_tokens),

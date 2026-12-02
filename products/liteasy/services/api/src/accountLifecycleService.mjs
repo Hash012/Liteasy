@@ -45,10 +45,11 @@ function operationKey(value) {
 }
 
 export class AccountLifecycleService {
-  constructor(repository, identityAdminClient, intuechoLifecycleClient) {
+  constructor(repository, identityAdminClient, intuechoLifecycleClient, guardAccountStatus = (_operation, change) => change()) {
     this.repository = repository;
     this.identityAdminClient = identityAdminClient;
     this.intuechoLifecycleClient = intuechoLifecycleClient;
+    this.guardAccountStatus = guardAccountStatus;
   }
 
   async setStatus(principal, identity, input) {
@@ -65,12 +66,17 @@ export class AccountLifecycleService {
       throw new AccountLifecycleError("admin_self_disable_forbidden", 409);
     }
     const operation = { actorId, idempotencyKey, reason, status: input.status, subjectId, traceId };
+    return this.guardAccountStatus(operation, () => this.#applyStatus(operation, identity));
+  }
+
+  async #applyStatus(operation, identity) {
+    const { status, subjectId } = operation;
     const claim = await this.repository.beginOperation(operation);
     // Older successful responses omitted mobile and did not persist revocation evidence.
     // Reconcile deletions against their existing job instead of trusting those projections.
-    if (claim.replayed && input.status !== "deleted") return claim.response;
+    if (claim.replayed && status !== "deleted") return claim.response;
     try {
-      const response = input.status === "deleted"
+      const response = status === "deleted"
         ? await this.#delete(operation, identity)
         : await this.#changeIdentityStatus(operation);
       await this.repository.completeOperation(operation, response);
@@ -80,7 +86,7 @@ export class AccountLifecycleService {
         ? error.internalCode
         : typeof error?.code === "string" ? error.code : "account_lifecycle_failed";
       await this.repository.failOperation(operation, code).catch(() => {});
-      if (input.status === "deleted") {
+      if (status === "deleted") {
         await this.repository.failDeletion(subjectId, code).catch(() => {});
       }
       if (error instanceof AccountLifecycleError) throw error;

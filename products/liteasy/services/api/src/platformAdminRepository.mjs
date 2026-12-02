@@ -1,8 +1,9 @@
+import { publishCloudModelQuotaNotice } from "./inboxRepository.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { IdentityError } from "./identityVerifier.mjs";
 import { withPostgresTransaction } from "./postgres.mjs";
 import { withAccountWriteTransaction } from "./accountDeletionFence.mjs";
-import { maxDailyTokenOverride } from "./cloudModelUsageRepository.mjs";
+import { maxDailyTokenOverride, maxPlatformDailyTokens } from "./cloudModelUsageRepository.mjs";
 import { inboxRoles } from "../../../packages/shared/inbox.mjs";
 
 const roles = new Set(["platform_admin", "developer_diagnostics", ...Object.values(inboxRoles)]);
@@ -61,6 +62,10 @@ function mapRoleGrant(row) {
     grantedAt: row.granted_at.toISOString(),
     grantedBy: row.granted_by,
     reason: row.reason,
+    ...(row.state === "revoked" ? {
+      revokedAt: row.revoked_at?.toISOString() ?? null,
+      revokedReason: row.revoked_reason ?? null
+    } : null),
     role: row.role,
     state: row.state,
     subjectId: row.subject_id
@@ -80,6 +85,14 @@ function mapSupportGrant(row) {
     scopeId: row.scope_id,
     scopeType: row.scope_type
   };
+}
+
+function adminPageOffset(params) {
+  const offset = Number(params.get("offset") ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 2_147_483_500) {
+    throw new PlatformAdminError("admin_page_invalid");
+  }
+  return offset;
 }
 
 function quotaScope(input) {
@@ -292,9 +305,10 @@ export class PlatformAdminError extends Error {
 }
 
 export class PostgresPlatformAdminRepository {
-  constructor(pool, { environment }) {
+  constructor(pool, { environment, identityDirectory }) {
     this.pool = pool;
     this.environment = environment;
+    this.identityDirectory = identityDirectory;
   }
 
   async hasRole(subjectInput, requestedRole) {
@@ -373,6 +387,127 @@ export class PostgresPlatformAdminRepository {
     return this.#loadPrincipal(this.pool, subjectId);
   }
 
+  async #directoryDetails(accounts, { history = false, recipients = false } = {}) {
+    if (!accounts.length) return [];
+    const subjects = accounts.map((account) => account.subjectId);
+    const [states, grants] = await Promise.all([
+      this.pool.query(`
+        SELECT ids.subject_id, s.status, s.reason, s.updated_at, j.state AS deletion_state, j.reason AS deletion_reason
+        FROM unnest($1::text[]) AS ids(subject_id)
+        LEFT JOIN account_status_projections s USING (subject_id)
+        LEFT JOIN account_deletion_jobs j USING (subject_id)
+      `, [subjects]),
+      recipients ? { rows: [] } : this.pool.query(`
+        SELECT * FROM platform_role_grants WHERE subject_id = ANY($1)
+          AND ($2::boolean OR state <> 'revoked')
+        ORDER BY role, granted_at DESC, grant_id
+      `, [subjects, history])
+    ]);
+    const stateById = new Map(states.rows.map((row) => [row.subject_id, row]));
+    const grantsById = new Map();
+    for (const row of grants.rows) {
+      const subjectGrants = grantsById.get(row.subject_id) ?? [];
+      subjectGrants.push(mapRoleGrant(row));
+      grantsById.set(row.subject_id, subjectGrants);
+    }
+    return accounts.map(({ subjectId, email, emailVerified, nickname, enabled }) => {
+      const projection = stateById.get(subjectId);
+      const deletionState = projection?.deletion_state ?? null;
+      const status = deletionState === "completed" || projection?.status === "deleted" ? "deleted"
+        : deletionState ? "deletion_pending"
+        : !enabled || projection?.status === "disabled" ? "disabled" : "active";
+      const record = { subjectId, email, emailVerified, nickname, status };
+      if (recipients) return record;
+      return {
+        ...record,
+        grants: grantsById.get(subjectId) ?? [],
+        ...(history ? {
+          statusReason: projection?.reason ?? null,
+          statusUpdatedAt: projection?.updated_at?.toISOString() ?? null,
+          deletionReason: status === "deletion_pending" ? projection.deletion_reason : null,
+          availableRoles: [...roles].filter((item) => item !== "developer_diagnostics" || this.environment !== "production")
+        } : null)
+      };
+    });
+  }
+
+  async #directoryAccountsForSubject(subjectId, { recipients = false } = {}) {
+    const account = await this.identityDirectory.getAccount(subjectId);
+    if (account) return [account];
+    if (recipients) return [];
+    const result = await this.pool.query(`
+      SELECT 1 FROM account_status_projections WHERE subject_id = $1 AND status = 'deleted'
+      UNION ALL SELECT 1 FROM account_deletion_jobs WHERE subject_id = $1 LIMIT 1
+    `, [subjectId]);
+    return result.rows.length ? [{ subjectId, email: null, emailVerified: false, nickname: null, enabled: false }] : [];
+  }
+
+  async getDirectoryAccount(principal, subjectInput) {
+    this.#requirePlatformAdmin(principal);
+    const subjectId = identifier(subjectInput, "identity_subject_invalid");
+    const accounts = await this.#directoryAccountsForSubject(subjectId);
+    if (!accounts.length) throw new PlatformAdminError("identity_subject_not_found", 404);
+    const [account] = await this.#directoryDetails(accounts, { history: true });
+    return { account };
+  }
+
+  async listDirectoryAccounts(principal, params, { recipients = false } = {}) {
+    if (!recipients || !principal?.roles?.includes(inboxRoles.notices)) this.#requirePlatformAdmin(principal);
+    const q = (params.get("q") ?? "").trim();
+    const status = recipients ? "" : params.get("status") ?? "";
+    const roleFilter = recipients ? "" : params.get("role") ?? "";
+    const offset = Number(params.get("offset") ?? 0);
+    const pageSize = recipients ? 15 : 25;
+    if (q.length > 320 || !Number.isSafeInteger(offset) || offset < 0 || offset > 2_147_483_500 ||
+        (status && !["active", "disabled", "deleted", "deletion_pending"].includes(status)) ||
+        (roleFilter && !roles.has(roleFilter)) || (recipients && q.length < 3)) {
+      throw new PlatformAdminError("account_directory_query_invalid");
+    }
+    const filter = (account) => (!status || account.status === status) &&
+      (!recipients || !["deleted", "deletion_pending"].includes(account.status)) &&
+      (!roleFilter || account.grants.some((grant) => grant.role === roleFilter));
+    if (offset === 0 && /^[A-Za-z0-9._:-]{1,300}$/.test(q)) {
+      const exact = await this.#directoryAccountsForSubject(q, { recipients });
+      if (exact.length) return { accounts: (await this.#directoryDetails(exact, { recipients })).filter(filter), next: null };
+    }
+    if (offset === 0 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(q)) {
+      const exact = await this.identityDirectory.listAccounts({ email: q, exact: true, first: 0, max: pageSize });
+      if (exact.length) return { accounts: (await this.#directoryDetails(exact, { recipients })).filter(filter), next: null };
+    }
+    const historyOnly = status === "deleted" || (status === "deletion_pending" && !q);
+    if (historyOnly && q) return { accounts: [], next: null };
+    const batchSize = 50;
+    const accounts = [];
+    let first = offset;
+    // Bound upstream work and advance over every candidate, even when the filter yields an empty page.
+    for (let batch = 0; batch < 2; batch += 1) {
+      let candidates;
+      if (historyOnly) {
+        const result = await this.pool.query(`
+          SELECT subject_id FROM account_deletion_jobs WHERE ($1 = 'deleted') = (state = 'completed')
+          UNION
+          SELECT subject_id FROM account_status_projections WHERE $1 = 'deleted' AND status = 'deleted'
+          ORDER BY subject_id OFFSET $2 LIMIT $3
+        `, [status, first, batchSize]);
+        candidates = result.rows.map((row) => ({ subjectId: row.subject_id, email: null, emailVerified: false, nickname: null, enabled: false }));
+      } else {
+        candidates = await this.identityDirectory.listAccounts({ email: q, first, max: batchSize });
+      }
+      const records = await this.#directoryDetails(candidates, { recipients });
+      const end = first + candidates.length;
+      for (const account of records) {
+        first += 1;
+        if (filter(account)) accounts.push(account);
+        if (accounts.length === pageSize) {
+          const more = first < end || candidates.length === batchSize;
+          return { accounts, next: more ? first : null };
+        }
+      }
+      if (candidates.length < batchSize) return { accounts, next: null };
+    }
+    return { accounts, next: first };
+  }
+
   async grantRole(principal, input) {
     this.#requirePlatformAdmin(principal);
     const subjectId = identifier(input.subjectId, "identity_subject_invalid");
@@ -385,6 +520,12 @@ export class PostgresPlatformAdminRepository {
       "grant_platform_role",
       { reason, role: grantedRole, subjectId },
       async () => {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`account-deletion:${subjectId}`]);
+        const deletion = await client.query("SELECT 1 FROM account_deletion_jobs WHERE subject_id = $1", [subjectId]);
+        if (deletion.rows.length) throw new PlatformAdminError("account_deletion_started", 409);
+        if (this.identityDirectory && !await this.identityDirectory.getAccount(subjectId)) {
+          throw new PlatformAdminError("identity_subject_not_found", 404);
+        }
         const existing = await client.query(`
           SELECT * FROM platform_role_grants
            WHERE subject_id = $1 AND role = $2 AND state IN ('pending_activation', 'active')
@@ -410,32 +551,72 @@ export class PostgresPlatformAdminRepository {
         });
         return { grant: mapRoleGrant(result.rows[0]) };
       }
-    ));
+    ), { isolation: "READ COMMITTED" });
+  }
+
+  async #lockAdminChanges(client) {
+    const result = await client.query("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS locked", [
+      "platform-admin-access-change"
+    ]);
+    if (!result.rows[0].locked) throw new PlatformAdminError("platform_admin_change_in_progress", 409);
+  }
+
+  async #requireOtherActiveAdmin(client, excludedSubject) {
+    const remaining = await client.query(`
+      SELECT g.subject_id FROM platform_role_grants g
+      LEFT JOIN account_status_projections s USING (subject_id)
+      LEFT JOIN account_deletion_jobs d USING (subject_id)
+      WHERE g.role = 'platform_admin' AND g.state = 'active' AND g.subject_id <> $1
+        AND COALESCE(s.status, 'active') = 'active' AND d.subject_id IS NULL
+      ORDER BY g.subject_id
+    `, [excludedSubject]);
+    for (const row of remaining.rows) {
+      if (!this.identityDirectory || (await this.identityDirectory.getAccount(row.subject_id))?.enabled) return;
+    }
+    throw new PlatformAdminError("last_platform_admin_required", 409);
+  }
+
+  async guardAccountStatus(operation, change) {
+    return withPostgresTransaction(this.pool, async (client) => {
+      await this.#lockAdminChanges(client);
+      const principal = await this.#loadPrincipal(client, operation.actorId);
+      this.#requirePlatformAdmin(principal);
+      if (operation.status === "active") {
+        const deletion = await client.query("SELECT 1 FROM account_deletion_jobs WHERE subject_id = $1", [operation.subjectId]);
+        if (deletion.rows.length) throw new PlatformAdminError("account_deletion_started", 409);
+      } else {
+        const grant = await client.query(`
+          SELECT 1 FROM platform_role_grants WHERE subject_id = $1 AND role = 'platform_admin' AND state = 'active'
+        `, [operation.subjectId]);
+        if (grant.rows.length) await this.#requireOtherActiveAdmin(client, operation.subjectId);
+      }
+      return change();
+    }, { isolation: "READ COMMITTED" });
   }
 
   async revokeRole(principal, input) {
     this.#requirePlatformAdmin(principal);
     const grantId = identifier(input.grantId, "platform_role_grant_invalid");
+    const subjectId = input.subjectId === undefined ? undefined : identifier(input.subjectId, "identity_subject_invalid");
     const reason = requiredText(input.reason, 8, 1000, "admin_reason_invalid");
     return withPostgresTransaction(this.pool, (client) => idempotentMutation(
       client,
       principal.subjectId,
       input,
       "revoke_platform_role",
-      { grantId, reason },
+      { grantId, reason, subjectId },
       async () => {
+        await this.#lockAdminChanges(client);
+        const currentPrincipal = await this.#loadPrincipal(client, principal.subjectId);
+        this.#requirePlatformAdmin(currentPrincipal);
         const current = await client.query(`
           SELECT * FROM platform_role_grants WHERE grant_id = $1 FOR UPDATE
         `, [grantId]);
         const row = current.rows[0];
-        if (!row || row.state === "revoked") throw new PlatformAdminError("platform_role_grant_not_found", 404);
-        if (row.role === "platform_admin") {
-          const remaining = await client.query(`
-            SELECT count(*)::integer AS count FROM platform_role_grants
-             WHERE role = 'platform_admin' AND state = 'active' AND grant_id <> $1
-          `, [grantId]);
-          if (remaining.rows[0].count < 1) throw new PlatformAdminError("last_platform_admin_required", 409);
+        if (!row || row.state === "revoked" || (subjectId && row.subject_id !== subjectId)) {
+          throw new PlatformAdminError("platform_role_grant_not_found", 404);
         }
+        if (row.role === "platform_admin") await this.#requireOtherActiveAdmin(client, row.subject_id);
         const result = await client.query(`
           UPDATE platform_role_grants
              SET state = 'revoked', revoked_by = $2, revoked_reason = $3, revoked_at = now()
@@ -453,10 +634,91 @@ export class PostgresPlatformAdminRepository {
         });
         return { grantId, revoked: true, revokedAt: result.rows[0].revoked_at.toISOString() };
       }
-    ));
+    ), { isolation: "READ COMMITTED" });
   }
 
-  async grantSupportAccess(principal, input) {
+  async searchOrganizations(principal, params) {
+    this.#requirePlatformAdmin(principal);
+    const search = (params.get("q") ?? "").trim();
+    const offset = adminPageOffset(params);
+    if (!search || search.length > 300) throw new PlatformAdminError("organization_query_invalid");
+    const result = await this.pool.query(`
+      SELECT organization_id, name, status
+        FROM organizations
+       WHERE organization_id = $1 OR strpos(lower(name), lower($1)) > 0
+       ORDER BY (organization_id = $1) DESC, lower(name), organization_id
+       LIMIT 21 OFFSET $2
+    `, [search, offset]);
+    return {
+      organizations: result.rows.slice(0, 20).map((row) => ({
+        organizationId: row.organization_id, name: row.name, status: row.status
+      })),
+      next: result.rows.length > 20 ? offset + 20 : null
+    };
+  }
+
+  async listSupportGrants(principal, params) {
+    this.#requirePlatformAdmin(principal);
+    const status = params.get("status") ?? "active";
+    const mine = params.get("mine") === "true";
+    const offset = adminPageOffset(params);
+    if (!["active", "expired", "revoked", "all"].includes(status)) {
+      throw new PlatformAdminError("support_status_invalid");
+    }
+    const result = await this.pool.query(`
+      SELECT access.*, entry.file_name, organization.name AS organization_name
+        FROM platform_support_access_grants AS access
+        LEFT JOIN library_entries entry ON entry.document_id = access.document_id
+          AND entry.scope_type = access.scope_type AND entry.scope_id = access.scope_id
+        LEFT JOIN organizations organization ON access.scope_type = 'organization'
+          AND organization.organization_id = access.scope_id
+       WHERE ($1::text IS NULL OR access.grantee_subject = $1)
+         AND ($2 = 'all'
+           OR ($2 = 'active' AND access.revoked_at IS NULL AND access.expires_at > now())
+           OR ($2 = 'expired' AND access.revoked_at IS NULL AND access.expires_at <= now())
+           OR ($2 = 'revoked' AND access.revoked_at IS NOT NULL))
+       ORDER BY access.granted_at DESC, access.grant_id DESC
+       LIMIT 16 OFFSET $3
+    `, [mine ? principal.subjectId : null, status, offset]);
+    const rows = result.rows.slice(0, 15);
+    const subjects = [...new Set(rows.flatMap((row) => [
+      row.grantee_subject, row.granted_by, ...(row.scope_type === "user" ? [row.scope_id] : [])
+    ]))];
+    const emailBySubject = new Map();
+    if (this.identityDirectory) {
+      // Keep the authorization history available if the identity directory is unavailable.
+      for (let index = 0; index < subjects.length; index += 8) {
+        await Promise.all(subjects.slice(index, index + 8).map(async (subject) => {
+          const profile = await this.identityDirectory.getAccount(subject).catch(() => null);
+          if (profile?.email) emailBySubject.set(subject, profile.email);
+        }));
+      }
+    }
+    return {
+      grants: rows.map((row) => ({
+        ...mapSupportGrant(row),
+        documentName: row.file_name ?? null,
+        granteeEmail: emailBySubject.get(row.grantee_subject) ?? null,
+        grantedByEmail: emailBySubject.get(row.granted_by) ?? null,
+        scopeName: row.organization_name ?? (row.scope_type === "user" ? emailBySubject.get(row.scope_id) : null) ?? null,
+        revokedBy: row.revoked_by ?? null,
+        revokedReason: row.revoked_reason ?? null
+      })),
+      next: result.rows.length > 15 ? offset + 15 : null
+    };
+  }
+
+  async inspectSupportDocument(principal, input, libraryRepository, client) {
+    this.#requirePlatformAdmin(principal);
+    const { scopeType, scopeId } = quotaScope(input);
+    const documentId = identifier(input.documentId, "library_document_invalid");
+    const document = await libraryRepository.getDownloadablePdf({
+      actorId: principal.subjectId, role: "support", scopeId, scopeType
+    }, documentId, client);
+    return { document: { documentId: document.documentId, fileName: document.fileName } };
+  }
+
+  async grantSupportAccess(principal, input, libraryRepository) {
     this.#requirePlatformAdmin(principal);
     const granteeSubject = identifier(input.granteeSubject, "identity_subject_invalid");
     const documentId = identifier(input.documentId, "library_document_invalid");
@@ -474,11 +736,17 @@ export class PostgresPlatformAdminRepository {
       "grant_support_access",
       { documentId, durationMinutes: input.durationMinutes, granteeSubject, reason, scopeId, scopeType },
       async () => {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`account-deletion:${granteeSubject}`]);
+        const deletion = await client.query("SELECT 1 FROM account_deletion_jobs WHERE subject_id = $1", [granteeSubject]);
         const grantee = await client.query(`
           SELECT 1 FROM platform_role_grants
            WHERE subject_id = $1 AND role = 'platform_admin' AND state = 'active'
+           FOR SHARE
         `, [granteeSubject]);
-        if (!grantee.rows[0]) throw new PlatformAdminError("support_grantee_not_admin", 409);
+        if (deletion.rows.length || !grantee.rows[0] || (this.identityDirectory && !(await this.identityDirectory.getAccount(granteeSubject))?.enabled)) {
+          throw new PlatformAdminError("support_grantee_not_admin", 409);
+        }
+        await this.inspectSupportDocument(principal, { documentId, scopeType, scopeId }, libraryRepository, client);
         const grantId = `supportgrant_${randomUUID()}`;
         const result = await client.query(`
           INSERT INTO platform_support_access_grants(
@@ -489,7 +757,12 @@ export class PostgresPlatformAdminRepository {
         `, [
           grantId, granteeSubject, scopeType, scopeId, documentId, reason,
           principal.subjectId, input.durationMinutes
-        ]);
+        ]).catch((error) => {
+          if (error.code === "23514" && error.message === "support_access_document_scope_invalid") {
+            throw new PlatformAdminError("library_document_not_found", 404);
+          }
+          throw error;
+        });
         await appendAudit(client, {
           action: "support_access_granted",
           actorAudience: "liteasy-admin",
@@ -504,7 +777,7 @@ export class PostgresPlatformAdminRepository {
         });
         return { grant: mapSupportGrant(result.rows[0]) };
       }
-    ));
+    ), { isolation: "READ COMMITTED" });
   }
 
   async revokeSupportAccess(principal, input) {
@@ -538,7 +811,7 @@ export class PostgresPlatformAdminRepository {
         });
         return { grantId, revoked: true, revokedAt: result.rows[0].revoked_at.toISOString() };
       }
-    ));
+    ), { isolation: "READ COMMITTED" });
   }
 
   async resolveSupportScope(principal, input) {
@@ -571,15 +844,19 @@ export class PostgresPlatformAdminRepository {
     const before = input.before === undefined ? null : new Date(input.before);
     if (before && !Number.isFinite(before.getTime())) throw new PlatformAdminError("audit_cursor_invalid");
     const action = input.action === undefined ? null : requiredText(input.action, 1, 120, "audit_filter_invalid");
+    const supportGrantId = input.supportGrantId === undefined ? null : identifier(input.supportGrantId, "support_grant_invalid");
     const result = await this.pool.query(`
       SELECT audit_id, occurred_at, actor_id, actor_audience, action,
              resource_type, resource_id, scope_type, scope_id, reason, trace_id, detail
         FROM audit_events
        WHERE ($1::timestamptz IS NULL OR occurred_at < $1)
          AND ($2::text IS NULL OR action = $2)
+         AND ($4::text IS NULL
+           OR (resource_type = 'support_access_grant' AND resource_id = $4)
+           OR (action = 'support_document_accessed' AND detail->>'supportGrantId' = $4))
        ORDER BY occurred_at DESC, audit_id DESC
        LIMIT $3
-    `, [before?.toISOString() ?? null, action, limit]);
+    `, [before?.toISOString() ?? null, action, limit, supportGrantId]);
     return {
       events: result.rows.map((row) => ({
         action: row.action,
@@ -759,6 +1036,13 @@ export class PostgresPlatformAdminRepository {
       "set_storage_quota",
       { expectedRevision, limitBytes, reason, ...scope },
       async () => {
+        if (scope.scopeType === "user") {
+          await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`account-deletion:${scope.scopeId}`]);
+          const deletion = await client.query("SELECT 1 FROM account_deletion_jobs WHERE subject_id = $1", [scope.scopeId]);
+          if (deletion.rows.length || (this.identityDirectory && !await this.identityDirectory.getAccount(scope.scopeId))) {
+            throw new PlatformAdminError("quota_scope_not_found", 404);
+          }
+        }
         await this.#requireQuotaScope(client, scope, { lock: true });
         const current = await client.query(`
           SELECT limit_bytes, revision FROM storage_quotas
@@ -812,7 +1096,7 @@ export class PostgresPlatformAdminRepository {
         });
         return { quota };
       }
-    ));
+    ), { isolation: "READ COMMITTED" });
   }
 
   async loadModelPolicy() {
@@ -832,6 +1116,29 @@ export class PostgresPlatformAdminRepository {
     return usage.overview(subject);
   }
 
+  async setCloudModelPlatformQuota(principal, usage, input) {
+    this.#requirePlatformAdmin(principal);
+    exactFields(input, new Set(["limitTokens", "expectedRevision", "reason", "idempotencyKey", "traceId"]), "model_platform_quota_invalid");
+    const { limitTokens, expectedRevision } = input;
+    if (!Number.isSafeInteger(limitTokens) || limitTokens < 0 || limitTokens > maxPlatformDailyTokens ||
+        !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+      throw new PlatformAdminError("model_platform_quota_invalid");
+    }
+    const reason = requiredText(input.reason, 8, 1000, "admin_reason_invalid");
+    return withPostgresTransaction(this.pool, (client) => idempotentMutation(
+      client, principal.subjectId, input, "set_cloud_model_platform_quota", { limitTokens, expectedRevision, reason },
+      async () => {
+        const result = await usage.setPlatformLimit(client, { limitTokens, expectedRevision });
+        await appendAudit(client, {
+          action: "cloud_model_platform_quota_updated", actorAudience: "liteasy-admin", actorId: principal.subjectId,
+          detail: result, reason, resourceId: "platform", resourceType: "cloud_model_quota",
+          traceId: identifier(input.traceId, "trace_id_invalid")
+        });
+        return { limitTokens: result.limitTokens, revision: result.revision };
+      }
+    ), { isolation: "READ COMMITTED" });
+  }
+
   async setCloudModelQuota(principal, usage, input) {
     this.#requirePlatformAdmin(principal);
     exactFields(input, new Set(["subject", "day", "limitTokens", "expectedRevision", "reason", "idempotencyKey", "traceId"]), "model_quota_invalid");
@@ -846,13 +1153,16 @@ export class PostgresPlatformAdminRepository {
     return withAccountWriteTransaction(this.pool, subject, (client) => idempotentMutation(
       client, principal.subjectId, input, "set_cloud_model_quota", { ...adjustment, reason }, async () => {
         await this.#requireQuotaScope(client, { scopeId: subject, scopeType: "user" }, { lock: true });
-        const { previousLimitTokens, ...today } = await usage.setLimit(client, adjustment);
+        const { previousLimitTokens, resetsAt, ...today } = await usage.setLimit(client, adjustment);
         await appendAudit(client, {
           action: "cloud_model_quota_updated", actorAudience: "liteasy-admin", actorId: principal.subjectId,
           detail: { day, limitTokens, previousLimitTokens, revision: today.revision }, reason,
           resourceType: "cloud_model_quota", traceId: identifier(input.traceId, "trace_id_invalid"),
           scopeId: subject, scopeType: "user"
         });
+        if (previousLimitTokens !== limitTokens) {
+          await publishCloudModelQuotaNotice(client, { subject, day, expiresAt: resetsAt, previousLimitTokens, limitTokens });
+        }
         return { today };
       }
     ));

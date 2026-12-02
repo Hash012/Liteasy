@@ -481,3 +481,74 @@ textarea {
 @media (pointer: coarse), (hover: none) {
   .admin-form .fui-Dropdown { min-height: 44px; }
 }
+
+.admin-account-profile {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+}
+
+.admin-account-profile dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-account-picker {
+  display: grid;
+  gap: 8px;
+  max-width: 540px;
+}
+
+.admin-account-options {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+
+.admin-account-options li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.viz-trend { display: grid; gap: 12px; }
+.viz-legend { display: flex; flex-wrap: wrap; gap: 12px; }
+.viz-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.viz-legend i { width: 10px; height: 10px; border-radius: 2px; }
+.viz-columns { display: flex; gap: 6px; align-items: flex-end; overflow-x: auto; padding: 4px; }
+.viz-day { min-width: 46px; flex: 1; text-align: center; }
+.viz-stack { display: flex; flex-direction: column; justify-content: flex-end; height: 150px; }
+.viz-stack button { display: block; flex-shrink: 0; border: none; padding: 0; cursor: pointer; }
+.viz-stack button:focus-visible { outline: 2px solid currentColor; z-index: 1; }
+.viz-trend [data-result="succeeded"] { background: #16745b; }
+.viz-trend [data-result="failed"] { background: #be363c; }
+.viz-trend [data-result="cancelled"] { background: #6b7280; }
+.viz-trend [data-result="omitted"] { background: #8e630e; }
+.viz-trend [data-result="unfinished"] { background: #426fbd; }
+.viz-date { border: 0; background: transparent; color: inherit; cursor: pointer; }
+.viz-evidence { overflow-wrap: anywhere; }
+.viz-sample-preview { display: block; max-width: 100%; max-height: 360px; margin: 8px 0; }
+
+.ai-error-trend {
+  display: flex;
+  gap: 3px;
+  height: 96px;
+  margin-top: 12px;
+  border-bottom: 1px solid var(--colorNeutralStroke1);
+}
+
+.ai-error-trend > div {
+  display: flex;
+  flex: 1;
+  align-items: end;
+  min-width: 0;
+}
+
+.ai-error-trend span {
+  width: 100%;
+  background: var(--colorBrandBackground);
+  border-radius: 4px 4px 0 0;
+}

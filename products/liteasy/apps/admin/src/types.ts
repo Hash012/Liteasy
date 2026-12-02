@@ -15,8 +15,29 @@ export type PlatformRoleGrant = {
   grantedBy: string;
   reason: string;
   role: PlatformRole;
+  revokedAt?: string | null;
+  revokedReason?: string | null;
   state: string;
   subjectId: string;
+};
+
+export type DirectoryAccountStatus = "active" | "disabled" | "deleted" | "deletion_pending";
+
+export type DirectoryAccount = {
+  subjectId: string;
+  email: string | null;
+  emailVerified: boolean;
+  nickname: string | null;
+  status: DirectoryAccountStatus;
+};
+
+export type AccountDirectoryRow = DirectoryAccount & { grants: PlatformRoleGrant[] };
+
+export type AccountDirectoryDetail = AccountDirectoryRow & {
+  availableRoles: PlatformRole[];
+  statusReason: string | null;
+  statusUpdatedAt: string | null;
+  deletionReason: string | null;
 };
 
 export type SupportGrant = {
@@ -30,6 +51,19 @@ export type SupportGrant = {
   revokedAt: string | null;
   scopeId: string;
   scopeType: "user" | "organization";
+};
+
+export type LibraryScope = { scopeId: string; scopeType: "user" | "organization" };
+export type LibraryTarget = LibraryScope & { label: string };
+export type OrganizationSearchResult = Pick<OrganizationGovernance, "organizationId" | "name" | "status">;
+export type SupportGrantStatus = "active" | "expired" | "revoked" | "all";
+export type SupportGrantSummary = SupportGrant & {
+  documentName: string | null;
+  granteeEmail: string | null;
+  grantedByEmail: string | null;
+  scopeName: string | null;
+  revokedBy: string | null;
+  revokedReason: string | null;
 };
 
 export type OrganizationGovernance = {
@@ -82,6 +116,7 @@ export type InboxNoticeDraft = {
   expiresAt: string | null;
   id: string;
   recipients: string[];
+  showOnStartup?: boolean;
   tag: string;
   title: string;
 };
@@ -118,7 +153,7 @@ export type StorageQuota = {
 };
 
 export type CloudModelUsageDay = { day: string; inputTokens: number; outputTokens: number; cachedTokens: number; totalTokens: number };
-export type CloudModelUsageToday = CloudModelUsageDay & { limitTokens: number; remainingTokens: number; reservedTokens: number; revision?: number };
+export type CloudModelUsageToday = CloudModelUsageDay & { limitTokens: number; remainingTokens: number; reservedTokens: number; revision?: number; meteringEnabled?: boolean; blocked?: boolean };
 export type CloudModelUsage = { days: CloudModelUsageDay[]; today: CloudModelUsageToday; resetsAt: string };
 
 export type ModelPolicy = {
@@ -269,4 +304,67 @@ export type VisualizationAuditRow = {
   resourceId: string | null;
   resourceType: string;
   traceId: string;
+};
+
+export type VisualizationDashboardKind = "requests" | "calls" | "artifacts";
+export type VisualizationDashboardRange = { from: string; to: string };
+export type VisualizationDashboardDay = {
+  day: string; total: number; succeeded: number; failed: number; cancelled: number; omitted: number; unfinished: number;
+};
+export type VisualizationDashboardRoute = {
+  routeId: string; providerId: string | null; enabled: boolean | null; circuit: string | null; circuitUntil: string | null;
+  operation: string | null; total: number; failed: number; timedOut: number; samples: number; p50Ms: number | null; p95Ms: number | null;
+};
+export type VisualizationDashboardData = {
+  asOf: string;
+  days: VisualizationDashboardDay[];
+  queue: { queued: number; running: number; cancelRequested: number };
+  routes: VisualizationDashboardRoute[];
+  artifacts: { modality: string; state: string; total: number }[];
+  usage: { settled: string; reserved: string; released: string; cacheReuse: number };
+  costs: { currency: string; amount: string }[];
+  coverage: { total: number; recorded: number };
+};
+export type VisualizationDashboardArtifact = {
+  artifactId: string; requestId: string | null; traceId: string | null; modality: string; state: string; createdAt: string;
+  sourceCount: number | null; outcome: string | null; publicationOutcome: string | null; repairCount: number | null; reason: string | null;
+  checks: { id: string | null; version: string | null; gate: string | null; outcome: string | null; reason: string | null }[];
+};
+export type VisualizationDashboardDetail = {
+  id: string; subjectId: string; createdAt: string; state: string; reason: string | null; traceId?: string;
+  attempts?: number; routeId?: string; routeRevision?: string; operation?: string; completedAt?: string | null;
+  artifactIds?: string[];
+};
+export type VisualizationDashboardSamples = {
+  configured: boolean;
+  requests: {
+    requestId: string; state: string; reason?: string | null; traceId?: string; updatedAt?: string;
+    artifacts: (VisualizationDashboardArtifact & { spec: unknown })[];
+  }[];
+};
+
+
+export type VisualizationDashboardAccountQuota = {
+  timezone: string; dailyUsed: number; monthlyUsed: number; dailyLimit: number;
+  monthlyLimit: number; activeGroups: number; maxConcurrency: number;
+};
+
+export type AiErrorGroupKey = { feature: string; mode: string; phase: string; code: string };
+export type AiErrorFilters = Partial<AiErrorGroupKey> & { version?: string; traceId?: string; subjectId?: string };
+export type AiErrorQuery = AiErrorFilters & {
+  from: string; to: string; cursor?: string; operationId?: string; attemptId?: string; origin?: "server" | "desktop";
+};
+type AiErrorMetrics = { attempts: number; accounts: number };
+type AiErrorGroup = AiErrorGroupKey & AiErrorMetrics & { reason: string; firstAt: string; lastAt: string; topVersion: string | null; topRoute: string | null };
+export type AiErrorSummary = AiErrorMetrics & { groups: AiErrorGroup[]; trend: { hour: string; attempts: number }[] };
+type AiErrorItem = AiErrorGroupKey & {
+  id: string; subjectId: string; origin: "server" | "desktop"; occurredAt: string; attemptId: string; operationId: string;
+  reason: string; traceId: string | null; httpStatus: number | null; version: string | null; route: string | null; recoveredAt: string | null;
+};
+export type AiErrorDetails = {
+  items: AiErrorItem[];
+  next: string | null;
+  providerSteps?: {
+    id: string; operation: string; state: string; route: string; startedAt: string; finishedAt: string | null; code: string | null;
+  }[];
 };

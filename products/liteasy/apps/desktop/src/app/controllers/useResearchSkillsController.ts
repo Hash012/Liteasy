@@ -122,7 +122,7 @@ export function useResearchSkillsController(input: {
       input.store.updateTask(taskId, { researchInvocation: invocation, origin: request.origin, agentRunId: requestId, sourcePaperIds: [owner.paperId], message: "正在生成科研文档", stage: "generating_answer", status: "running" });
       await checkpoint();
       operations.set(taskId, controller);
-      const gateway = createModelGatewayFromSettings(settings, { cloudTransport: input.modelTransport });
+      const gateway = createModelGatewayFromSettings(settings, { feature: "research", cloudTransport: input.modelTransport });
       const timeout = setTimeout(() => controller.abort(new Error("生成超时，请减少资料或输出篇幅后重试")), 300000);
       void executeWorkflowSkill({ skillId: selected.skill.id, version: selected.skill.version, input: { requestId } }, {
         async runResearchDocument(call) {

@@ -116,15 +116,15 @@ test("loads the deployment-scoped model without exposing credentials", () => {
 
 test("enables metered cloud models with a deployment-configured OpenAI-compatible HTTPS endpoint", () => {
   const configured = {
-    LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT: "10000000",
+    LITEASY_MODEL_METERING_ENABLED: "true",
     LITEASY_MODEL_OPENAI_BASE_URL: "https://models.example/openai/v1/",
     LITEASY_MODEL_OPENAI_MODEL: "deployment-model",
     LITEASY_MODEL_OPENAI_API_KEY: "deployment-key"
   };
-  assert.equal(loadCloudConfig(validEnv()).models.globalDailyTokens, 0);
+  assert.equal(loadCloudConfig(validEnv()).models.meteringEnabled, false);
   assert.throws(() => loadCloudConfig(validEnv(configured)), /LITEASY_MODEL_SOURCE_KEY_SECRET/);
   const config = loadCloudConfig(validEnv({ ...configured, LITEASY_MODEL_SOURCE_KEY_SECRET: "dedicated-test-source-secret" }));
-  assert.equal(config.models.globalDailyTokens, 10_000_000);
+  assert.equal(config.models.meteringEnabled, true);
   assert.equal(config.models.trustGatewayIp, false);
   assert.equal(config.models.providers.openai.baseUrl, "https://models.example/openai/v1");
   const deployment = publicCloudConfig(config);
@@ -134,7 +134,7 @@ test("enables metered cloud models with a deployment-configured OpenAI-compatibl
   }
 });
 
-test("requires an HTTPS model provider and source secret when the platform budget is positive", () => {
+test("requires an HTTPS model provider and source secret when metering is enabled", () => {
   const budget = { LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT: "10000000" };
   assert.throws(() => loadCloudConfig(validEnv(budget)), /LITEASY_MODEL_OPENAI_BASE_URL is required/);
   const configured = {

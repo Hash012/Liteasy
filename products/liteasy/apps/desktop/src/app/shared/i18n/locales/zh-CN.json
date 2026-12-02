@@ -210,6 +210,8 @@
   "settings.section.metadata.description": "查看文献元信息的云端同步状态。",
   "settings.section.annotations.title": "共享批注",
   "settings.section.annotations.description": "设置公开批注的同步服务。",
+  "settings.aiDiagnostics.label": "自动上报 AI 错误诊断",
+  "settings.aiDiagnostics.description": "向 Liteasy 发送与此账号关联的错误码、发生时间、功能、客户端版本及请求编号。提示词、论文内容、自备 API 地址和密钥均不包含在报告中。关闭后清除尚未发送的报告。Liteasy 云端模型仍记录服务端发生的错误。",
   "settings.page.aria": "应用设置",
   "settings.page.title": "设置",
   "settings.page.description": "按任务查找设置；应用界面与文档阅读分别配置。",

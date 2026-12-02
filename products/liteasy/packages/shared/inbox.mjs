@@ -9,6 +9,7 @@ export class InboxError extends Error {
 const subjectPattern = /^[A-Za-z0-9._:-]{1,300}$/;
 const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const unsupportedCharacters = /[\u0000-\u0008\u000B-\u001F\u007F\p{Surrogate}]/u;
+export const inboxStartupReminderLimit = 5;
 export const inboxMaximumJsonBytes = 80 * 1024;
 
 function object(input, keys) {
@@ -36,7 +37,8 @@ function revision(value) {
 }
 
 export function noticeDraft(input) {
-  object(input, ["audience", "body", "expectedRevision", "expiresAt", "id", "recipients", "tag", "title"]);
+  object(input, ["audience", "body", "expectedRevision", "expiresAt", "id", "recipients", "showOnStartup", "tag", "title"]);
+  if ("showOnStartup" in input && typeof input.showOnStartup !== "boolean") throw new InboxError("inbox_input_invalid");
   const { audience, expiresAt, recipients } = input;
   if (!Array.isArray(recipients) || recipients.length > 100 ||
       recipients.some((value) => typeof value !== "string" || !subjectPattern.test(value)) ||
@@ -47,7 +49,7 @@ export function noticeDraft(input) {
       new Date(expiresAt).toISOString() !== expiresAt)) throw new InboxError("inbox_expiry_invalid");
   return {
     audience, body: text(input.body, 8000, { multiline: true }), expectedRevision: revision(input.expectedRevision),
-    expiresAt, id: uuid(input.id), recipients: [...new Set(recipients)].sort(), tag: text(input.tag, 40), title: text(input.title, 120)
+    expiresAt, id: uuid(input.id), ...(input.showOnStartup === undefined ? {} : { showOnStartup: input.showOnStartup }), recipients: [...new Set(recipients)].sort(), tag: text(input.tag, 40), title: text(input.title, 120)
   };
 }
 
@@ -59,6 +61,14 @@ function noticeChange(input) {
 function item(input) {
   object(input, ["id"]);
   return uuid(input.id);
+}
+
+function dismissals(input) {
+  object(input, ["ids"]);
+  if (!Array.isArray(input.ids) || !input.ids.length || input.ids.length > inboxStartupReminderLimit) {
+    throw new InboxError("inbox_input_invalid");
+  }
+  return [...new Set(input.ids.map(uuid))];
 }
 
 function feedback(input) {
@@ -105,11 +115,17 @@ export function inboxNoticeView(row) {
   };
 }
 
+export function inboxStartupReminderView(row) {
+  const preview = Array.from(row.body);
+  const shortened = preview.length > 240 ? `${preview.slice(0, 240).join("")}…` : row.body;
+  return { ...inboxNoticeView(row), body: shortened, expiresAt: timestamp(row.expires_at) };
+}
+
 export function adminNoticeView(row, recipients) {
   return {
     ...inboxNoticeView(row), audience: row.audience, createdAt: timestamp(row.created_at),
     expiresAt: timestamp(row.expires_at), recipients, revision: row.revision,
-    revokedAt: timestamp(row.revoked_at), status: row.status
+    revokedAt: timestamp(row.revoked_at), showOnStartup: Boolean(row.show_on_startup), status: row.status
   };
 }
 
@@ -122,9 +138,10 @@ export function inboxFeedbackView(row, admin = false) {
 }
 
 const userRoutes = new Map([
-  ["GET /v1/inbox/summary", { run: (repo, subject) => repo.summary(subject) }],
+  ["GET /v1/inbox/summary", { run: (repo, subject, url) => repo.summary(subject, url.searchParams.get("startup") === "1") }],
   ["GET /v1/inbox/notices", { run: (repo, subject, url) => repo.notices(subject, paging(url)) }],
   ["POST /v1/inbox/notices/read", { parse: item, run: (repo, subject, id) => repo.markRead(subject, id) }],
+  ["POST /v1/inbox/notices/dismiss", { parse: dismissals, run: (repo, subject, ids) => repo.dismissReminders(subject, ids) }],
   ["GET /v1/inbox/feedback", { run: (repo, subject, url) => repo.feedback(subject, paging(url)) }],
   ["POST /v1/inbox/feedback", { parse: feedback, run: (repo, subject, input) => repo.submitFeedback(subject, input) }]
 ]);

@@ -10,6 +10,21 @@
 	}
 }
 
+(directory_access_log) {
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete q
+					delete email
+				}
+			}
+		}
+	}
+}
+
 (static_security) {
 	encode zstd gzip
 	header {
@@ -61,14 +76,14 @@
 }
 
 {$API_HOST} {
-	import access_log
+	import directory_access_log
 	reverse_proxy liteasy-api:8787 {
 		header_up X-Liteasy-Client-IP {remote_host}
 	}
 }
 
 {$AUTH_HOST} {
-	import access_log
+	import directory_access_log
 
 	@external_admin {
 		path /admin /admin/*
@@ -79,7 +94,7 @@
 }
 
 {$IDENTITY_HOST} {
-	import access_log
+	import directory_access_log
 
 	@external_request {
 		not remote_ip private_ranges

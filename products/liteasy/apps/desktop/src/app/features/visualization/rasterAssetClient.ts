@@ -1,3 +1,4 @@
+import { AiDiagnosticError } from "../ai-diagnostics/aiDiagnostics";
 import { accountAuthenticatedFetch } from "../account/accountAuthenticatedFetch";
 export type RasterAssetBytes = {
   bytes: Uint8Array;
@@ -35,7 +36,11 @@ export const loadConfiguredRasterAsset: RasterAssetLoader = async (assetRef, sig
       signal
     }
   );
-  if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? "raster_asset_unauthorized" : "raster_asset_unavailable");
+  if (!response.ok) {
+    const denied = response.status === 401 || response.status === 403;
+    throw new AiDiagnosticError(denied ? "raster_asset_unauthorized" : "raster_asset_unavailable",
+      denied ? "desktop_auth" : "visualization_asset_unavailable", response.status);
+  }
   const mimeType = response.headers.get("content-type")?.split(";", 1)[0];
   if (mimeType !== "image/png") throw new Error("raster_mime_invalid");
   const bytes = new Uint8Array(await response.arrayBuffer());

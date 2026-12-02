@@ -1381,6 +1381,46 @@ test("serves desktop model policy and protects control-plane administration", as
   assert.match(sourceMutation.saveRetrievalSource.traceId, /^trace_/);
 });
 
+test("routes support grant listings and requires fresh admin MFA to inspect a scoped PDF", async () => {
+  const instance = runtime();
+  const config = internalConfig();
+  config.identity.adminClientId = "admin-client";
+  instance.identityVerifier.verifyAuthorizationHeader = async (header, audience, clientId) => {
+    assert.equal(audience, "liteasy-admin");
+    assert.equal(clientId, "admin-client");
+    const stale = header === "Bearer stale";
+    return { audience, subject: "admin_1", authenticationMethods: ["mfa"], authTime: Date.now() / 1000 - (stale ? 3600 : 0) };
+  };
+  instance.platformAdminRepository.listSupportGrants = async (principal, params) => {
+    assert.equal(principal.subjectId, "admin_1");
+    assert.equal(params.get("mine"), "true");
+    return { grants: [], next: null };
+  };
+  const inspect = { documentId: "doc_1", scopeId: "org_1", scopeType: "organization" };
+  let calls = 0;
+  instance.platformAdminRepository.inspectSupportDocument = async (principal, input, libraryRepository) => {
+    calls += 1;
+    assert.equal(principal.subjectId, "admin_1");
+    assert.deepEqual(input, inspect);
+    assert.equal(libraryRepository, instance.libraryRepository);
+    return { document: { documentId: input.documentId, fileName: "sample.pdf" } };
+  };
+  const handler = createCloudRequestHandler(instance, config);
+  const list = response();
+  await handler(request("GET", "/v1/admin/support-access?mine=true", undefined, "Bearer stale"), list);
+  assert.equal(list.status, 200);
+  const rejected = response();
+  const inspectPath = "/v1/admin/support/documents/inspect";
+  await handler(request("POST", inspectPath, inspect, "Bearer stale"), rejected);
+  assert.equal(rejected.status, 403);
+  assert.equal(calls, 0);
+  const accepted = response();
+  await handler(request("POST", inspectPath, inspect, "Bearer fresh"), accepted);
+  assert.equal(accepted.status, 200);
+  assert.equal(calls, 1);
+  assert.deepEqual(jsonBody(accepted), { document: { documentId: "doc_1", fileName: "sample.pdf" } });
+});
+
 test("streams a scope-bound support document and records the grant in admin audit", async () => {
   const instance = runtime();
   const handler = createCloudRequestHandler(instance, {
@@ -2040,4 +2080,91 @@ test("rejects organization literature writes from a member before repository acc
   assert.equal(result.status, 403);
   assert.equal(jsonBody(result).code, "organization_manage_forbidden");
   assert.equal(instance.calls.some((item) => item.libraryEntryUpdate), false);
+});
+
+test("AI diagnostics retain pre-stream and post-200 model failures while preserving the HTTP response", async () => {
+  const instance = runtime();
+  const records = [];
+  instance.aiDiagnosticsRepository = { record: async (subject, origin, events) => records.push({ subject, origin, event: events[0] }) };
+  instance.identityVerifier.verifyAuthorizationHeader = async () => ({ subject: "reader", emailVerified: true });
+  instance.modelProxyService = {
+    async generate() { throw new ModelProxyError("model_platform_quota_exhausted", 429); },
+    async *generateStream(body) {
+      if (body.prompt === "pre-stream") throw new ModelProxyError("model_provider_timeout", 504);
+      yield "preview";
+      throw new ModelProxyError("model_provider_response_invalid", 502);
+    }
+  };
+  const handler = createCloudRequestHandler(instance, internalConfig());
+  for (const [stream, prompt, status, code] of [
+    [false, "demo-secret", 429, "model_platform_quota_exhausted"],
+    [true, "pre-stream", 504, "model_provider_timeout"],
+    [true, "mid-stream", 200, "model_provider_response_invalid"]
+  ]) {
+    const call = request("POST", stream ? "/v1/model/generate-stream" : "/v1/model/generate", { prompt });
+    call.headers["x-liteasy-ai-context"] = `thin_reading;${randomUUID()};0.1.64;;0`;
+    const reply = response();
+    await handler(call, reply);
+    await new Promise(setImmediate);
+    assert.equal(reply.status, status);
+    const frame = status === 200 ? JSON.parse(reply.body.toString().trim().split("\n").at(-1)) : jsonBody(reply);
+    assert.equal(frame.code, code);
+    const { subject, origin, event } = records.at(-1);
+    assert.equal(subject, "reader");
+    assert.equal(origin, "server");
+    assert.equal(event.trace_id, frame.traceId);
+    assert.equal(event.attempt_id, call.headers["x-idempotency-key"]);
+    assert.equal(event.feature, "thin_reading");
+    assert.equal(event.client_version, "0.1.64");
+    assert.equal(event.code, code);
+    assert.equal(event.http_status, status);
+    assert(!JSON.stringify(event).includes(prompt));
+  }
+  assert.equal(records.length, 3);
+});
+
+test("AI diagnostic uploads bind the account token and queries require the admin audience and active platform role", async () => {
+  const instance = runtime();
+  const config = internalConfig();
+  config.identity = { ...config.identity, desktopClientId: "desktop-client", adminClientId: "admin-client" };
+  instance.identityVerifier.verifyAuthorizationHeader = async (header, audience, clientId) => {
+    const subject = header.split(" ")[1];
+    assert.equal(clientId, audience === "liteasy-admin" ? "admin-client" : "desktop-client");
+    if ((subject === "desktop") !== (audience === "liteasy-desktop")) throw new IdentityError("access_token_audience_mismatch", 403);
+    return { subject, audience };
+  };
+  instance.platformAdminRepository.principal = async ({ subject }) => ({
+    subjectId: subject, roles: subject === "operator" ? ["platform_admin"] : ["developer_diagnostics"]
+  });
+  const records = [];
+  instance.aiDiagnosticsRepository = {
+    record: async (...args) => records.push(args),
+    query: async (input) => ({ subject: input.subjectId, view: input.view })
+  };
+  const handler = createCloudRequestHandler(instance, config);
+  async function send(subject, path, body) {
+    const reply = response();
+    await handler(request("POST", path, body, `Bearer ${subject}`), reply);
+    return { status: reply.status, body: jsonBody(reply) };
+  }
+  const upload = "/v1/account/diagnostics/ai";
+  const query = "/v1/admin/diagnostics/ai/query";
+  const event = {
+    id: randomUUID(), attemptId: randomUUID(), operationId: randomUUID(), outcome: "failed", feature: "quick_ask",
+    mode: "direct", phase: "provider", code: "direct_limit", httpStatus: 429, occurredAt: new Date().toISOString(), version: "0.1.64"
+  };
+  const privateEvent = { ...event, id: randomUUID(), apiKey: "api-secret", subjectId: "other" };
+  assert.equal((await send("operator", upload, { schemaVersion: 1, events: [event] })).status, 403);
+  assert.deepEqual(await send("desktop", upload, { schemaVersion: 1, events: [event, privateEvent] }),
+    { status: 200, body: { acknowledged: [event.id, privateEvent.id] } });
+  assert.equal(records.length, 1);
+  assert.equal(records[0][0], "desktop");
+  assert.equal(records[0][2].length, 1);
+  assert.equal(records[0][2][0].code, "direct_limit");
+  assert(!JSON.stringify(records).includes("api-secret"));
+  assert.equal((await send("desktop", query, { view: "details" })).status, 403);
+  assert.equal((await send("limited", query, { view: "details" })).status, 403);
+  assert.equal((await send("operator", query, { view: "details", traceId: "unstructured" })).status, 400);
+  assert.deepEqual(await send("operator", query, { view: "details", subjectId: "desktop" }),
+    { status: 200, body: { subject: "desktop", view: "details" } });
 });

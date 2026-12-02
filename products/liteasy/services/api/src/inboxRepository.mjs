@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { adminNoticeView, InboxError, inboxFeedbackView, inboxNoticeView, inboxPage } from "../../../packages/shared/inbox.mjs";
+import { adminNoticeView, InboxError, inboxFeedbackView, inboxNoticeView, inboxPage, inboxStartupReminderLimit, inboxStartupReminderView } from "../../../packages/shared/inbox.mjs";
 import { withAccountWriteTransaction } from "./accountDeletionFence.mjs";
 import { withPostgresTransaction } from "./postgres.mjs";
 
@@ -7,6 +7,26 @@ const visible = `notice.status = 'published' AND (notice.expires_at IS NULL OR n
   AND (notice.audience = 'all' OR EXISTS (
     SELECT 1 FROM inbox_notice_recipients recipient WHERE recipient.notice_id = notice.notice_id AND recipient.subject_id = $1
   ))`;
+
+export async function publishCloudModelQuotaNotice(client, { subject, day, expiresAt, previousLimitTokens, limitTokens }) {
+  // Keep earlier adjustments in the inbox while only the latest can prompt at startup.
+  await client.query(`
+    UPDATE inbox_notices notice SET show_on_startup = false
+    FROM inbox_notice_recipients recipient
+    WHERE recipient.notice_id = notice.notice_id AND recipient.subject_id = $1
+      AND notice.source = 'cloud_model_quota' AND notice.show_on_startup AND notice.expires_at = $2
+  `, [subject, expiresAt]);
+  const id = randomUUID();
+  const format = new Intl.NumberFormat("zh-CN");
+  const body = `你在 ${day}（北京时间）的云模型使用额度已从 ${format.format(previousLimitTokens)} 调整为 ${format.format(limitTokens)} Token。本次调整于北京时间次日 00:00 到期。`;
+  await client.query(`
+    INSERT INTO inbox_notices(notice_id, title, tag, body, audience, status, expires_at,
+      published_at, published_sequence, show_on_startup, source)
+    VALUES ($1, '当日额度已调整', '额度调整', $2, 'selected', 'published', $3,
+      clock_timestamp(), nextval('inbox_publication_sequence'), true, 'cloud_model_quota')
+  `, [id, body, expiresAt]);
+  await client.query("INSERT INTO inbox_notice_recipients(notice_id, subject_id) VALUES ($1, $2)", [id, subject]);
+}
 
 async function audit(client, actor, action, resourceType, id, detail = {}) {
   await client.query(`
@@ -34,14 +54,37 @@ export class PostgresInboxRepository {
     this.pool = pool;
   }
 
-  async summary(subject) {
+  async summary(subject, startup = false) {
     const { rows: [row] } = await this.pool.query(`
       SELECT count(*) AS unread FROM inbox_notices notice
       WHERE ${visible} AND NOT EXISTS (
         SELECT 1 FROM inbox_notice_reads receipt WHERE receipt.notice_id = notice.notice_id AND receipt.subject_id = $1
       )
     `, [subject]);
-    return { unreadCount: Number(row.unread) };
+    const result = { unreadCount: Number(row.unread) };
+    if (!startup) return result;
+    const { rows } = await this.pool.query(`
+      SELECT notice.* FROM inbox_notices notice
+      WHERE notice.show_on_startup AND ${visible} AND NOT EXISTS (
+        SELECT 1 FROM inbox_notice_reads WHERE notice_id = notice.notice_id AND subject_id = $1
+      ) AND NOT EXISTS (
+        SELECT 1 FROM inbox_notice_dismissals WHERE notice_id = notice.notice_id AND subject_id = $1
+      )
+      ORDER BY notice.published_sequence DESC LIMIT $2
+    `, [subject, inboxStartupReminderLimit]);
+    return { ...result, startupReminders: rows.map(inboxStartupReminderView) };
+  }
+
+  async dismissReminders(subject, ids) {
+    return withAccountWriteTransaction(this.pool, subject, async (client) => {
+      await client.query(`
+        INSERT INTO inbox_notice_dismissals(notice_id, subject_id)
+        SELECT notice.notice_id, $1 FROM inbox_notices notice
+        WHERE notice.notice_id = ANY($2::uuid[]) AND notice.show_on_startup AND ${visible}
+        ON CONFLICT DO NOTHING
+      `, [subject, ids]);
+      return { dismissed: true };
+    });
   }
 
   async notices(subject, { after }) {
@@ -74,30 +117,31 @@ export class PostgresInboxRepository {
       SELECT notice.*, ARRAY(
         SELECT subject_id FROM inbox_notice_recipients WHERE notice_id = notice.notice_id ORDER BY subject_id
       ) AS recipients FROM inbox_notices notice
-      WHERE ($1::bigint IS NULL OR sequence < $1) ORDER BY sequence DESC LIMIT 21
+      WHERE source = 'admin' AND ($1::bigint IS NULL OR sequence < $1) ORDER BY sequence DESC LIMIT 21
     `, [after]);
     return inboxPage(rows, (row) => adminNoticeView(row, row.recipients));
   }
 
   async saveDraft(actor, input) {
     requireFutureExpiry(input.expiresAt);
-    const { id, title, tag, body, audience, expiresAt } = input;
+    const { id, title, tag, body, audience, expiresAt, showOnStartup = false } = input;
     return withAccountWriteTransaction(this.pool, [actor.subjectId, ...input.recipients], async (client) => {
       const { rows: [current] } = await client.query("SELECT * FROM inbox_notices WHERE notice_id = $1 FOR UPDATE", [id]);
+      if (current && current.source !== "admin") throw new InboxError("inbox_not_found", 404);
       if (current?.status === "draft" && current.revision === input.expectedRevision + 1 &&
           current.title === title && current.tag === tag && current.body === body && current.audience === audience &&
-          (current.expires_at?.toISOString() ?? null) === expiresAt) {
+          current.show_on_startup === showOnStartup && (current.expires_at?.toISOString() ?? null) === expiresAt) {
         const saved = await recipients(client, id);
         if (JSON.stringify(saved) === JSON.stringify(input.recipients)) return { notice: adminNoticeView(current, saved) };
       }
       if (current) requireRevision(current, input);
       else if (input.expectedRevision !== 0) throw new InboxError("inbox_not_found", 404);
-      const params = [id, title, tag, body, audience, expiresAt];
+      const params = [id, title, tag, body, audience, expiresAt, showOnStartup];
       const { rows: [row] } = await client.query(current ? `
-        UPDATE inbox_notices SET title = $2, tag = $3, body = $4, audience = $5, expires_at = $6, revision = revision + 1
+        UPDATE inbox_notices SET title = $2, tag = $3, body = $4, audience = $5, expires_at = $6, show_on_startup = $7, revision = revision + 1
         WHERE notice_id = $1 RETURNING *
       ` : `
-        INSERT INTO inbox_notices(notice_id, title, tag, body, audience, expires_at) VALUES ($1,$2,$3,$4,$5,$6)
+        INSERT INTO inbox_notices(notice_id, title, tag, body, audience, expires_at, show_on_startup) VALUES ($1,$2,$3,$4,$5,$6,$7)
         ON CONFLICT DO NOTHING RETURNING *
       `, params);
       if (!row) throw new InboxError("inbox_version_conflict", 409);
@@ -115,7 +159,7 @@ export class PostgresInboxRepository {
     const status = publish ? "published" : "revoked";
     return withPostgresTransaction(this.pool, async (client) => {
       const { rows: [current] } = await client.query("SELECT * FROM inbox_notices WHERE notice_id = $1 FOR UPDATE", [input.id]);
-      if (!current) throw new InboxError("inbox_not_found", 404);
+      if (!current || current.source !== "admin") throw new InboxError("inbox_not_found", 404);
       const selected = await recipients(client, input.id);
       if (current.status === status && current.revision === input.expectedRevision + 1) return { notice: adminNoticeView(current, selected) };
       requireRevision(current, input, publish ? "draft" : "published");
@@ -130,7 +174,7 @@ export class PostgresInboxRepository {
         UPDATE inbox_notices SET status = 'revoked', revoked_at = now(), revision = revision + 1 WHERE notice_id = $1 RETURNING *
       `, [input.id]);
       await audit(client, actor, publish ? "inbox_notice_published" : "inbox_notice_revoked", "inbox_notice", input.id, {
-        audience: current.audience, ...(current.audience === "selected" ? { recipientCount: selected.length } : {})
+        audience: current.audience, showOnStartup: current.show_on_startup, ...(current.audience === "selected" ? { recipientCount: selected.length } : {})
       });
       return { notice: adminNoticeView(row, selected) };
     }, { isolation: "READ COMMITTED" });

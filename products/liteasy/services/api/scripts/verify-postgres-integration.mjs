@@ -1,3 +1,4 @@
+import { verifyAiDiagnostics } from "./verify-ai-diagnostics.mjs";
 import { verifyOrganizationActivity } from "./verify-organization-activity.mjs";
 import assert from "node:assert/strict";
 import pg from "pg";
@@ -17,6 +18,125 @@ import { validatePostgresIntegrationDatabases } from "./postgresIntegrationGuard
 import { verifyOrganizationLifecycleConcurrency } from "./organizationLifecycleConcurrency.mjs";
 import { verifyAccountDeletionConcurrency } from "./accountDeletionConcurrency.mjs";
 import { MarketingWaitlistService } from "../src/marketingWaitlist.mjs";
+
+import { PostgresVisualizationRepository } from "../src/visualizationRepository.mjs";
+import { VisualizationService } from "../src/visualizationService.mjs";
+import { canonicalVisualizationArtifact } from "../src/visualizationArtifactTestFixture.mjs";
+
+async function verifyVisualizationDashboard(pool) {
+  const repository = new PostgresVisualizationRepository(pool, { now: () => new Date("2026-08-11T01:00:00Z") });
+  const service = new VisualizationService({
+    repository, gateway: {}, authorizeDocument: async () => ({ allowed: false }),
+    validateArtifact: async () => ({ outcome: "pass" }),
+    dashboardSample: { subjectId: "viz_dashboard_sample", requests: ["success", "missing"] }
+  });
+  const principal = { subjectId: "admin", roles: ["platform_admin"] };
+  const query = { from: "2026-08-10", to: "2026-08-12" };
+  await pool.query(`
+    INSERT INTO visualization_generation_requests(subject_id, request_id, artifact_id, artifact_revision,
+      node_id, request_hash, intent_hash, requested_artifact_count, state, terminal_reason,
+      result_artifact_ids, trace_id, created_at, updated_at)
+    SELECT 'viz_dashboard_user', 'failure-' || id, 'source', 1, 'node', repeat('a', 64),
+      repeat('b', 64), 1, 'failed', 'provider_failed', '[]'::jsonb, 'trace_failed',
+      '2026-08-10T16:00:00Z'::timestamptz + id * interval '1 microsecond', '2026-08-11T00:00:00Z'
+    FROM generate_series(1, 27) id
+  `);
+  await pool.query(`
+    INSERT INTO visualization_generation_requests(subject_id, request_id, artifact_id, artifact_revision,
+      node_id, request_hash, intent_hash, requested_artifact_count, state, result_artifact_ids, trace_id, created_at, updated_at)
+    VALUES ('viz_dashboard_sample', 'success', 'source', 1, 'node', repeat('a', 64), repeat('b', 64),
+      1, 'succeeded', '["artifact_1"]'::jsonb, 'trace_success', '2026-08-10T15:59:59Z', '2026-08-10T16:01:00Z')
+  `);
+  const artifact = canonicalVisualizationArtifact();
+  await pool.query(`
+    INSERT INTO visualization_artifacts(subject_id, artifact_id, document_id, modality, state, spec_hash, evidence_hash, body, validation, created_at)
+    VALUES ('viz_dashboard_sample', 'artifact_1', 'document', 'semantic_graph', 'ready', repeat('a', 64), repeat('b', 64),
+      $1::jsonb, '{"outcome":"pass"}'::jsonb, '2026-08-10T16:01:00Z'),
+      ('viz_dashboard_user', 'artifact_1', 'different_doc', 'semantic_graph', 'hidden', repeat('a',64), repeat('b',64),
+      '{"private":"hidden"}'::jsonb, '{}'::jsonb, '2026-08-10T16:01:00Z')
+  `, [JSON.stringify(artifact)]);
+  await pool.query(`
+    INSERT INTO visualization_provider_configs(route_id, provider_id, endpoint, model, secret_ref, operations, modalities, region, enabled, updated_by)
+    VALUES ('viz_dash_active', 'viz-provider', 'https://provider.example', 'model', 'viz-secret:test', '["structured_generation"]',
+      '["semantic_graph"]', 'test', true, 'admin'),
+      ('viz_dash_idle', 'viz-provider', 'https://provider.example', 'model', 'viz-secret:test', '["structured_generation"]',
+      '["semantic_graph"]', 'test', false, 'admin')
+  `);
+  await pool.query(`
+    INSERT INTO visualization_provider_invocations(invocation_id, reservation_id, subject_id, route_id, route_revision,
+      idempotency_key, provider_request_id, operation, state, error_code, started_at, completed_at)
+    VALUES ('viz_dash_call_1', 'reserve1', 'viz_dashboard_sample', 'viz_dash_active', 1, 'call-idempotency-1', 'provider-call-1',
+      'structured_generation','succeeded', NULL, '2026-08-10T15:59:59Z', '2026-08-10T16:00:00Z'),
+      ('viz_dash_call_2', 'reserve1', 'viz_dashboard_sample', 'viz_dash_active', 1, 'call-idempotency-2', 'provider-call-2',
+      'structured_generation','timed_out', 'visualization_provider_timeout', '2026-08-10T15:59:59Z', '2026-08-10T16:00:02Z')
+  `);
+  await pool.query(`
+    INSERT INTO visualization_provider_cost_ledger(cost_event_id, invocation_id, route_id, provider_id, provider_request_id, amount, currency, reason_code)
+    VALUES ('viz_dash_cost', 'viz_dash_call_1', 'viz_dash_active', 'viz-provider', 'provider-call-1', 0.25, 'USD', 'provider_succeeded')
+  `);
+  await pool.query(`
+    INSERT INTO visualization_quota_reservations(reservation_id, reservation_group_id, subject_id, idempotency_key, modality,
+      route_id, route_revision, policy_revision, reserved_units, settled_units, state, expires_at, created_at, updated_at)
+    VALUES ('viz_dashboard_res', 'viz_dashboard_res', 'viz_dashboard_sample', 'viz_dashboard_res', 'semantic_graph',
+      'viz_dash_active', 1, 1, 4, 4, 'settled', '2026-08-11T00:00:00Z', '2026-08-10T15:59:59Z', '2026-08-10T16:01:00Z')
+  `);
+  const dashboard = await service.dashboard(principal, query);
+  assert.deepEqual(dashboard.days.map(({ day, succeeded, failed }) => [day, succeeded, failed]), [
+    ["2026-08-10", 1, 0], ["2026-08-11", 0, 27], ["2026-08-12", 0, 0]
+  ]);
+  const active = dashboard.routes.find((row) => row.routeId === "viz_dash_active");
+  assert.deepEqual([active.total, active.timedOut, active.samples, active.p50Ms, active.p95Ms], [2, 1, 2, 2000, 2900]);
+  assert.equal(dashboard.routes.find((row) => row.routeId === "viz_dash_idle").total, 0);
+  assert.deepEqual(dashboard.coverage, { total: 2, recorded: 1 });
+  assert.deepEqual(dashboard.costs, [{ currency: "USD", amount: "0.25000000" }]);
+  assert.equal(dashboard.usage.settled, "4");
+  const failed = { ...query, kind: "requests", state: "failed", traceId: "trace_failed" };
+  const first = await service.dashboardDetails(principal, failed);
+  assert.equal(first.items.length, 25);
+  const second = await service.dashboardDetails(principal, { ...failed, cursor: first.next });
+  assert.equal(second.items.length, 2);
+  assert.equal(new Set([...first.items, ...second.items].map((row) => row.id)).size, 27);
+  const calls = await service.dashboardDetails(principal, {
+    ...query, kind: "calls", routeId: "viz_dash_active", operation: "structured_generation", state: "timed_out"
+  });
+  assert.equal(calls.items[0].reason, "visualization_provider_timeout");
+  const artifacts = await service.dashboardDetails(principal, { ...query, kind: "artifacts" });
+  const ready = artifacts.items.find((row) => row.state === "ready");
+  assert.equal(ready.requestId, "success");
+  assert.equal(ready.checks[0].id, "artifact-schema");
+  assert.equal("spec" in ready, false);
+  assert.equal(artifacts.items.find((row) => row.state === "hidden").requestId, null);
+  const samples = await service.dashboardSamples(principal);
+  assert.equal(samples.requests[0].artifacts[0].spec.subtype, "flowchart");
+  assert.equal(samples.requests[1].state, "missing");
+  await pool.query(`
+    INSERT INTO visualization_quota_policies(subject_id, daily_units, monthly_units, max_concurrency, timezone, updated_by, reason)
+    VALUES ('viz_dashboard_sample', 20, 40, 2, 'Asia/Shanghai', 'admin', 'Verify quota grouping and rollover')
+  `);
+  await pool.query(`
+    INSERT INTO visualization_quota_reservations(reservation_id, reservation_group_id, subject_id, idempotency_key, modality,
+      route_id, route_revision, policy_revision, reserved_units, state, expires_at, created_at)
+    VALUES ('viz_dashboard_active', 'viz_dashboard_active', 'viz_dashboard_sample', 'viz_dashboard_active', 'semantic_graph',
+      'viz_dash_active', 1, 1, 2, 'reserved', '2026-08-11T02:00:00Z', '2026-08-11T00:00:00Z'),
+      ('viz_dashboard_aux', 'viz_dashboard_active', 'viz_dashboard_sample', 'viz_dashboard_aux', 'semantic_graph',
+      'viz_dash_active', 1, 1, 1, 'reserved', '2026-08-11T02:00:00Z', '2026-08-11T00:00:00Z'),
+      ('viz_dashboard_stale', 'viz_dashboard_stale', 'viz_dashboard_sample', 'viz_dashboard_stale', 'semantic_graph',
+      'viz_dash_active', 1, 1, 5, 'reserved', '2026-08-11T00:00:00Z', '2026-08-10T20:00:00Z')
+  `);
+  await pool.query(`
+    INSERT INTO visualization_usage_ledger(event_id, subject_id, reservation_id, idempotency_key, event_type, units_delta, trace_id)
+    SELECT reservation_id, subject_id, reservation_id, reservation_id, 'reserved', reserved_units, 'trace_reservation'
+    FROM visualization_quota_reservations WHERE subject_id = 'viz_dashboard_sample'
+  `);
+  const { quota } = await service.dashboardAccountQuota(principal, { subjectId: "viz_dashboard_sample" });
+  assert.deepEqual(quota, {
+    timezone: "Asia/Shanghai", dailyUsed: 3, monthlyUsed: 7, dailyLimit: 20, monthlyLimit: 40,
+    activeGroups: 1, maxConcurrency: 2
+  });
+  await assert.rejects(service.dashboard({ ...principal, roles: [] }, query), /platform_admin_required/);
+  await assert.rejects(service.dashboard(principal, { ...query, from: "2026-02-30" }), /visualization_dashboard_date_invalid/);
+  await assert.rejects(service.dashboard(principal, { ...query, from: "2026-01-01" }), /visualization_dashboard_range_invalid/);
+}
 
 const connectionString = process.env.LITEASY_TEST_DATABASE_URL;
 if (!connectionString) throw new Error("LITEASY_TEST_DATABASE_URL is required");
@@ -62,7 +182,11 @@ try {
     "028_device_control.sql",
     "029_marketing_waitlist.sql",
     "030_cloud_model_usage.sql",
-    "031_inbox.sql"
+    "031_inbox.sql",
+    "032_inbox_startup_reminders.sql",
+    "033_cloud_model_platform_quota.sql",
+    "034_visualization_dashboard.sql",
+    "035_ai_diagnostics.sql"
   ]);
   await assert.rejects(
     () => pool.query("CREATE TABLE app_role_must_not_create(id text)"),
@@ -894,8 +1018,21 @@ try {
     /storage_object_reference_status_invalid/
   );
 
+  const directoryAccounts = Array.from({ length: 55 }, (_, index) => ({
+    subjectId: `directory_reader_${index}`, email: `reader-${index}@example.test`, emailVerified: true,
+    enabled: true, nickname: null
+  }));
+  directoryAccounts.push(...["platform_admin_1", "platform_admin_2"].map((subjectId) => ({
+    subjectId, email: `${subjectId}@example.test`, emailVerified: true, enabled: true, nickname: null
+  })));
   const platformAdminRepository = new PostgresPlatformAdminRepository(pool, {
-    environment: "production"
+    environment: "production",
+    identityDirectory: {
+      getAccount: async (id) => directoryAccounts.find((account) => account.subjectId === id) ?? null,
+      listAccounts: async ({ email, exact, first, max }) => directoryAccounts
+        .filter((account) => exact ? account.email === email : account.email.includes(email))
+        .slice(first, first + max)
+    }
   });
   const bootstrapped = await platformAdminRepository.bootstrap("platform_admin_1", {
     reason: "Initial production platform administrator",
@@ -912,6 +1049,25 @@ try {
     traceId: "trace_admin_activate"
   });
   assert.deepEqual(adminPrincipal.roles, ["platform_admin"]);
+  const firstPage = await platformAdminRepository.listDirectoryAccounts(adminPrincipal, new URLSearchParams());
+  assert.equal(firstPage.accounts.length, 25);
+  assert.equal(firstPage.accounts[0].email, "reader-0@example.test");
+  assert.deepEqual(firstPage.accounts[0].grants, []);
+  const secondPage = await platformAdminRepository.listDirectoryAccounts(adminPrincipal, new URLSearchParams({ offset: firstPage.next }));
+  assert.equal(secondPage.accounts[0].subjectId, "directory_reader_25");
+  const filtered = await platformAdminRepository.listDirectoryAccounts(adminPrincipal, new URLSearchParams({ role: "platform_admin" }));
+  assert.deepEqual(filtered.accounts.map((account) => account.subjectId), [adminPrincipal.subjectId]);
+  const publisher = { roles: ["notification_publisher"] };
+  await assert.rejects(platformAdminRepository.listDirectoryAccounts(publisher, new URLSearchParams()), /platform_admin_required/);
+  const recipient = await platformAdminRepository.listDirectoryAccounts(publisher,
+    new URLSearchParams({ q: "reader-0@example.test" }), { recipients: true });
+  assert.equal(recipient.accounts[0].subjectId, "directory_reader_0");
+  assert.equal("grants" in recipient.accounts[0], false);
+  await assert.rejects(platformAdminRepository.grantRole(adminPrincipal, {
+    idempotencyKey: "directory-missing-subject", reason: "Missing directory target", role: "feedback_operator",
+    traceId: "trace_missing_subject", subjectId: "directory_missing"
+  }), /identity_subject_not_found/);
+
   const quotaInput = {
     expectedRevision: 0,
     idempotencyKey: "set-user-quota-0001",
@@ -921,6 +1077,14 @@ try {
     scopeType: "user",
     traceId: "trace_admin_quota"
   };
+  await assert.rejects(platformAdminRepository.setQuota(adminPrincipal, {
+    ...quotaInput, scopeId: "directory_missing", idempotencyKey: "storage-quota-missing-account"
+  }), /quota_scope_not_found/);
+  directoryAccounts.push({
+    subjectId: "user_1", email: "user-1@example.test", emailVerified: true, enabled: true, nickname: null
+  });
+  const organizationSearch = await platformAdminRepository.searchOrganizations(adminPrincipal, new URLSearchParams({ q: "org_2" }));
+  assert.equal(organizationSearch.organizations[0].organizationId, "org_2");
   const updatedQuota = await platformAdminRepository.setQuota(adminPrincipal, quotaInput);
   assert.equal(updatedQuota.quota.limitBytes, 2097152);
   assert.equal(updatedQuota.quota.revision, 1);
@@ -942,6 +1106,13 @@ try {
     scopeId: "org_missing",
     scopeType: "organization"
   }), /quota_scope_not_found/);
+  const competingWrites = await Promise.allSettled([0, 1].map((index) => platformAdminRepository.setQuota(adminPrincipal, {
+    ...quotaInput, scopeId: "directory_reader_1", idempotencyKey: `storage-quota-concurrent-${index}`,
+    limitBytes: 0
+  })));
+  const firstQuota = competingWrites.find((result) => result.status === "fulfilled");
+  assert.equal(firstQuota?.value.quota.limitBytes, 0);
+  assert.match(competingWrites.find((result) => result.status === "rejected")?.reason.message ?? "", /quota_revision_conflict/);
   const organizationQuota = await platformAdminRepository.setQuota(adminPrincipal, {
     expectedRevision: 0,
     idempotencyKey: "set-organization-quota-0001",
@@ -1183,6 +1354,58 @@ try {
     subjectId: "platform_admin_2",
     traceId: "trace_admin_grant"
   });
+  const additionalRole = await platformAdminRepository.grantRole(adminPrincipal, {
+    idempotencyKey: "grant-secondary-role-0001",
+    reason: "Assign feedback coverage",
+    role: "feedback_operator",
+    subjectId: "platform_admin_2",
+    traceId: "trace_admin_grant_feedback"
+  });
+  directoryAccounts.find((account) => account.subjectId === "platform_admin_2").email = "new-admin@example.test";
+  const renamed = await platformAdminRepository.listDirectoryAccounts(adminPrincipal, new URLSearchParams({ q: "new-admin@example.test" }));
+  assert.equal(renamed.accounts[0].subjectId, "platform_admin_2");
+  assert.deepEqual(renamed.accounts[0].grants.map((grant) => grant.role), ["feedback_operator", "platform_admin"]);
+  const rest = directoryAccounts.find((account) => account.subjectId === "platform_admin_2");
+  rest.enabled = false;
+  await assert.rejects(platformAdminRepository.revokeRole(adminPrincipal, {
+    grantId: bootstrapped.grant.grantId, idempotencyKey: "directory-disabled-admin",
+    reason: "Disabled backup administrators cannot log in", traceId: "trace_admin_disabled_backup"
+  }), /last_platform_admin_required/);
+  rest.enabled = true;
+  let enteredStatusChange;
+  const enteredStatus = new Promise((resolve) => { enteredStatusChange = resolve; });
+  let unblockStatusChange;
+  const unblockStatus = new Promise((resolve) => { unblockStatusChange = resolve; });
+  const inProgress = platformAdminRepository.guardAccountStatus({
+    actorId: adminPrincipal.subjectId, subjectId: rest.subjectId, status: "disabled"
+  }, async () => {
+    enteredStatusChange();
+    await unblockStatus;
+    rest.enabled = false;
+  });
+  try {
+    await Promise.race([enteredStatus, inProgress]);
+    await assert.rejects(platformAdminRepository.revokeRole(adminPrincipal, {
+      grantId: bootstrapped.grant.grantId, idempotencyKey: "directory-concurrent-admin",
+      reason: "Administrator update in progress", traceId: "trace_admin_concurrent_backup"
+    }), /platform_admin_change_in_progress/);
+  } finally {
+    unblockStatusChange();
+    await inProgress;
+  }
+  await assert.rejects(platformAdminRepository.revokeRole(adminPrincipal, {
+    grantId: bootstrapped.grant.grantId, idempotencyKey: "directory-concurrent-admin",
+    reason: "Administrator update in progress", traceId: "trace_admin_concurrent_backup"
+  }), /last_platform_admin_required/);
+  rest.enabled = true;
+
+  const inspectInput = { scopeType: "user", scopeId: "user_1", documentId: sourcePdf.documentId };
+  const inspected = await platformAdminRepository.inspectSupportDocument(adminPrincipal, inspectInput, repository);
+  assert.equal(inspected.document.documentId, sourcePdf.documentId);
+  assert.ok(inspected.document.fileName.endsWith(".pdf"));
+  await assert.rejects(platformAdminRepository.inspectSupportDocument(adminPrincipal, {
+    ...inspectInput, scopeId: "user_2"
+  }, repository), /library_document_not_found/);
   const support = await platformAdminRepository.grantSupportAccess(adminPrincipal, {
     documentId: sourcePdf.documentId,
     durationMinutes: 15,
@@ -1192,7 +1415,17 @@ try {
     scopeId: "user_1",
     scopeType: "user",
     traceId: "trace_support_grant"
-  });
+  }, repository);
+  const activeGrants = await platformAdminRepository.listSupportGrants(adminPrincipal, new URLSearchParams({ mine: "true" }));
+  assert.equal(activeGrants.next, null);
+  assert.equal(activeGrants.grants[0].grantId, support.grant.grantId);
+  assert.equal(activeGrants.grants[0].documentName, inspected.document.fileName);
+  assert.equal(activeGrants.grants[0].scopeName, "user-1@example.test");
+  assert.equal(activeGrants.grants[0].granteeEmail, "platform_admin_1@example.test");
+  const othersGrants = await platformAdminRepository.listSupportGrants(
+    { ...adminPrincipal, subjectId: "platform_admin_2" }, new URLSearchParams({ mine: "true" })
+  );
+  assert.deepEqual(othersGrants.grants, []);
   const supportScope = await platformAdminRepository.resolveSupportScope(adminPrincipal, {
     documentId: sourcePdf.documentId,
     grantId: support.grant.grantId
@@ -1204,6 +1437,10 @@ try {
     documentId: copied.entry.documentId,
     grantId: support.grant.grantId
   }), /support_access_required/);
+  await repository.recordDocumentAccess(supportScope, {
+    action: "support_document_accessed", actorId: adminPrincipal.subjectId, documentId: sourcePdf.documentId,
+    reason: support.grant.reason, supportGrantId: support.grant.grantId, traceId: "trace_support_download"
+  });
   await platformAdminRepository.revokeSupportAccess(adminPrincipal, {
     grantId: support.grant.grantId,
     idempotencyKey: "revoke-support-access-0001",
@@ -1217,12 +1454,24 @@ try {
     }),
     /support_access_required/
   );
+  const supportAudit = await platformAdminRepository.listAudit(adminPrincipal, { supportGrantId: support.grant.grantId });
+  assert.deepEqual(new Set(supportAudit.events.map((event) => event.action)), new Set([
+    "support_access_granted", "support_access_revoked", "support_document_accessed"
+  ]));
+  const revokedGrants = await platformAdminRepository.listSupportGrants(adminPrincipal, new URLSearchParams({ status: "revoked" }));
+  assert.equal(revokedGrants.grants[0].revokedReason, "Support investigation is complete");
   await platformAdminRepository.revokeRole(adminPrincipal, {
     grantId: secondAdmin.grant.grantId,
     idempotencyKey: "revoke-platform-admin-0001",
     reason: "Remove the completed temporary assignment",
     traceId: "trace_admin_revoke"
   });
+  const directoryDetail = await platformAdminRepository.getDirectoryAccount(adminPrincipal, "platform_admin_2");
+  assert.equal(directoryDetail.account.grants.find((grant) => grant.grantId === additionalRole.grant.grantId).state, "active");
+  assert.equal(directoryDetail.account.grants.find((grant) => grant.grantId === secondAdmin.grant.grantId).state, "revoked");
+  await assert.rejects(platformAdminRepository.guardAccountStatus({
+    actorId: adminPrincipal.subjectId, subjectId: adminPrincipal.subjectId, status: "disabled"
+  }, () => assert.fail("the final administrator must stay enabled")), /last_platform_admin_required/);
   await assert.rejects(() => platformAdminRepository.revokeRole(adminPrincipal, {
     grantId: bootstrapped.grant.grantId,
     idempotencyKey: "revoke-last-platform-admin",
@@ -1270,7 +1519,8 @@ try {
     "retrieval_source_saved",
     "storage_quota_updated",
     "support_access_granted",
-    "support_access_revoked"
+    "support_access_revoked",
+    "support_document_accessed"
   ]);
   assert.deepEqual(audit.rows.filter((row) => !platformAuditActions.has(row.action)).map((row) => row.action), [
     "update_organization_storage_policy",
@@ -1343,12 +1593,15 @@ try {
     "platform_admin_activated",
     "storage_quota_updated",
     "storage_quota_updated",
+    "storage_quota_updated",
     "model_policy_updated",
     "retrieval_source_saved",
     "retrieval_source_saved",
     "retrieval_source_removed",
     "platform_role_granted",
+    "platform_role_granted",
     "support_access_granted",
+    "support_document_accessed",
     "support_access_revoked",
     "platform_role_revoked"
   ]);
@@ -1549,6 +1802,10 @@ try {
     deletedEntries: 1,
     deletedFolders: 1,
     deletedIdempotencyRecords: 1,
+    deletedInboxFeedback: 0,
+    deletedInboxNoticeDismissals: 0,
+    deletedInboxNoticeReads: 0,
+    deletedInboxNoticeRecipients: 0,
     deletedInvitations: 1,
     deletedLocalLibraryManifestEntries: 1,
     deletedMemberships: 1,
@@ -1706,12 +1963,16 @@ try {
   await verifyAccountDeletionConcurrency(pool);
   await verifyOrganizationActivity(pool);
   const organizationLifecycleConcurrency = await verifyOrganizationLifecycleConcurrency(pool);
+  await verifyVisualizationDashboard(pool);
+  await verifyAiDiagnostics(pool);
   process.stdout.write(`${JSON.stringify({
     auditEvents: verifiedAudit.rows[0].count,
     accountDeletion: true,
     accountDeletionConcurrency: true,
     organizationLifecycleConcurrency,
     organizationActivity: true,
+    visualizationDashboard: true,
+    aiDiagnostics: true,
     migrations: migrated.applied.length,
     revision: 12,
     verified: true

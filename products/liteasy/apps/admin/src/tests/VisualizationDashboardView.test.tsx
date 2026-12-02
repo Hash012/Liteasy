@@ -1,0 +1,33 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import type { AdminApiClient } from "../api";
+import { VisualizationDashboardView } from "../VisualizationDashboardView";
+
+afterEach(cleanup);
+
+test("drills from a failed day's column into that day's server-side failure query", async () => {
+  const day = "2026-08-11";
+  const visualizationDashboard = vi.fn(async () => ({
+    asOf: `${day}T12:00:00Z`,
+    days: [{ day, total: 3, succeeded: 1, failed: 2, cancelled: 0, omitted: 0, unfinished: 0 }],
+    queue: { queued: 3, running: 1, cancelRequested: 0 },
+    routes: [], artifacts: [], usage: { settled: "0", reserved: "0", released: "0", cacheReuse: 0 },
+    costs: [], coverage: { total: 0, recorded: 0 }
+  }));
+  const visualizationDashboardDetails = vi.fn(async () => ({ items: [{
+    id: "req-1", state: "failed", subjectId: "user-1", reason: "provider_failed",
+    traceId: "trace_req_1", createdAt: `${day}T01:00:00Z`
+  }], next: null }));
+  const user = userEvent.setup();
+  render(<VisualizationDashboardView api={{ visualizationDashboard, visualizationDashboardDetails } as unknown as AdminApiClient}
+    principal={{ subjectId: "admin", roles: ["platform_admin"], authenticationFresh: true, grants: [] }} />);
+  expect(await screen.findByText(/成功 1 \/ 成功及失败 3/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: `${day} 失败 2 条` }));
+  expect(await screen.findByRole("heading", { name: "失败请求明细" })).toBeVisible();
+  expect(visualizationDashboardDetails).toHaveBeenCalledWith(
+    { from: day, to: day, kind: "requests", state: "failed" }, expect.any(AbortSignal)
+  );
+  await user.click(await screen.findByText(/供应商调用失败/));
+  expect(screen.getByText(/Trace trace_req_1/)).toBeVisible();
+});

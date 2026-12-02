@@ -48,6 +48,26 @@ export function createIdentityManagementHandler(config, keycloak, dependencies =
         send(response, 200, { dependencies: { keycloakAdminApi: true }, status: "ready" });
         return;
       }
+      const accountMatch = /^\/v1\/accounts\/((?:[A-Za-z0-9._:-]|%3A){1,300})$/i.exec(url.pathname);
+      if (request.method === "GET" && (url.pathname === "/v1/accounts" || accountMatch)) {
+        await authorize(request.headers.authorization, config.authorization, dependencies.fetchImpl, ["accounts:read"]);
+        if (accountMatch) {
+          const account = await keycloak.getAccount(decodeURIComponent(accountMatch[1]));
+          send(response, account ? 200 : 404, account ? { account } : { code: "identity_subject_not_found" });
+        } else {
+          const first = Number(url.searchParams.get("first") ?? 0);
+          const max = Number(url.searchParams.get("max") ?? 50);
+          const email = url.searchParams.get("email") ?? "";
+          if (!Number.isSafeInteger(first) || first < 0 || first > 2_147_483_647 ||
+              !Number.isSafeInteger(max) || max < 1 || max > 100 || email.length > 320) {
+            throw new IdentityManagementError("account_directory_query_invalid", 400);
+          }
+          send(response, 200, { accounts: await keycloak.listAccounts({
+            email, exact: url.searchParams.get("exact") === "true", first, max
+          }) });
+        }
+        return;
+      }
       const match = /^\/v1\/accounts\/([^/]+)\/status$/.exec(url.pathname);
       if (request.method !== "POST" || !match) {
         send(response, 404, { code: "route_not_found" });

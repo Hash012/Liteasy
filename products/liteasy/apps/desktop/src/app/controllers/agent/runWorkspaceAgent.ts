@@ -78,7 +78,7 @@ export async function runWorkspaceAgent(input: AgentCommandExecutionInput, envir
   const assets = externalModelAssetService(environment.assets!);
   const scope = environment.assetScopeId ?? "local";
   const settings = environment.knowledge.settings;
-  const gateway = createModelGatewayFromSettings(settings, { cloudTransport: environment.knowledge.modelTransport });
+  const gateway = createModelGatewayFromSettings(settings, { feature: "workspace_agent", cloudTransport: environment.knowledge.modelTransport });
   const maxTokens = agentContextLimit(settings["assistant.context_window"]);
   const reserve = Math.min(4096, Math.floor(maxTokens / 4));
   const inputLimit = maxTokens - reserve;

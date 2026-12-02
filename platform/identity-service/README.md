@@ -10,6 +10,12 @@ authenticates RFC 7662 introspection, and another confidential client holds
 Keycloak's least-privilege user-management role. Caller, verifier, and administrator
 credentials cannot be shared. Authorization also requires the configured issuer.
 
+`GET /v1/accounts` and `GET /v1/accounts/:subjectId` use the same issuer, audience,
+and dedicated caller checks with the separate optional `accounts:read` scope.
+The directory exposes the subject, email, email-verification flag, optional
+Keycloak `nickname` user attribute and enabled state. The API adds Liteasy roles
+and lifecycle information after authorizing the requesting administrator.
+
 For `disabled` and `deleted`, the adapter invokes Keycloak's all-session logout
 before returning the exact four product audiences: `liteasy-desktop`,
 `liteasy-mobile`, `intuecho-web`, and `liteasy-admin`. A repeated delete is a

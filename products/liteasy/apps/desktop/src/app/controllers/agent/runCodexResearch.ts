@@ -1,3 +1,4 @@
+import { beginAiOperation } from "../../features/ai-diagnostics/aiDiagnostics";
 import { createCodexAppServerBackend } from "../../features/research-loop/codexAppServerBackend";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { researchCapabilities, researchSchemas } from "../../features/research-loop/researchCapabilities";
@@ -36,8 +37,13 @@ export async function runCodexResearch(input: AgentCommandExecutionInput, option
   const ledger = createContentReadLedger(input.runId, options.scope);
   const handlers = new Set<(value: CodexMessage) => void>();
   const events = new Channel<CodexMessage>(); events.onmessage = value => handlers.forEach(handler => handler(value));
+  const operation = beginAiOperation("research", "codex");
+  const attempt = operation.start();
   const worker = await invoke<{ workerId: string }>("codex_backend_start", {
     request: { scope: options.scope, taskId, agentRunId: input.runId, grantId: options.grant.grantId, accountId: options.grant.accountId, model: options.grant.model }, events,
+  }).catch((error: unknown) => {
+    if (options.active()) operation.failure(attempt, error, input.signal, "connection", "codex_execution_failed");
+    throw error;
   });
   try { check(); } catch (error) {
     await invoke("codex_backend_stop", { workerId: worker.workerId }).catch(() => undefined);
@@ -97,5 +103,8 @@ export async function runCodexResearch(input: AgentCommandExecutionInput, option
     }), resumedThread: typeof prior?.body.threadId === "string" ? prior.body.threadId : undefined });
     check();
     return { message: result.message, metadata: { backend: "codex_app_server", loopOwner: result.loopOwner, threadId: result.threadId, toolCalls: result.toolCalls, researchTaskId: taskId, semanticStatus: "unverified" } };
+  } catch (error) {
+    if (options.active()) operation.failure(attempt, error, input.signal, "execution", "codex_execution_failed");
+    throw error;
   } finally { client.dispose(); await invoke("codex_backend_stop", { workerId: worker.workerId }).catch(() => undefined); }
 }

@@ -2543,6 +2543,7 @@ async function reviewThinReadingEvidence(input: {
     prepared: input.prepared,
     rootOverview: input.rootOverview
   });
+  const diagnosticRetryId = crypto.randomUUID();
   let reviewPrompt = basePrompt;
   let retryKind: "format" | "transport" = "format";
   for (let reviewAttempt = 0; reviewAttempt < 3; reviewAttempt += 1) {
@@ -2564,6 +2565,7 @@ async function reviewThinReadingEvidence(input: {
           schema: thinReadingEvidenceReviewJsonSchema,
           strict: true
         },
+        diagnosticRetryId,
         prompt: reviewPrompt,
         provider: input.provider,
         requireLive: true,
@@ -2628,6 +2630,7 @@ async function reviewThinReadingAiInterpretation(input: {
     interpretationPlan: input.interpretationPlan,
     sentences
   });
+  const diagnosticRetryId = crypto.randomUUID();
   let reviewPrompt = basePrompt;
   let retryKind: "format" | "transport" = "format";
   for (let reviewAttempt = 0; reviewAttempt < 3; reviewAttempt += 1) {
@@ -2649,6 +2652,7 @@ async function reviewThinReadingAiInterpretation(input: {
           schema: thinReadingAiInterpretationReviewJsonSchema,
           strict: true
         },
+        diagnosticRetryId,
         prompt: reviewPrompt,
         provider: input.provider,
         requireLive: true,
@@ -4467,7 +4471,7 @@ async function generateAssistantAnswerInternal({
         confidence: 0
       };
   const baseGateway = withModelContextBudget(createModelGatewayFromSettings(settings, {
-    cloudTransport: modelTransport
+    feature: artifactType === "thin_reading" ? "thin_reading" : "assistant", cloudTransport: modelTransport
   }), agentContextLimit(settings["assistant.context_window"]), onContextUsage);
   const publicReasoning: string[] = [];
   const gateway = { generateAnswer: (request: import("../models/modelGateway").GenerateAnswerInput) => {

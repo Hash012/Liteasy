@@ -1,3 +1,5 @@
+import { createServerAiReporter, handleAiDiagnostics, modelDiagnosticContext } from "./aiDiagnosticsRoutes.mjs";
+import { uuidPattern } from "../../../packages/shared/aiDiagnostics.mjs";
 import { readOrganizationActivity } from "./organizationActivity.mjs";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
@@ -57,6 +59,7 @@ function sendCorsPreflight(response) {
       "authorization",
       "content-type",
       "x-idempotency-key",
+      "x-liteasy-ai-context",
       "x-liteasy-duplicate-action",
       "x-liteasy-document-id",
       "x-liteasy-expected-revision",
@@ -212,6 +215,8 @@ function errorMessage(code) {
     organization_revision_conflict: "The organization changed. Refresh it and retry.",
     organization_status_invalid: "The organization status is invalid.",
     organization_role_forbidden: "Your organization role does not allow this operation.",
+    ai_diagnostics_batch_invalid: "The AI diagnostic batch is invalid.",
+    ai_diagnostics_query_invalid: "The AI diagnostic filters are invalid.",
     platform_admin_required: "Platform administrator access is required.",
     platform_role_required: "This account has no active platform role.",
     production_diagnostics_forbidden: "Developer diagnostics cannot be enabled in production.",
@@ -297,7 +302,7 @@ function waitForModelDrain(response) {
   });
 }
 
-async function sendModelStream(response, stream, traceId) {
+async function sendModelStream(response, stream, traceId, onFailure) {
   const iterator = stream[Symbol.asyncIterator]();
   const first = await iterator.next();
   if (first.done) throw new ModelProxyError("model_provider_response_invalid", 502);
@@ -319,19 +324,24 @@ async function sendModelStream(response, stream, traceId) {
       execution: { backend: "cloud", mode: "live", provider: "cloud" },
       type: "completed"
     })}\n`);
+    return true;
   } catch (error) {
     if (!started) throw error;
+    onFailure(error);
     const known = error instanceof ModelProxyError;
     const code = known ? error.code : "internal_error";
     if (!known) console.error(`[cloud] ${traceId}`, error);
     if (!response.destroyed) response.end(`${JSON.stringify({ code, message: errorMessage(code), traceId, type: "error" })}\n`);
+    return false;
   }
 }
 
 export function createCloudRequestHandler(runtime, config) {
   const adminMfaOptions = { environment: config.environment };
+  const reportAi = createServerAiReporter(runtime.aiDiagnosticsRepository);
   return async (request, response) => {
     const traceId = `trace_${randomUUID()}`;
+    let diagnosticFailure;
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
       if (url.pathname === "/api/waitlist") {
@@ -374,6 +384,9 @@ export function createCloudRequestHandler(runtime, config) {
         sendCorsPreflight(response);
         return;
       }
+      if (await handleAiDiagnostics({ request, url, runtime, config, traceId,
+        readBody: (limit) => readJsonBody(request, limit), send: (value) => sendJson(response, 200, value)
+      })) return;
       if (await handleInbox({
         request, url, repository: runtime.inboxRepository,
         authenticate: async ({ admin, mutation }) => {
@@ -430,6 +443,7 @@ export function createCloudRequestHandler(runtime, config) {
       if (await handleVisualizationRequest({
         config,
         readJsonBody,
+        reportAi,
         request,
         response,
         runtime,
@@ -595,31 +609,35 @@ export function createCloudRequestHandler(runtime, config) {
           "liteasy-desktop",
           config.identity?.desktopClientId
         );
-        if (!identity.emailVerified) throw new ModelProxyError("model_account_ineligible", 403);
         const requestId = request.headers["x-idempotency-key"];
-        if (typeof requestId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId)) {
-          throw new ModelProxyError("model_request_invalid", 400);
-        }
-        const body = await readJsonBody(request, 8 * 1024 * 1024);
+        const diagnostic = modelDiagnosticContext(request, identity.subject,
+          typeof requestId === "string" && uuidPattern.test(requestId.toLowerCase()) ? requestId.toLowerCase() : undefined,
+          traceId);
         const controller = new AbortController();
         request.once("aborted", () => controller.abort());
+        response.once("close", () => { if (!response.writableEnded) controller.abort(); });
+        diagnostic.signal = controller.signal;
+        diagnosticFailure = (error) => reportAi(diagnostic, error);
+        if (!identity.emailVerified) throw new ModelProxyError("model_account_ineligible", 403);
+        if (!diagnostic.attemptId) throw new ModelProxyError("model_request_invalid", 400);
+        const body = await readJsonBody(request, 8 * 1024 * 1024);
         const context = {
           requestId,
           sourceIp: config.models?.trustGatewayIp && typeof request.headers["x-liteasy-client-ip"] === "string" && isIP(request.headers["x-liteasy-client-ip"])
             ? request.headers["x-liteasy-client-ip"] : request.socket?.remoteAddress,
           signal: controller.signal,
           subjectId: identity.subject,
-          traceId
+          traceId,
+          setDiagnosticRoute: () => { diagnostic.route = "cloud-openai"; }
         };
         if (url.pathname.endsWith("generate-stream")) {
-          await sendModelStream(
-            response,
-            runtime.modelProxyService.generateStream(body, context),
-            traceId
-          );
+          const completed = await sendModelStream(response, runtime.modelProxyService.generateStream(body, context), traceId,
+            (error) => reportAi({ ...diagnostic, httpStatus: 200 }, error));
+          if (completed && !controller.signal.aborted) reportAi(diagnostic);
           return;
         }
         const result = await runtime.modelProxyService.generate(body, context);
+        if (!controller.signal.aborted) reportAi(diagnostic);
         if (!response.destroyed) sendJson(response, 200, result);
         return;
       }
@@ -673,16 +691,49 @@ export function createCloudRequestHandler(runtime, config) {
       }
 
       if ((request.method === "GET" && url.pathname === "/v1/admin/model-usage") ||
-          (request.method === "POST" && ["/v1/admin/model-usage/user", "/v1/admin/model-usage/set"].includes(url.pathname))) {
+          (request.method === "POST" && ["/v1/admin/model-usage/user", "/v1/admin/model-usage/set", "/v1/admin/model-usage/platform/set"].includes(url.pathname))) {
         const identity = await runtime.identityVerifier.verifyAuthorizationHeader(request.headers.authorization, "liteasy-admin", config.identity?.adminClientId);
         const isMutation = url.pathname.endsWith("/set");
         if (isMutation) requireFreshMfa(identity, adminMfaOptions);
         const principal = await runtime.platformAdminRepository.principal(identity);
         const input = request.method === "POST" ? await readJsonBody(request, 16 * 1024) : undefined;
-        const result = isMutation
-          ? await runtime.platformAdminRepository.setCloudModelQuota(principal, runtime.cloudModelUsage, { ...input, traceId })
-          : await runtime.platformAdminRepository.getCloudModelUsage(principal, runtime.cloudModelUsage, input);
+        const method = !isMutation ? "getCloudModelUsage" : url.pathname.endsWith("/platform/set")
+          ? "setCloudModelPlatformQuota" : "setCloudModelQuota";
+        const result = await runtime.platformAdminRepository[method](
+          principal, runtime.cloudModelUsage, isMutation ? { ...input, traceId } : input
+        );
         sendJson(response, 200, result);
+        return;
+      }
+
+      const directoryMatch = /^\/v1\/admin\/accounts\/((?:[A-Za-z0-9._:-]|%3A){1,300})$/i.exec(url.pathname);
+      const recipientDirectory = url.pathname === "/v1/admin/notification-recipients";
+      if (request.method === "GET" && (directoryMatch || recipientDirectory || url.pathname === "/v1/admin/accounts")) {
+        const identity = await runtime.identityVerifier.verifyAuthorizationHeader(
+          request.headers.authorization, "liteasy-admin", config.identity?.adminClientId
+        );
+        const principal = await runtime.platformAdminRepository.principal(identity);
+        const result = directoryMatch
+          ? await runtime.platformAdminRepository.getDirectoryAccount(principal, decodeURIComponent(directoryMatch[1]))
+          : await runtime.platformAdminRepository.listDirectoryAccounts(principal, url.searchParams, { recipients: recipientDirectory });
+        sendJson(response, 200, result);
+        return;
+      }
+
+      const adminLibraryReadRoutes = new Map([
+        ["GET /v1/admin/organizations/search", "searchOrganizations"],
+        ["GET /v1/admin/support-access", "listSupportGrants"],
+        ["POST /v1/admin/support/documents/inspect", "inspectSupportDocument"]
+      ]);
+      const adminLibraryRead = adminLibraryReadRoutes.get(`${request.method} ${url.pathname}`);
+      if (adminLibraryRead) {
+        let identity = await runtime.identityVerifier.verifyAuthorizationHeader(
+          request.headers.authorization, "liteasy-admin", config.identity?.adminClientId
+        );
+        if (request.method === "POST") identity = requireFreshMfa(identity, adminMfaOptions);
+        const principal = await runtime.platformAdminRepository.principal(identity);
+        const input = request.method === "POST" ? await readJsonBody(request) : url.searchParams;
+        sendJson(response, 200, await runtime.platformAdminRepository[adminLibraryRead](principal, input, runtime.libraryRepository));
         return;
       }
 
@@ -708,7 +759,7 @@ export function createCloudRequestHandler(runtime, config) {
         sendJson(response, 200, await runtime.platformAdminRepository[method](principal, {
           ...body,
           traceId
-        }));
+        }, method === "grantSupportAccess" ? runtime.libraryRepository : undefined));
         return;
       }
 
@@ -1208,6 +1259,7 @@ export function createCloudRequestHandler(runtime, config) {
         traceId
       });
     } catch (error) {
+      diagnosticFailure?.(error);
       sendError(response, error, traceId);
     }
   };

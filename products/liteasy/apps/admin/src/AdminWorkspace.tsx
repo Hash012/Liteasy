@@ -1,3 +1,5 @@
+import { AiErrorsView } from "./AiErrorsView";
+import type { AiErrorFilters } from "./types";
 import { useCallback, useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
 import {
   Badge,
@@ -34,19 +36,21 @@ import {
   DatabaseRegular,
   DataUsageSettingsRegular,
   DeleteRegular,
-  DocumentArrowDownRegular,
+  PulseRegular,
   GaugeRegular,
   KeyRegular,
   MailRegular,
   PeopleTeamRegular,
-  PersonSettingsRegular,
   SaveRegular,
   ShieldLockRegular,
   SignOutRegular
 } from "@fluentui/react-icons";
 import { AdminApiError, type AdminApiClient } from "./api";
-import { VisualizationGovernanceView } from "./VisualizationGovernanceView";
-import { CloudModelQuotaView } from "./CloudModelQuotaView";
+import { VisualizationDashboardView } from "./VisualizationDashboardView";
+import { accountSubjectFromHash, AccountsView, clearAccountDraft, readAccountDraft } from "./AccountsView";
+import { QuotasView } from "./QuotasView";
+import { SupportAccessView } from "./SupportAccessView";
+import { clearStorageQuotaDraft, formatBytes, readStorageQuotaDraft } from "./libraryAdmin";
 import { InboxFeedbackView, InboxNoticesView } from "./InboxViews";
 import type {
   AdminIdentity,
@@ -56,13 +60,11 @@ import type {
   ForumTagAppeal,
   GovernanceDirectory,
   ModelPolicy,
-  PlatformRole,
   OrganizationGovernance,
-  RetrievalSource,
-  StorageQuota
+  RetrievalSource
 } from "./types";
 
-type AdminView = "accounts" | "audit" | "feedback" | "forum" | "models" | "notices" | "organizations" | "overview" | "quotas" | "support" | "visualization";
+type AdminView = "diagnostics" | "accounts" | "audit" | "feedback" | "forum" | "models" | "notices" | "organizations" | "overview" | "quotas" | "support" | "visualization";
 type Notice = { intent: "error" | "success" | "warning"; message: string; title: string };
 type RetrievalConnectorType = Exclude<RetrievalSource["connectorType"], null>;
 type Confirmation = {
@@ -77,17 +79,19 @@ const navigation: Array<{ icon: ReactElement; id: AdminView; label: string }> = 
   { icon: <PeopleTeamRegular />, id: "accounts", label: "账号与角色" },
   { icon: <DatabaseRegular />, id: "organizations", label: "组织治理" },
   { icon: <GaugeRegular />, id: "quotas", label: "配额" },
-  { icon: <KeyRegular />, id: "support", label: "支持访问" },
+  { icon: <KeyRegular />, id: "support", label: "PDF 支持授权" },
   { icon: <MailRegular />, id: "notices", label: "通知管理" },
   { icon: <CommentMultipleRegular />, id: "feedback", label: "反馈处理" },
   { icon: <BrainCircuitRegular />, id: "models", label: "模型与检索" },
   { icon: <DataUsageSettingsRegular />, id: "visualization", label: "可视化治理" },
+  { icon: <PulseRegular />, id: "diagnostics", label: "运行诊断" },
   { icon: <ClipboardTaskListLtrRegular />, id: "audit", label: "审计" },
   { icon: <CommentMultipleRegular />, id: "forum", label: "论坛治理" }
 ];
 
 function canOpenView(view: AdminView, roles: readonly string[] = []) {
   if (view === "overview" || roles.includes("platform_admin")) return true;
+  if (view === "diagnostics" || view === "accounts" || view === "support" || view === "quotas") return false;
   if (view === "notices") return roles.includes("notification_publisher");
   if (view === "feedback") return roles.includes("feedback_operator");
   return roles.includes("developer_diagnostics");
@@ -108,24 +112,6 @@ function errorMessage(error: unknown) {
 
 function value(form: FormData, name: string) {
   return String(form.get(name) ?? "").trim();
-}
-
-function numeric(form: FormData, name: string) {
-  const result = Number(value(form, name));
-  if (!Number.isSafeInteger(result) || result < 0) throw new Error(`${name}_invalid`);
-  return result;
-}
-
-function formatBytes(bytes: number | null) {
-  if (bytes === null) return "未配置";
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  let amount = bytes;
-  let unit = 0;
-  while (amount >= 1024 && unit < units.length - 1) {
-    amount /= 1024;
-    unit += 1;
-  }
-  return `${amount.toLocaleString("zh-CN", { maximumFractionDigits: unit ? 2 : 0 })} ${units[unit]}`;
 }
 
 function formatDate(value: string | null | undefined) {
@@ -181,7 +167,13 @@ export function AdminWorkspace({
   onReauthenticate: () => Promise<void>;
   session: AdminSession;
 }) {
-  const [view, setView] = useState<AdminView>("overview");
+  const [diagnosticFilters, setDiagnosticFilters] = useState<AiErrorFilters>({});
+  function openAiErrors(filters: AiErrorFilters) {
+    setDiagnosticFilters(filters);
+    setView("diagnostics");
+  }
+  const [view, setView] = useState<AdminView>(() => accountSubjectFromHash() || readAccountDraft(session.subjectId) ? "accounts"
+    : readStorageQuotaDraft(session.subjectId) ? "quotas" : "overview");
   const [identity, setIdentity] = useState<AdminIdentity | null>(null);
   const [policy, setPolicy] = useState<ModelPolicy | null>(null);
   const [governance, setGovernance] = useState<GovernanceDirectory>({
@@ -193,7 +185,6 @@ export function AdminWorkspace({
   const [forumAnnotations, setForumAnnotations] = useState<ForumAnnotation[]>([]);
   const [forumTagAppeals, setForumTagAppeals] = useState<ForumTagAppeal[]>([]);
   const [forumError, setForumError] = useState("");
-  const [quota, setQuota] = useState<StorageQuota | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -278,42 +269,6 @@ export function AdminWorkspace({
     setConfirmation({ action, detail, requireReason, title });
   }
 
-  async function submitAccountStatus(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const input = {
-      reason: value(data, "reason"),
-      status: value(data, "status") as "active" | "disabled" | "deleted",
-      subjectId: value(data, "subjectId")
-    };
-    confirm(
-      "确认账号状态变更",
-      `${input.subjectId} -> ${input.status}`,
-      () => execute("账号状态已更新。", () => api.accountStatus(input), refresh)
-    );
-  }
-
-  async function submitRoleGrant(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    await execute("平台角色已授予。", () => api.grantRole({
-      reason: value(data, "reason"),
-      role: value(data, "role") as PlatformRole,
-      subjectId: value(data, "subjectId")
-    }), refresh);
-  }
-
-  async function submitRoleRevoke(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const input = { grantId: value(data, "grantId"), reason: value(data, "reason") };
-    confirm(
-      "确认撤销平台角色",
-      input.grantId,
-      () => execute("平台角色已撤销。", () => api.revokeRole(input), refresh)
-    );
-  }
-
   function setOrganizationStatus(organization: OrganizationGovernance) {
     const status = organization.status === "active" ? "suspended" : "active";
     confirm(
@@ -327,75 +282,6 @@ export function AdminWorkspace({
       }), refresh),
       true
     );
-  }
-
-  async function loadQuota(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    await execute("配额已读取。", async () => {
-      const result = await api.quota({
-        scopeId: value(data, "scopeId"),
-        scopeType: value(data, "scopeType") as "user" | "organization"
-      });
-      setQuota(result.quota);
-    });
-  }
-
-  async function saveQuota(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!quota) return;
-    const data = new FormData(event.currentTarget);
-    await execute("存储配额已更新。", async () => {
-      const result = await api.saveQuota({
-        expectedRevision: quota.revision,
-        limitBytes: numeric(data, "limitBytes"),
-        reason: value(data, "reason"),
-        scopeId: quota.scopeId,
-        scopeType: quota.scopeType
-      });
-      setQuota(result.quota);
-    }, refresh);
-  }
-
-  async function submitSupportGrant(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    await execute("支持访问已授予。", () => api.grantSupport({
-      documentId: value(data, "documentId"),
-      durationMinutes: numeric(data, "durationMinutes"),
-      granteeSubject: value(data, "granteeSubject"),
-      reason: value(data, "reason"),
-      scopeId: value(data, "scopeId"),
-      scopeType: value(data, "scopeType") as "user" | "organization"
-    }), refresh);
-  }
-
-  async function submitSupportRevoke(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const input = { grantId: value(data, "grantId"), reason: value(data, "reason") };
-    confirm(
-      "确认撤销支持访问",
-      input.grantId,
-      () => execute("支持访问已撤销。", () => api.revokeSupport(input), refresh)
-    );
-  }
-
-  async function downloadSupportDocument(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    await execute("支持文献已下载。", async () => {
-      const result = await api.downloadSupportDocument({
-        documentId: value(data, "documentId"),
-        grantId: value(data, "grantId")
-      });
-      const url = URL.createObjectURL(result.blob);
-      const anchor = document.createElement("a");
-      anchor.download = result.fileName;
-      anchor.href = url;
-      anchor.click();
-      URL.revokeObjectURL(url);
-    }, refresh);
   }
 
   async function submitModelPolicy(event: FormEvent<HTMLFormElement>) {
@@ -516,7 +402,7 @@ export function AdminWorkspace({
             <Button aria-label="刷新" icon={<ArrowSyncRegular />} onClick={() => void refresh()} />
           </Tooltip>
           <Tooltip content="退出" relationship="label">
-            <Button aria-label="退出" icon={<SignOutRegular />} onClick={() => void onLogout()} />
+            <Button aria-label="退出" icon={<SignOutRegular />} onClick={() => { clearAccountDraft(); clearStorageQuotaDraft(); void onLogout(); }} />
           </Tooltip>
         </div>
       </header>
@@ -528,7 +414,14 @@ export function AdminWorkspace({
             aria-current={view === item.id ? "page" : undefined}
             icon={item.icon}
             key={item.id}
-            onClick={() => setView(item.id)}
+            onClick={() => {
+              if (item.id !== "accounts" && window.location.hash.startsWith("#accounts")) {
+                window.history.replaceState(null, "", window.location.pathname + window.location.search);
+                clearAccountDraft();
+              }
+              if (item.id === "diagnostics" && view !== "diagnostics") setDiagnosticFilters({});
+              setView(item.id);
+            }}
           >
             {item.label}
           </Button>
@@ -560,14 +453,7 @@ export function AdminWorkspace({
           />
         ) : null}
         {!loading && view === "accounts" ? (
-          <AccountsView
-            busy={busy}
-            governance={governance}
-            identity={identity}
-            onAccountStatus={submitAccountStatus}
-            onRoleGrant={submitRoleGrant}
-            onRoleRevoke={submitRoleRevoke}
-          />
+          <AccountsView api={api} actor={session.subjectId} onReauthenticate={onReauthenticate} />
         ) : null}
         {!loading && view === "organizations" ? (
           <OrganizationsView
@@ -576,24 +462,10 @@ export function AdminWorkspace({
             organizations={governance.organizations}
           />
         ) : null}
-        {!loading && view === "quotas" ? (
-          <>
-            <CloudModelQuotaView api={api} knownSubjects={[...new Set(governance.accountStatuses.map((account) => account.subjectId))]} onReauthenticate={onReauthenticate} />
-            <h2>存储配额</h2>
-            <QuotaView busy={busy} onLoad={loadQuota} onSave={saveQuota} quota={quota} />
-          </>
-        ) : null}
+        {!loading && view === "quotas" ? <QuotasView api={api} onOpenAiErrors={() => openAiErrors({ mode: "cloud", phase: "admission" })} actor={session.subjectId} onReauthenticate={onReauthenticate} /> : null}
         {!loading && view === "notices" && canOpenView(view, identity?.principal.roles) ? <InboxNoticesView api={api} onReauthenticate={onReauthenticate} /> : null}
         {!loading && view === "feedback" && canOpenView(view, identity?.principal.roles) ? <InboxFeedbackView api={api} onReauthenticate={onReauthenticate} /> : null}
-        {!loading && view === "support" ? (
-          <SupportView
-            busy={busy}
-            grants={governance.supportGrants}
-            onDownload={downloadSupportDocument}
-            onGrant={submitSupportGrant}
-            onRevoke={submitSupportRevoke}
-          />
-        ) : null}
+        {!loading && view === "support" ? <SupportAccessView api={api} actor={session.subjectId} onReauthenticate={onReauthenticate} /> : null}
         {!loading && view === "models" ? (
           <ModelsView
             busy={busy}
@@ -607,9 +479,11 @@ export function AdminWorkspace({
             sources={sources}
           />
         ) : null}
+        {!loading && view === "diagnostics" && canOpenView(view, identity?.principal.roles) && <AiErrorsView api={api} initial={diagnosticFilters} />}
         {!loading && view === "visualization" ? (
-          <VisualizationGovernanceView
+          <VisualizationDashboardView
             api={api}
+            onOpenAiErrors={canOpenView("diagnostics", identity?.principal.roles) ? () => openAiErrors({ feature: "visualization" }) : undefined}
             principal={identity ? { ...identity.principal, authenticationFresh: identity.authentication.fresh } : null}
           />
         ) : null}
@@ -721,84 +595,6 @@ function Overview({
   );
 }
 
-function AccountsView({ busy, governance, identity, onAccountStatus, onRoleGrant, onRoleRevoke }: {
-  busy: boolean;
-  governance: GovernanceDirectory;
-  identity: AdminIdentity | null;
-  onAccountStatus: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-  onRoleGrant: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-  onRoleRevoke: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-}) {
-  const [status, setStatus] = useState("");
-  const [statusError, setStatusError] = useState(false);
-  const statusOptions = [{ value: "active", label: "启用" }, { value: "disabled", label: "禁用" }, { value: "deleted", label: "删除" }];
-  return (
-    <div className="admin-view admin-two-columns">
-      <Section title="账号状态">
-        <form className="admin-form" onSubmit={(event) => {
-          if (!status || busy) { event.preventDefault(); setStatusError(!status); return; }
-          void onAccountStatus(event);
-        }}>
-          <Field label="Subject ID" required><Input name="subjectId" required /></Field>
-          <Field label="目标状态" required validationState={statusError ? "error" : "none"} validationMessage={statusError ? "请选择目标状态后再提交。" : undefined}>
-            <Dropdown aria-label="目标状态" aria-required="true" disabled={busy} selectedOptions={status ? [status] : []}
-              placeholder="请选择目标状态" value={statusOptions.find((option) => option.value === status)?.label ?? ""}
-              onOptionSelect={(_, data) => { if (data.optionValue) { setStatus(data.optionValue); setStatusError(false); } }}>
-              {statusOptions.map((option) => <Option key={option.value} value={option.value} text={option.label}>{option.label}</Option>)}
-            </Dropdown>
-          </Field>
-          <input type="hidden" name="status" value={status} disabled={busy} />
-          <ReasonField />
-          <Button appearance="primary" disabled={busy} icon={<PersonSettingsRegular />} type="submit">提交变更</Button>
-        </form>
-      </Section>
-      <Section title="授予平台角色">
-        <form className="admin-form" onSubmit={onRoleGrant}>
-          <Field label="Subject ID" required><Input name="subjectId" required /></Field>
-          <Field label="角色" required>
-            <AdminFormPicker name="role" label="角色" defaultValue="platform_admin" disabled={busy} options={[
-              { value: "platform_admin", label: "platform_admin" },
-              { value: "developer_diagnostics", label: "developer_diagnostics" },
-              { value: "notification_publisher", label: "通知发布员" },
-              { value: "feedback_operator", label: "反馈处理员" }
-            ]} />
-          </Field>
-          <ReasonField />
-          <Button appearance="primary" disabled={busy} icon={<SaveRegular />} type="submit">授予角色</Button>
-        </form>
-      </Section>
-      <Section title="撤销平台角色">
-        <form className="admin-form" onSubmit={onRoleRevoke}>
-          <Field label="Grant ID" required><Input name="grantId" required /></Field>
-          <ReasonField />
-          <Button appearance="secondary" disabled={busy} icon={<DeleteRegular />} type="submit">撤销角色</Button>
-        </form>
-      </Section>
-      <Section title="我的角色授权">
-        {identity?.principal.grants.length ? (
-          <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>Grant ID</TableHeaderCell><TableHeaderCell>角色</TableHeaderCell><TableHeaderCell>状态</TableHeaderCell></TableRow></TableHeader><TableBody>
-            {identity.principal.grants.map((grant) => <TableRow key={grant.grantId}><TableCell>{grant.grantId}</TableCell><TableCell>{grant.role}</TableCell><TableCell>{grant.state}</TableCell></TableRow>)}
-          </TableBody></Table></div>
-        ) : <Empty>没有活动角色授权</Empty>}
-      </Section>
-      <Section title="平台角色授权">
-        {governance.roleGrants.length ? (
-          <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>Subject</TableHeaderCell><TableHeaderCell>角色</TableHeaderCell><TableHeaderCell>Grant ID</TableHeaderCell><TableHeaderCell>状态</TableHeaderCell></TableRow></TableHeader><TableBody>
-            {governance.roleGrants.map((grant) => <TableRow key={grant.grantId}><TableCell>{grant.subjectId}</TableCell><TableCell>{grant.role}</TableCell><TableCell>{grant.grantId}</TableCell><TableCell>{grant.state}</TableCell></TableRow>)}
-          </TableBody></Table></div>
-        ) : <Empty>没有平台角色授权</Empty>}
-      </Section>
-      <Section title="账号状态投影">
-        {governance.accountStatuses.length ? (
-          <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>Subject</TableHeaderCell><TableHeaderCell>状态</TableHeaderCell><TableHeaderCell>更新时间</TableHeaderCell><TableHeaderCell>原因</TableHeaderCell></TableRow></TableHeader><TableBody>
-            {governance.accountStatuses.map((account) => <TableRow key={account.subjectId}><TableCell>{account.subjectId}</TableCell><TableCell>{account.status}</TableCell><TableCell>{formatDate(account.updatedAt)}</TableCell><TableCell>{account.reason}</TableCell></TableRow>)}
-          </TableBody></Table></div>
-        ) : <Empty>没有账号状态变更记录</Empty>}
-      </Section>
-    </div>
-  );
-}
-
 function OrganizationsView({ busy, onStatusChange, organizations }: {
   busy: boolean;
   onStatusChange: (organization: OrganizationGovernance) => void;
@@ -819,87 +615,6 @@ function OrganizationsView({ busy, onStatusChange, organizations }: {
             </TableRow>)}
           </TableBody></Table></div>
         ) : <Empty>没有组织</Empty>}
-      </Section>
-    </div>
-  );
-}
-
-function QuotaView({ busy, onLoad, onSave, quota }: {
-  busy: boolean;
-  onLoad: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-  onSave: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-  quota: StorageQuota | null;
-}) {
-  return (
-    <div className="admin-view admin-two-columns">
-      <Section title="查询配额">
-        <form className="admin-form" onSubmit={onLoad}>
-          <Field label="作用域" required><AdminFormPicker name="scopeType" label="作用域" defaultValue="user" disabled={busy} options={[{ value: "user", label: "用户" }, { value: "organization", label: "组织" }]} /></Field>
-          <Field label="作用域 ID" required><Input name="scopeId" required /></Field>
-          <Button appearance="primary" disabled={busy} type="submit">查询</Button>
-        </form>
-      </Section>
-      <Section title="当前配额">
-        {quota ? (
-          <>
-            <dl className="admin-details">
-              <div><dt>已使用</dt><dd>{formatBytes(quota.usedBytes)}</dd></div>
-              <div><dt>上限</dt><dd>{formatBytes(quota.limitBytes)}</dd></div>
-              <div><dt>修订号</dt><dd>{quota.revision}</dd></div>
-              <div><dt>更新者</dt><dd>{quota.updatedBy ?? "-"}</dd></div>
-            </dl>
-            <form className="admin-form admin-form-spaced" onSubmit={onSave}>
-              <Field label="字节上限" required><Input defaultValue={String(quota.limitBytes ?? 0)} min="0" name="limitBytes" required type="number" /></Field>
-              <ReasonField />
-              <Button appearance="primary" disabled={busy} icon={<SaveRegular />} type="submit">保存配额</Button>
-            </form>
-          </>
-        ) : <Empty>尚未选择配额作用域</Empty>}
-      </Section>
-    </div>
-  );
-}
-
-function SupportView({ busy, grants, onDownload, onGrant, onRevoke }: {
-  busy: boolean;
-  grants: GovernanceDirectory["supportGrants"];
-  onDownload: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-  onGrant: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-  onRevoke: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-}) {
-  return (
-    <div className="admin-view admin-two-columns">
-      <Section title="授予限时访问">
-        <form className="admin-form" onSubmit={onGrant}>
-          <Field label="管理员 Subject" required><Input name="granteeSubject" required /></Field>
-          <Field label="作用域" required><AdminFormPicker name="scopeType" label="作用域" defaultValue="user" disabled={busy} options={[{ value: "user", label: "用户" }, { value: "organization", label: "组织" }]} /></Field>
-          <Field label="作用域 ID" required><Input name="scopeId" required /></Field>
-          <Field label="文献 ID" required><Input name="documentId" required /></Field>
-          <Field label="分钟" required><Input defaultValue="15" max="60" min="1" name="durationMinutes" required type="number" /></Field>
-          <ReasonField minimum={12} />
-          <Button appearance="primary" disabled={busy} icon={<KeyRegular />} type="submit">授予访问</Button>
-        </form>
-      </Section>
-      <Section title="撤销访问">
-        <form className="admin-form" onSubmit={onRevoke}>
-          <Field label="Grant ID" required><Input name="grantId" required /></Field>
-          <ReasonField />
-          <Button appearance="secondary" disabled={busy} icon={<DeleteRegular />} type="submit">撤销访问</Button>
-        </form>
-      </Section>
-      <Section title="下载支持文献">
-        <form className="admin-form" onSubmit={onDownload}>
-          <Field label="Grant ID" required><Input name="grantId" required /></Field>
-          <Field label="文献 ID" required><Input name="documentId" required /></Field>
-          <Button appearance="primary" disabled={busy} icon={<DocumentArrowDownRegular />} type="submit">下载 PDF</Button>
-        </form>
-      </Section>
-      <Section title="支持授权">
-        {grants.length ? (
-          <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>Grant ID</TableHeaderCell><TableHeaderCell>管理员</TableHeaderCell><TableHeaderCell>文献</TableHeaderCell><TableHeaderCell>到期</TableHeaderCell><TableHeaderCell>状态</TableHeaderCell></TableRow></TableHeader><TableBody>
-            {grants.map((grant) => <TableRow key={grant.grantId}><TableCell>{grant.grantId}</TableCell><TableCell>{grant.granteeSubject}</TableCell><TableCell>{grant.documentId}</TableCell><TableCell>{formatDate(grant.expiresAt)}</TableCell><TableCell>{grant.revokedAt ? "已撤销" : Date.parse(grant.expiresAt) <= Date.now() ? "已过期" : "有效"}</TableCell></TableRow>)}
-          </TableBody></Table></div>
-        ) : <Empty>没有支持授权</Empty>}
       </Section>
     </div>
   );

@@ -17,6 +17,21 @@ async function json(response, code) {
   }
 }
 
+function directoryAccount(user) {
+  if (typeof user?.id !== "string" || typeof user.enabled !== "boolean") {
+    throw new IdentityManagementError("keycloak_admin_invalid_response");
+  }
+  const values = user.attributes?.nickname;
+  const nickname = Array.isArray(values) ? values[0] : null;
+  return {
+    subjectId: user.id,
+    email: typeof user.email === "string" && user.email.trim() ? user.email : null,
+    emailVerified: user.emailVerified === true,
+    nickname: typeof nickname === "string" && nickname.trim() ? nickname : null,
+    enabled: user.enabled
+  };
+}
+
 export class KeycloakClient {
   constructor(config, { fetchImpl = fetch } = {}) {
     this.config = config;
@@ -74,6 +89,29 @@ export class KeycloakClient {
     const token = await this.#adminToken();
     await this.#request("", { token });
     return { adminApi: true };
+  }
+
+  async listAccounts({ email, exact, first, max }) {
+    const token = await this.#adminToken();
+    const params = new URLSearchParams({ first: String(first), max: String(max), briefRepresentation: "false" });
+    if (email) {
+      params.set("email", email);
+      params.set("exact", String(exact));
+    }
+    const users = await json(await this.#request(`/users?${params}`, { token }), "keycloak_admin_invalid_response");
+    if (!Array.isArray(users)) throw new IdentityManagementError("keycloak_admin_invalid_response");
+    return users.map(directoryAccount);
+  }
+
+  async getAccount(subjectId) {
+    const token = await this.#adminToken();
+    const result = await this.#request(`/users/${encodeURIComponent(subjectId)}`, { expected: [200, 404], token });
+    if (result.status === 404) return null;
+    const user = await json(result, "keycloak_admin_invalid_response");
+    if (user?.serviceAccountClientId) return null;
+    const account = directoryAccount(user);
+    if (account.subjectId !== subjectId) throw new IdentityManagementError("keycloak_admin_invalid_response");
+    return account;
   }
 
   async setStatus(subjectId, status) {

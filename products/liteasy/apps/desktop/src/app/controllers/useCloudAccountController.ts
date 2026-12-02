@@ -1,3 +1,5 @@
+import { useAiDiagnosticsController } from "./useAiDiagnosticsController";
+import { discardAiDiagnostics } from "../features/ai-diagnostics/aiDiagnostics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   AccountLoginInput,
@@ -104,6 +106,7 @@ export function useCloudAccountController({
   const multimodalVisualizationRef = useRef(accountCapabilities.multimodalVisualization);
   multimodalVisualizationRef.current = accountCapabilities.multimodalVisualization;
   const controlPlaneEndpoint = getSettings()["models.control_plane_endpoint"];
+  useAiDiagnosticsController(controlPlaneEndpoint, accountSession?.sessionId, isOnline);
   const visualizationClient = useMemo(() => {
     if (!accountSession?.userId || !accountSession.issuer || !accountActorStorageKey(accountSession, controlPlaneEndpoint)) return null;
     return createVisualizationOrchestrationClient({
@@ -187,7 +190,7 @@ export function useCloudAccountController({
         if (!visualizationClient) throw new Error("visualization_account_session_required");
         return visualizationClient.startAndWait(request);
       },
-      logoutFromCloudAccount,
+      logoutFromCloudAccount: () => { discardAiDiagnostics(accountSession); logoutFromCloudAccount(); },
       openLoginDialog: () => {
         setLoginDialogDismissedThisSession(false);
         setLoginDialogOpen(true);

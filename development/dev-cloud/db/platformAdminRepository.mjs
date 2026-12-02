@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { inboxRoles } from "../../../products/liteasy/packages/shared/inbox.mjs";
 
 export class PlatformAuthorizationError extends Error {
   constructor(code, statusCode = 403) {
@@ -48,7 +49,7 @@ export function createPlatformAdminRepository(database, options = {}) {
     },
 
     grantRole(ownerKey, role, grantedBy) {
-      if (!["platform_admin", "developer_diagnostics"].includes(role)) {
+      if (!["platform_admin", "developer_diagnostics", ...Object.values(inboxRoles)].includes(role)) {
         throw new PlatformAuthorizationError("invalid_platform_role", 400);
       }
       if (role === "developer_diagnostics" && environment === "production") {

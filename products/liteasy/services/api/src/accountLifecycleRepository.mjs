@@ -262,6 +262,7 @@ export class PostgresAccountLifecycleRepository {
         [input.subjectId]
       );
       await client.query("UPDATE cloud_model_requests SET subject_id = NULL, source_key = NULL WHERE subject_id = $1", [input.subjectId]);
+      await client.query("DELETE FROM ai_diagnostic_events WHERE subject_id = $1", [input.subjectId]);
       await client.query("DELETE FROM cloud_model_user_days WHERE subject_id = $1", [input.subjectId]);
       const agentArtifacts = await client.query(
         "DELETE FROM agent_artifacts WHERE subject_id = $1",
@@ -292,9 +293,15 @@ export class PostgresAccountLifecycleRepository {
         "DELETE FROM visualization_quota_policies WHERE subject_id = $1",
         [input.subjectId]
       );
+      await client.query(`
+        DELETE FROM inbox_notices notice USING inbox_notice_recipients recipient
+        WHERE notice.notice_id = recipient.notice_id AND notice.source = 'cloud_model_quota'
+          AND recipient.subject_id = $1
+      `, [input.subjectId]);
       const accountTables = [
         ["academic_profiles", "deletedAcademicProfiles"],
         ["inbox_feedback", "deletedInboxFeedback"],
+        ["inbox_notice_dismissals", "deletedInboxNoticeDismissals"],
         ["inbox_notice_reads", "deletedInboxNoticeReads"],
         ["inbox_notice_recipients", "deletedInboxNoticeRecipients"],
         ["local_library_manifest_entries", "deletedLocalLibraryManifestEntries"],

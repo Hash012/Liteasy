@@ -1,3 +1,4 @@
+import { AiDiagnosticError, directStatusCode } from "../ai-diagnostics/aiDiagnostics";
 import { invalidateVerifiedModels } from "./verifiedModelProfiles";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { directModelNeedsKey, validateDirectModelConfig, type DirectModelConfig } from "./modelProviders";
@@ -73,13 +74,17 @@ export const directModelTransport: DirectModelTransport = async ({ config: input
     } catch (error) {
       signal?.throwIfAborted();
       if (streamFailure) throw streamFailure;
+      if (error && typeof error === "object" && "message" in error && typeof error.message === "string" &&
+        "code" in error && typeof error.code === "string") {
+        throw new AiDiagnosticError(error.message, error.code, "status" in error && typeof error.status === "number" ? error.status : undefined);
+      }
       throw error instanceof Error ? error : new Error(String(error));
     } finally {
       signal?.removeEventListener("abort", cancel);
     }
   }
   const key = sessionKeys.get(credentialScope(config));
-  if (!key && directModelNeedsKey(config)) throw new Error("请先在设置 → AI 接入中保存 API key。");
+  if (!key && directModelNeedsKey(config)) throw new AiDiagnosticError("请先在设置 → AI 接入中保存 API key。", "direct_auth");
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (config.protocol === "anthropic") {
     headers["x-api-key"] = key ?? "";
@@ -93,10 +98,10 @@ export const directModelTransport: DirectModelTransport = async ({ config: input
     });
   } catch (error) {
     signal?.throwIfAborted();
-    throw new Error("无法连接 API。请检查网络与地址；若服务商限制浏览器跨域访问，请使用桌面安装版。");
+    throw new AiDiagnosticError("无法连接 API。请检查网络与地址；若服务商限制浏览器跨域访问，请使用桌面安装版。", "desktop_network");
   }
-  if (!response.ok) throw new Error(directModelHttpError(response.status));
-  if (!response.body) throw new Error("API 没有返回可读取的响应。");
+  if (!response.ok) throw new AiDiagnosticError(directModelHttpError(response.status), directStatusCode(response.status), response.status);
+  if (!response.body) throw new AiDiagnosticError("API 没有返回可读取的响应。", "desktop_response_invalid");
   if (!onChunk) return readBoundedModelText(response.body, signal);
   await readBoundedModelStream(response.body, onChunk, signal);
   return "";

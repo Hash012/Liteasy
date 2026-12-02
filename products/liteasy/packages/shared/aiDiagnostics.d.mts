@@ -1,0 +1,13 @@
+export type AiFeature = "assistant" | "thin_reading" | "quick_ask" | "workspace_agent" | "visualization" | "research" | "other";
+export type AiMode = "cloud" | "direct" | "visualization" | "chatgpt_plan" | "codex";
+export type AiPhase = "admission" | "connection" | "provider" | "response" | "accounting" | "poll" | "download" | "render" | "execution";
+export const aiFeatures: AiFeature[];
+export const aiModes: AiMode[];
+export const aiPhases: AiPhase[];
+export const uuidPattern: RegExp;
+export const tracePattern: RegExp;
+export const versionPattern: RegExp;
+export const aiQueueMaxAge: number;
+export function classifyAiError(code: unknown): { category: string; phase: AiPhase; label: string };
+export function diagnosticCode(code: unknown): string;
+export function isAiCancellation(error: unknown, signal?: AbortSignal): boolean;

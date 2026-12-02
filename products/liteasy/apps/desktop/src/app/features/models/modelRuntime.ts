@@ -1,3 +1,5 @@
+import { aiDiagnosticsOwnsEndpoint, beginAiOperation } from "../ai-diagnostics/aiDiagnostics";
+import type { AiFeature } from "../../../../../../packages/shared/aiDiagnostics.mjs";
 import type { SettingsState } from "../settings/settings.types";
 import { createModelGateway } from "./modelGateway";
 import { createHttpModelClient, type ModelTransport } from "./modelHttpClient";
@@ -10,6 +12,7 @@ import { getDirectModelConfig, isDirectModelMode } from "./modelProviders";
 type ModelRuntimeDeps = {
   cloudTransport?: ModelTransport;
   directTransport?: DirectModelTransport;
+  feature?: AiFeature;
 };
 
 const directModelUpstreamHosts = [
@@ -58,14 +61,19 @@ export function createModelGatewayFromSettings(
   settings: SettingsState,
   deps: ModelRuntimeDeps = {}
 ) {
+  const feature = deps.feature ?? "other";
   if (isDirectModelMode(settings)) {
+    const operation = beginAiOperation(feature, "direct");
     return createModelGateway({
       cloudModel: createDirectModelClient(getDirectModelConfig(settings), deps.directTransport),
-      policy: getModelPolicyFromSettings(settings)
+      policy: getModelPolicyFromSettings(settings),
+      diagnostics: operation
     });
   }
   const endpoint = settings["models.cloud_proxy_endpoint"];
+  const operation = beginAiOperation(feature, "cloud", { sameAuthority: aiDiagnosticsOwnsEndpoint(endpoint) });
   return createModelGateway({
+    diagnostics: operation,
     cloudModel: createHttpModelClient({
       endpoint: validateModelProxyEndpoint(endpoint, {
         hasTrustedTransport: deps.cloudTransport !== undefined

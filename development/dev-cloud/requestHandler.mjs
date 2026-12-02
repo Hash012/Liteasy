@@ -2,6 +2,8 @@ import { buildAdminConsoleHtml } from "./adminConsole.mjs";
 import { DeviceControlService, DeviceControlError } from "../../products/liteasy/packages/device-control/src/service.mjs";
 import { handleDeviceControl } from "../../products/liteasy/packages/device-control/src/routes.mjs";
 import { SqliteDeviceControlRepository } from "./db/deviceControlRepository.mjs";
+import { createInboxRepository } from "./db/inboxRepository.mjs";
+import { handleInbox, InboxError, inboxMaximumJsonBytes, inboxRoles } from "../../products/liteasy/packages/shared/inbox.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { AuthError, createAuthService } from "./auth/authService.mjs";
@@ -313,6 +315,7 @@ function buildCorsHeaders(request) {
     "Access-Control-Allow-Headers": [
       "Authorization",
       "Content-Type",
+      "X-Idempotency-Key",
       "X-Liteasy-Duplicate-Action",
       "X-Liteasy-File-Name",
       "X-Liteasy-Folder-Id",
@@ -1007,6 +1010,7 @@ export function createDevCloudRequestHandler(customConfig = {}) {
   const database = customConfig.database ?? createDatabase({
     databasePath: customConfig.databasePath
   });
+  const inboxRepository = createInboxRepository(database, customConfig.now);
   const deviceControlService = customConfig.deviceControlService ?? new DeviceControlService(new SqliteDeviceControlRepository(database));
   const externalKnowledgeRunRepository =
     customConfig.externalKnowledgeRunRepository ?? createExternalKnowledgeRunRepository(database);
@@ -1130,6 +1134,31 @@ export function createDevCloudRequestHandler(customConfig = {}) {
       return;
     }
     try {
+      if (await handleInbox({
+        request, url, repository: inboxRepository,
+        authenticate: async ({ admin, mutation }) => {
+          const token = request.headers.authorization?.match(/^Bearer ([^\s]+)$/i)?.[1] ?? "";
+          const session = authService.validateSession(token, admin ? "liteasy-admin" : "liteasy-desktop");
+          if (!admin) return { subjectId: session.userId };
+          if (mutation) {
+            const verifiedAt = Date.parse(session.mfaVerifiedAt ?? "");
+            const age = Date.now() - verifiedAt;
+            if (!Number.isFinite(age)) throw new InboxError("mfa_required", 403);
+            if (age > 300_000 || age < -5000) throw new InboxError("fresh_authentication_required", 403);
+          }
+          const roles = ["platform_admin", ...Object.values(inboxRoles)].filter((role) => platformAdminRepository.hasRole(`user:${session.userId}`, role));
+          return { roles, subjectId: session.userId };
+        },
+        readBody: async () => {
+          if (request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
+            throw new InboxError("request_content_type_invalid", 415);
+          }
+          const body = await readJsonOrWriteError(request, response, inboxMaximumJsonBytes);
+          if (body === null) throw new InboxError("inbox_input_invalid");
+          return body;
+        },
+        send: (value) => writeJson(request, response, 200, value)
+      })) return;
       if (await handleDeviceControl({ request, url, service: deviceControlService,
         authenticate: async (kind) => {
           const token = request.headers.authorization?.match(/^Bearer ([^\s]+)$/i)?.[1] ?? "";
@@ -1143,6 +1172,7 @@ export function createDevCloudRequestHandler(customConfig = {}) {
       })) return;
     } catch (error) {
       if (response.headersSent || writeAuthError(request, response, error)) return;
+      if (error instanceof InboxError) { writeJson(request, response, error.status, { code: error.code, message: "站内信请求未完成。" }); return; }
       if (error instanceof DeviceControlError) { writeJson(request, response, error.status, { code: error.code, message: "设备请求未完成，请检查配对和任务状态。" }); return; }
       throw error;
     }
@@ -3718,6 +3748,10 @@ export function createDevCloudRequestHandler(customConfig = {}) {
               personalization: personalizationRepository.deleteForAccount(ownerKey)
             };
             database.transaction(() => {
+              database.prepare("DELETE FROM inbox_feedback WHERE subject_id = ?").run(account.id);
+              database.prepare("DELETE FROM inbox_notice_dismissals WHERE subject_id = ?").run(account.id);
+              database.prepare("DELETE FROM inbox_notice_reads WHERE subject_id = ?").run(account.id);
+              database.prepare("DELETE FROM inbox_notice_recipients WHERE subject_id = ?").run(account.id);
               database.prepare("DELETE FROM external_knowledge_runs WHERE owner_scope = ?").run(ownerKey);
               database.prepare("DELETE FROM external_pdf_grants WHERE owner_key = ?").run(ownerKey);
               database.prepare("DELETE FROM organization_active_selections WHERE owner_key = ?").run(ownerKey);

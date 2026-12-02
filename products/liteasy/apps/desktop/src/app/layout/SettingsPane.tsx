@@ -1,3 +1,4 @@
+import { AiDiagnosticsPreference } from "../features/ai-diagnostics/AiDiagnosticsPreference";
 import { InfoPopover } from "../shared/ui/productPrimitives";
 import { message } from "../shared/i18n/i18n";
 import { useUiTranslation } from "../shared/i18n/useUiTranslation";
@@ -96,7 +97,7 @@ export function SettingsPane(props: SettingsPaneProps) {
   const panels: Record<SettingsSectionId, ReactNode> = {
     appearance: <ViewSettingsPanel {...shared} />,
     "selection-lookup": <SelectionLookupSettingsPanel {...shared} expandSecurity={searching} />,
-    models: <><ModelConnectionPanel {...shared} expandAdvanced={searching} /><CloudModelUsagePanel session={props.accountSession} /></>,
+    models: <><ModelConnectionPanel {...shared} expandAdvanced={searching} /><CloudModelUsagePanel session={props.accountSession} />{props.accountSession?.issuer && props.accountSession.endpoint && <AiDiagnosticsPreference key={JSON.stringify([props.accountSession.endpoint, props.accountSession.issuer, props.accountSession.userId])} session={props.accountSession} />}</>,
     assistant: <AgentSettingsPanel {...shared} expandCapabilities={searching} onOpenSkillDocument={props.onOpenSkillDocument} />,
     "generation-prompts": <GenerationPromptSettingsPanel {...shared} />,
     "local-mcp": <LocalMcpSettingsPanel />,

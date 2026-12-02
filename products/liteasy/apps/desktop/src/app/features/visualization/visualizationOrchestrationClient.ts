@@ -1,3 +1,5 @@
+import { AiDiagnosticError, beginAiOperation, type AiOperation } from "../ai-diagnostics/aiDiagnostics";
+import { tracePattern } from "../../../../../../packages/shared/aiDiagnostics.mjs";
 import { accountAuthenticatedFetch } from "../account/accountAuthenticatedFetch";
 import type {
   ThinReadingVisualizationGenerationRequest,
@@ -35,7 +37,7 @@ const activeStates = new Set(["cancel_requested", "queued", "running"]);
 const terminalStates = new Set(["cancelled", "failed", "omitted", "succeeded"]);
 
 export class VisualizationOrchestrationClientError extends Error {
-  constructor(public readonly reasonCode: ThinReadingVisualizationOmissionReason) {
+  constructor(public readonly reasonCode: ThinReadingVisualizationOmissionReason, readonly diagnostic?: AiDiagnosticError, readonly fromTerminal = false) {
     super(reasonCode);
   }
 }
@@ -123,10 +125,14 @@ export function createVisualizationOrchestrationClient({
     });
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
+      const data = record(payload);
+      const code = typeof data?.code === "string" ? data.code : "unknown";
+      const traceId = typeof data?.traceId === "string" && tracePattern.test(data.traceId) ? data.traceId : undefined;
+      const diagnostic = new AiDiagnosticError("", [401, 403].includes(response.status) && code === "unknown" ? "desktop_auth" : code, response.status, traceId);
       if (response.status === 401 || response.status === 403) {
-        throw new VisualizationOrchestrationClientError("capability_unavailable");
+        throw new VisualizationOrchestrationClientError("capability_unavailable", diagnostic);
       }
-      throw new VisualizationOrchestrationClientError(reason(record(payload)?.code));
+      throw new VisualizationOrchestrationClientError(reason(code), diagnostic);
     }
     return payload;
   }
@@ -140,7 +146,7 @@ export function createVisualizationOrchestrationClient({
       throw new VisualizationOrchestrationClientError("result_invalid");
     }
     store.remove(pending.requestId);
-    if (payload.status !== "succeeded") throw new VisualizationOrchestrationClientError(reason(payload.reasonCode));
+    if (payload.status !== "succeeded") throw new VisualizationOrchestrationClientError(reason(payload.reasonCode), undefined, true);
     if (!Array.isArray(payload.artifacts) || !Array.isArray(payload.resultArtifactIds) ||
       payload.artifacts.length < 1 || payload.artifacts.length > pending.requestedArtifactCount ||
       payload.resultArtifactIds.length !== payload.artifacts.length ||
@@ -183,6 +189,24 @@ export function createVisualizationOrchestrationClient({
     }
   }
 
+  async function diagnosed<T>(phase: "admission" | "poll", signal: AbortSignal, run: () => Promise<T>, operation: AiOperation) {
+    const attempt = operation.start();
+    try {
+      return await run();
+    } catch (error) {
+      const local = error instanceof VisualizationOrchestrationClientError ? error : undefined;
+      // Terminal job state is already counted by the service. A traced start failure
+      // uses the request's server-issued UUID so both observations can be matched.
+      if (!local?.fromTerminal) {
+        const trace = phase === "admission" ? local?.diagnostic?.traceId : undefined;
+        const observed = trace ? { ...attempt, attemptId: trace.slice(6) } : attempt;
+        operation.failure(observed, local?.diagnostic ?? error, signal, phase,
+          error instanceof TypeError ? "desktop_network" : local?.reasonCode === "result_invalid" ? "desktop_response_invalid" : "unknown");
+      }
+      throw error;
+    }
+  }
+
   return {
     async cancel(input: {
       artifactId: string;
@@ -208,7 +232,7 @@ export function createVisualizationOrchestrationClient({
       return store.list();
     },
     async resumeAndWait(pending: PendingVisualizationRequest, signal: AbortSignal) {
-      return poll(pending, signal);
+      return diagnosed("poll", signal, () => poll(pending, signal), beginAiOperation("visualization", "visualization"));
     },
     async startAndWait(generation: ThinReadingVisualizationGenerationRequest) {
       const denied = preflightCapability(getCapability(), generation);
@@ -221,7 +245,8 @@ export function createVisualizationOrchestrationClient({
         requestedArtifactCount: generation.requestedArtifactCount
       };
       store.put(pending);
-      const initial = await request("/v1/account/visualization/requests", {
+      const operation = beginAiOperation("visualization", "visualization");
+      const initial = await diagnosed("admission", generation.signal, () => request("/v1/account/visualization/requests", {
         body: JSON.stringify({
           artifactId: generation.artifactId,
           nodeId: generation.nodeId,
@@ -229,8 +254,8 @@ export function createVisualizationOrchestrationClient({
           requestedArtifactCount: generation.requestedArtifactCount
         }),
         method: "POST"
-      }, generation.signal);
-      return poll(pending, generation.signal, initial);
+      }, generation.signal), operation);
+      return diagnosed("poll", generation.signal, () => poll(pending, generation.signal, initial), operation);
     }
   };
 }

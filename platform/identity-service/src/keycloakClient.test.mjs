@@ -58,3 +58,19 @@ test("does not claim revocation when activating an account", async () => {
   assert.equal(result.allSessionsRevoked, false);
   assert.deepEqual(result.revokedAudiences, []);
 });
+
+test("queries Keycloak email pagination and returns only directory attributes", async () => {
+  const calls = [];
+  const client = new KeycloakClient(config, { fetchImpl: mockFetch([
+    Response.json({ access_token: "admin-token" }),
+    Response.json([{ id: "reader-1", enabled: false, email: "reader@example.test", emailVerified: true,
+      username: "different", attributes: { nickname: ["Reader"], private: ["unused"] } }])
+  ], calls) });
+  const accounts = await client.listAccounts({ email: "reader@example.test", exact: true, first: 5, max: 25 });
+  assert.deepEqual(accounts, [{ subjectId: "reader-1", enabled: false, email: "reader@example.test", emailVerified: true, nickname: "Reader" }]);
+  const url = new URL(calls[1].url);
+  assert.match(url.pathname, /\/users$/);
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    first: "5", max: "25", briefRepresentation: "false", email: "reader@example.test", exact: "true"
+  });
+});

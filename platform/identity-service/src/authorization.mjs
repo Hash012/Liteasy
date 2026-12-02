@@ -4,7 +4,7 @@ function values(value) {
   return Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
 }
 
-export async function authorizeManagementRequest(header, config, fetchImpl = fetch) {
+export async function authorizeManagementRequest(header, config, fetchImpl = fetch, requiredScopes = ["accounts:write", "sessions:revoke"]) {
   const match = typeof header === "string" ? /^Bearer ([^\s]+)$/i.exec(header.trim()) : null;
   if (!match) throw new IdentityManagementError("management_authentication_required", 401);
   const basic = Buffer.from(
@@ -39,8 +39,7 @@ export async function authorizeManagementRequest(header, config, fetchImpl = fet
     body.iss !== config.issuer ||
     clientId !== config.callerClientId ||
     !values(body.aud).includes(config.audience) ||
-    !scopes.includes("accounts:write") ||
-    !scopes.includes("sessions:revoke")
+    !requiredScopes.every((scope) => scopes.includes(scope))
   ) {
     throw new IdentityManagementError("management_authorization_denied", 403);
   }

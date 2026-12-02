@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Radio, RadioGroup, Spinner, Tab, TabList, Textarea } from "@fluentui/react-components";
+import { Badge, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Radio, RadioGroup, Spinner, Tab, TabList, Textarea } from "@fluentui/react-components";
 import { ArrowSyncRegular, SaveRegular, SendRegular } from "@fluentui/react-icons";
+import { AccountPicker, accountLabel } from "./AccountPicker";
 import { AdminApiError, type AdminApiClient } from "./api";
 import type { AdminInboxFeedback, AdminInboxNotice, InboxNoticeDraft, InboxPage } from "./types";
 
@@ -62,7 +63,8 @@ function createDraft(notice?: AdminInboxNotice) {
   return {
     id: notice?.id ?? crypto.randomUUID(), expectedRevision: notice?.revision ?? 0, title: notice?.title ?? "",
     tag: notice?.tag ?? "", body: notice?.body ?? "", expiresAt: localDateTime(notice?.expiresAt ?? null),
-    audience: notice?.audience ?? "all", recipients: notice?.recipients.join("\n") ?? ""
+    showOnStartup: notice ? notice.showOnStartup ?? false : true,
+    audience: notice?.audience ?? "all", recipients: notice?.recipients ?? []
   };
 }
 
@@ -77,6 +79,7 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
   const fetchPage = useCallback((after: string | null, signal: AbortSignal) => api.inboxNotices(after, signal), [api]);
   const list = useInboxList(fetchPage);
   const [draft, setDraft] = useState(() => createDraft());
+  const [recipientLabels, setRecipientLabels] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<NoticePreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -86,7 +89,7 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
   function payload(): InboxNoticeDraft {
     return {
       ...draft, expiresAt: draft.expiresAt ? new Date(draft.expiresAt).toISOString() : null,
-      recipients: draft.audience === "all" ? [] : [...new Set(draft.recipients.trim().split(/[\s,，]+/u).filter(Boolean))]
+      recipients: draft.audience === "all" ? [] : draft.recipients
     };
   }
 
@@ -135,15 +138,30 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
       <Field label="发送对象"><RadioGroup layout="horizontal" value={draft.audience} onChange={(_, data) => setDraft({ ...draft, audience: data.value === "selected" ? "selected" : "all" })}>
         <Radio value="all" label="全体用户" disabled={busy} /><Radio value="selected" label="指定用户" disabled={busy} />
       </RadioGroup></Field>
-      {draft.audience === "selected" && <Field label="收件人账号 ID" hint="填写 Liteasy Subject ID；每行一个，或用逗号分隔，最多 100 个。" required>
-        <Textarea value={draft.recipients} maxLength={31_000} rows={3} disabled={busy} onChange={(_, data) => setDraft({ ...draft, recipients: data.value })} />
-      </Field>}
+      {draft.audience === "selected" && <div>
+        <p>已选 {draft.recipients.length} / 100 位收件人</p>
+        {draft.recipients.length > 0 && <ul aria-label="已选收件人" className="admin-account-options">
+          {draft.recipients.map((subject) => <li key={subject}>
+            <span>{recipientLabels[subject] ?? subject}</span>
+            <Button type="button" size="small" disabled={busy} aria-label={`移除 ${recipientLabels[subject] ?? subject}`}
+              onClick={() => setDraft((current) => ({ ...current, recipients: current.recipients.filter((id) => id !== subject) }))}>移除</Button>
+          </li>)}
+        </ul>}
+        {draft.recipients.length < 100 && <AccountPicker api={api} recipients disabled={busy} excluded={draft.recipients}
+          onSelect={(account) => {
+            setRecipientLabels((current) => ({ ...current, [account.subjectId]: accountLabel(account) }));
+            setDraft((current) => current.recipients.includes(account.subjectId) || current.recipients.length >= 100 ? current
+              : { ...current, recipients: [...current.recipients, account.subjectId] });
+          }} />}
+      </div>}
       <Field label="到期时间" hint="使用本地时区；留空则一直可见，直到撤回。"><Input type="datetime-local" value={draft.expiresAt} disabled={busy} onChange={(_, data) => setDraft({ ...draft, expiresAt: data.value })} /></Field>
+      <Checkbox label="下次打开桌面端时弹出" checked={draft.showOnStartup} disabled={busy}
+        onChange={(_, data) => setDraft({ ...draft, showOnStartup: data.checked === true })} />
       <Field label="通知正文" hint="纯文本，不解析 HTML。" required>
         <Textarea value={draft.body} maxLength={8000} rows={7} resize="vertical" disabled={busy} onChange={(_, data) => setDraft({ ...draft, body: data.value })} />
       </Field>
       <div className="admin-inbox-actions">
-        <Button appearance="primary" icon={<SaveRegular />} type="submit" disabled={busy || !draft.title.trim() || !draft.tag.trim() || !draft.body.trim() || (draft.audience === "selected" && !draft.recipients.trim())}>保存草稿</Button>
+        <Button appearance="primary" icon={<SaveRegular />} type="submit" disabled={busy || !draft.title.trim() || !draft.tag.trim() || !draft.body.trim() || (draft.audience === "selected" && !draft.recipients.length)}>保存草稿</Button>
         <Button disabled={busy} onClick={() => { try { setPreview({ record: payload() }); } catch { setError("请输入有效的到期时间。"); } }}>预览草稿</Button>
         {draft.expectedRevision > 0 && <Button disabled={busy} onClick={() => setDraft(createDraft())}>新建草稿</Button>}
       </div>
@@ -173,7 +191,8 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
         <DialogContent>
           <div className="admin-inbox-text"><strong>{preview.record.title}</strong> <Badge appearance="outline">{preview.record.tag}</Badge></div>
           <p>发送对象：{audienceDescription(preview.record.audience, preview.record.recipients)}</p>
-          {preview.record.recipients.length > 0 && <p className="admin-inbox-text">{preview.record.recipients.join("、")}</p>}
+          {preview.record.recipients.length > 0 && <p className="admin-inbox-text">{preview.record.recipients.map((subject) => recipientLabels[subject] ?? subject).join("、")}</p>}
+          <p>{preview.record.showOnStartup ? "下次打开桌面端时弹出" : "在站内信收件箱查看"}</p>
           <p>到期时间：{preview.record.expiresAt ? displayTime(preview.record.expiresAt) : "不自动到期"}</p>
           <p className="admin-inbox-text">{preview.record.body}</p>
           {preview.action === "revoke" && <p>撤回后，用户刷新站内信时将不再看到此通知。</p>}

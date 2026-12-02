@@ -1,3 +1,4 @@
+import { beginAiOperation } from "../../ai-diagnostics/aiDiagnostics";
 import { Button, Tooltip } from "@fluentui/react-components";
 import { ArrowResetRegular, ZoomInRegular, ZoomOutRegular } from "@fluentui/react-icons";
 import type { JSX, PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from "react";
@@ -55,8 +56,12 @@ export function RasterIllustrationRenderer({
     let objectUrl: string | null = null;
     setRuntime("loading");
     setAssetUrl(null);
+    const operation = beginAiOperation("visualization", "visualization");
+    const attempt = operation.start();
+    let phase: "download" | "render" = "download";
     void loadAsset(asset.assetRef, controller.signal)
       .then(async (loaded) => {
+        phase = "render";
         await validateRasterImage({
           bytes: loaded.bytes,
           declaredSha256: asset.sha256,
@@ -68,8 +73,11 @@ export function RasterIllustrationRenderer({
         setAssetUrl(objectUrl);
         setRuntime("ready");
       })
-      .catch(() => {
-        if (active && !controller.signal.aborted) setRuntime("error");
+      .catch((error: unknown) => {
+        if (!active || controller.signal.aborted) return;
+        operation.failure(attempt, error, controller.signal, phase, phase === "render" ? "desktop_response_invalid"
+          : error instanceof TypeError ? "desktop_network" : "unknown");
+        setRuntime("error");
       });
     return () => {
       active = false;

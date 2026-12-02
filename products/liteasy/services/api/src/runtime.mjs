@@ -1,3 +1,4 @@
+import { PostgresAiDiagnosticsRepository } from "./aiDiagnosticsRepository.mjs";
 import { PostgresAccountLifecycleRepository } from "./accountLifecycleRepository.mjs";
 import { AccountLifecycleService } from "./accountLifecycleService.mjs";
 import { PostgresAgentArtifactRepository } from "./agentArtifactRepository.mjs";
@@ -75,10 +76,13 @@ export async function startCloudRuntime(config, dependencies = {}) {
   const agentArtifactRepository = dependencies.agentArtifactRepository ??
     new PostgresAgentArtifactRepository(pool);
   const deviceControlService = dependencies.deviceControlService ?? new DeviceControlService(new PostgresDeviceControlRepository(pool));
+  const platformAdminRepository = dependencies.platformAdminRepository ??
+    new PostgresPlatformAdminRepository(pool, { environment: config.environment, identityDirectory: identityAdminClient });
   const accountLifecycleService = dependencies.accountLifecycleService ?? new AccountLifecycleService(
     accountLifecycleRepository,
     identityAdminClient,
-    intuechoLifecycleClient
+    intuechoLifecycleClient,
+    platformAdminRepository.guardAccountStatus?.bind(platformAdminRepository)
   );
   const libraryRepository = dependencies.libraryRepository ?? new PostgresLibraryRepository(pool, {
     literatureProjectionVerifier: literatureAuthorityClient
@@ -125,6 +129,7 @@ export async function startCloudRuntime(config, dependencies = {}) {
     });
   const visualizationRasterOcr = dependencies.visualizationRasterOcr ?? new LocalTesseractRasterOcr();
   const visualizationService = dependencies.visualizationService ?? new VisualizationService({
+    dashboardSample: config.visualization?.dashboardSample,
     authorizeDocument: visualizationDocumentAuthorizer,
     gateway: visualizationProviderGateway,
     objectStore,
@@ -157,8 +162,6 @@ export async function startCloudRuntime(config, dependencies = {}) {
     new PostgresOrganizationPolicyRepository(pool);
   const personalizationRepository = dependencies.personalizationRepository ??
     new PostgresPersonalizationRepository(pool);
-  const platformAdminRepository = dependencies.platformAdminRepository ??
-    new PostgresPlatformAdminRepository(pool, { environment: config.environment });
   const modelProviders = dependencies.modelProviders ?? createModelUpstreamProviders(
     config.models,
     { fetchImpl: dependencies.modelFetch }
@@ -238,6 +241,7 @@ export async function startCloudRuntime(config, dependencies = {}) {
       literatureAuthorityClient,
       modelProxyService,
       cloudModelUsage,
+      aiDiagnosticsRepository: dependencies.aiDiagnosticsRepository ?? new PostgresAiDiagnosticsRepository(pool),
       inboxRepository: dependencies.inboxRepository ?? new PostgresInboxRepository(pool),
       objectStore,
       marketingWaitlist,

@@ -1,3 +1,4 @@
+import { AiDiagnosticError, beginAiOperation } from "../ai-diagnostics/aiDiagnostics";
 import type { GenerateAnswerInput, ModelGenerationResult } from "./modelGateway";
 import { directModelTransport, type DirectModelTransport } from "./directModelTransport";
 import { validateDirectModelConfig, type DirectModelConfig } from "./modelProviders";
@@ -6,7 +7,7 @@ import { validateModelImages } from "./modelImages";
 
 function parseResponseJson(value: string) {
   try { return JSON.parse(value); }
-  catch { throw new Error("模型响应格式无效，请检查 API 协议与服务商状态。"); }
+  catch { throw new AiDiagnosticError("模型响应格式无效，请检查 API 协议与服务商状态。", "desktop_response_invalid"); }
 }
 
 export function buildDirectModelBody(config: DirectModelConfig, input: GenerateAnswerInput) {
@@ -57,7 +58,7 @@ export function createDirectModelStream(protocol: DirectModelConfig["protocol"],
     if (!data) return;
     if (data === "[DONE]") { completed = true; return; }
     const event = parseResponseJson(data);
-    if (event.error || event.type === "error") throw new Error("模型服务返回流式错误，请检查服务商状态及模型额度。");
+    if (event.error || event.type === "error") throw new AiDiagnosticError("模型服务返回流式错误，请检查服务商状态及模型额度。", "direct_rejected");
     let delta = "";
     let reasoningDelta = "";
     let limitReached = false;
@@ -104,30 +105,44 @@ export function createDirectModelStream(protocol: DirectModelConfig["protocol"],
 
 export function createDirectModelClient(inputConfig: DirectModelConfig, transport: DirectModelTransport = directModelTransport) {
   return async (input: GenerateAnswerInput): Promise<ModelGenerationResult> => {
-    input.signal?.throwIfAborted();
-    const config = validateDirectModelConfig(inputConfig);
-    const stream = input.onDelta ? createDirectModelStream(config.protocol, input.onDelta, input.onReasoningDelta, input.requireTerminal) : undefined;
-    const raw = await transport({ config, body: buildDirectModelBody(config, input), signal: input.signal, onChunk: stream?.push });
-    input.signal?.throwIfAborted();
-    let answer: string;
-    if (stream) answer = stream.finish();
-    else {
-      assertModelResponseSize(modelTextBytes(raw), MODEL_RESPONSE_LIMITS.wireBytes, "响应数据");
-      const result = parseResponseJson(raw);
-      const stop = config.protocol === "anthropic" ? result.stop_reason : result.choices?.[0]?.finish_reason;
-      answer = textContent(config.protocol === "anthropic" ? result.content : result.choices?.[0]?.message?.content);
-      const reasoning = config.protocol === "anthropic"
-        ? (result.content ?? []).filter((part: { type: string }) => part.type === "thinking").map((part: { thinking: string }) => part.thinking).join("\n")
-        : textContent(result.choices?.[0]?.message?.reasoning_content ?? result.choices?.[0]?.message?.reasoning);
-      assertModelResponseSize(modelTextBytes(answer), MODEL_RESPONSE_LIMITS.answerBytes, "正文");
-      if (reasoning) {
-        assertModelResponseSize(modelTextBytes(reasoning), MODEL_RESPONSE_LIMITS.reasoningBytes, "推理内容");
-        input.onReasoningDelta?.(reasoning, reasoning);
+    const operation = input.diagnosticAttempt ? undefined : beginAiOperation("other", "direct");
+    const attempt = operation?.start();
+    let phase: "admission" | "response" | "connection" = "admission";
+    try {
+      input.signal?.throwIfAborted();
+      const config = validateDirectModelConfig(inputConfig);
+      const stream = input.onDelta ? createDirectModelStream(config.protocol, input.onDelta, input.onReasoningDelta, input.requireTerminal) : undefined;
+      const body = buildDirectModelBody(config, input);
+      phase = "connection";
+      const raw = await transport({ config, body, signal: input.signal, onChunk: stream?.push });
+      phase = "response";
+      input.signal?.throwIfAborted();
+      let answer: string;
+      if (stream) answer = stream.finish();
+      else {
+        assertModelResponseSize(modelTextBytes(raw), MODEL_RESPONSE_LIMITS.wireBytes, "响应数据");
+        const result = parseResponseJson(raw);
+        const stop = config.protocol === "anthropic" ? result.stop_reason : result.choices?.[0]?.finish_reason;
+        answer = textContent(config.protocol === "anthropic" ? result.content : result.choices?.[0]?.message?.content);
+        const reasoning = config.protocol === "anthropic"
+          ? (result.content ?? []).filter((part: { type: string }) => part.type === "thinking").map((part: { thinking: string }) => part.thinking).join("\n")
+          : textContent(result.choices?.[0]?.message?.reasoning_content ?? result.choices?.[0]?.message?.reasoning);
+        assertModelResponseSize(modelTextBytes(answer), MODEL_RESPONSE_LIMITS.answerBytes, "正文");
+        if (reasoning) {
+          assertModelResponseSize(modelTextBytes(reasoning), MODEL_RESPONSE_LIMITS.reasoningBytes, "推理内容");
+          input.onReasoningDelta?.(reasoning, reasoning);
+        }
+        if (stop === "length" || stop === "max_tokens") throw new Error("模型输出达到长度上限，请缩小生成范围后重试。");
+        if (input.requireTerminal && !["stop", "end_turn", "stop_sequence"].includes(stop)) throw new Error("模型未提供正常完成回执。");
+        if (!answer.trim()) throw new Error("模型未返回文本，请检查所选模型是否支持对话。");
       }
-      if (stop === "length" || stop === "max_tokens") throw new Error("模型输出达到长度上限，请缩小生成范围后重试。");
-      if (input.requireTerminal && !["stop", "end_turn", "stop_sequence"].includes(stop)) throw new Error("模型未提供正常完成回执。");
-      if (!answer.trim()) throw new Error("模型未返回文本，请检查所选模型是否支持对话。");
+      return { answer, ...(input.requireTerminal ? { terminal: "completed" as const } : {}), trace: { backend: "direct_api", endpoint: config.endpoint, mode: "live", provider: config.provider, source: "direct_api" } };
+    } catch (error) {
+      const typed = error instanceof AiDiagnosticError || input.signal?.aborted || !(error instanceof Error) || error.name === "AbortError"
+        ? error : new AiDiagnosticError(error.message, phase === "admission" ? "model_request_invalid"
+          : phase === "response" ? "desktop_response_invalid" : "unknown", undefined, undefined, phase);
+      if (attempt) operation?.failure(attempt, typed, input.signal);
+      throw typed;
     }
-    return { answer, ...(input.requireTerminal ? { terminal: "completed" as const } : {}), trace: { backend: "direct_api", endpoint: config.endpoint, mode: "live", provider: config.provider, source: "direct_api" } };
   };
 }

@@ -1,3 +1,4 @@
+import { AiDiagnosticError, beginAiOperation, directStatusCode } from "../ai-diagnostics/aiDiagnostics";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { InferenceProvider, InferenceTerminal, InferenceRequest } from "./inferenceProvider";
 
@@ -28,6 +29,8 @@ export function createChatgptPlanClient(scope: string, active: () => boolean) {
           chunks.onmessage = value => { if (active() && !input.signal?.aborted) input.onDelta?.(value); };
           const cancel = () => { void invoke("chatgpt_plan_cancel").catch(() => undefined); };
           input.signal?.addEventListener("abort", cancel, { once: true });
+          const operation = beginAiOperation("research", "chatgpt_plan");
+          const attempt = operation.start();
           try {
             const receipt = await invoke<InferenceTerminal>("chatgpt_plan_infer", {
               request: { scope, accountId, model: input.model, input: input.messages, tools: input.tools ?? [] }, chunks,
@@ -35,6 +38,14 @@ export function createChatgptPlanClient(scope: string, active: () => boolean) {
             check(); input.signal?.throwIfAborted();
             if (receipt.status !== "completed") throw new Error("模型流未成功完成。");
             return receipt;
+          } catch (error) {
+            const http = typeof error === "string" ? /^chatgpt_inference_http_([1-5]\d{2})$/.exec(error) : null;
+            const status = http ? Number(http[1]) : undefined;
+            const code = status ? directStatusCode(status)
+              : error === "chatgpt_inference_unavailable" || error === "chatgpt_stream_interrupted" ? "desktop_network"
+                : error === "chatgpt_plan_usage_not_authorized" || error === "chatgpt_refresh_failed_sign_in_required" ? error : null;
+            if (active()) operation.failure(attempt, code ? new AiDiagnosticError("", code, status) : error, input.signal, undefined, "chatgpt_plan_failed");
+            throw error;
           } finally { input.signal?.removeEventListener("abort", cancel); }
         },
       };

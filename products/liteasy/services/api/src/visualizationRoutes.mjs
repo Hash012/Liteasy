@@ -2,6 +2,10 @@ import { requireFreshMfa } from "./identityVerifier.mjs";
 import { normalizeVisualizationAuditQuery, VisualizationServiceError } from "./visualizationService.mjs";
 
 const adminReadQueryKeys = new Map([
+  ["/v1/admin/visualization/dashboard/account-quota", new Set(["subjectId"])],
+  ["/v1/admin/visualization/dashboard/samples", new Set()],
+  ["/v1/admin/visualization/dashboard", new Set(["from", "to"])],
+  ["/v1/admin/visualization/dashboard/details", new Set(["from", "to", "kind", "state", "subjectId", "routeId", "operation", "traceId", "cursor"])],
   ["/v1/admin/visualization/providers", new Set()],
   ["/v1/admin/visualization/quota-policies", new Set(["limit", "subjectId"])],
   ["/v1/admin/visualization/usage", new Set(["limit", "subjectId"])],
@@ -79,10 +83,11 @@ async function desktopIdentity(runtime, request) {
   );
 }
 
-async function adminPrincipal(runtime, request, { fresh = false, environment } = {}) {
+async function adminPrincipal(runtime, request, { fresh = false, environment, clientId } = {}) {
   const identity = await runtime.identityVerifier.verifyAuthorizationHeader(
     request.headers.authorization,
-    "liteasy-admin"
+    "liteasy-admin",
+    clientId
   );
   if (fresh) requireFreshMfa(identity, { environment });
   return runtime.platformAdminRepository.principal(identity);
@@ -91,6 +96,7 @@ async function adminPrincipal(runtime, request, { fresh = false, environment } =
 export async function handleVisualizationRequest({
   config,
   readJsonBody,
+  reportAi,
   request,
   response,
   runtime,
@@ -100,9 +106,16 @@ export async function handleVisualizationRequest({
 }) {
   if (request.method === "POST" && url.pathname === "/v1/account/visualization/requests") {
     const identity = await desktopIdentity(runtime, request);
-    const input = accountStartInput(await readJsonBody(request, 16 * 1024));
-    const projection = await runtime.visualizationOrchestrationService.start(identity.subject, input, traceId);
-    sendGenerationProjection(sendJson, response, projection);
+    try {
+      const input = accountStartInput(await readJsonBody(request, 16 * 1024));
+      const projection = await runtime.visualizationOrchestrationService.start(identity.subject, input, traceId);
+      sendGenerationProjection(sendJson, response, projection);
+    } catch (error) {
+      if (!request.aborted && !response.destroyed) {
+        reportAi?.({ subjectId: identity.subject, feature: "visualization", mode: "visualization", traceId, attemptId: traceId.slice(6) }, error);
+      }
+      throw error;
+    }
     return true;
   }
 
@@ -150,13 +163,18 @@ export async function handleVisualizationRequest({
   }
 
   const adminReads = new Map([
+    ["/v1/admin/visualization/dashboard/account-quota", "dashboardAccountQuota"],
+    ["/v1/admin/visualization/dashboard/samples", "dashboardSamples"],
+    ["/v1/admin/visualization/dashboard", "dashboard"],
+    ["/v1/admin/visualization/dashboard/details", "dashboardDetails"],
     ["/v1/admin/visualization/providers", "listProviderRoutes"],
     ["/v1/admin/visualization/quota-policies", "listQuotaPolicies"],
     ["/v1/admin/visualization/usage", "listUsage"],
     ["/v1/admin/visualization/audit", "listAudit"]
   ]);
   if (request.method === "GET" && adminReads.has(url.pathname)) {
-    const principal = await adminPrincipal(runtime, request);
+    const clientId = url.pathname.startsWith("/v1/admin/visualization/dashboard") ? config.identity?.adminClientId : undefined;
+    const principal = await adminPrincipal(runtime, request, { clientId });
     const input = adminReadInput(url);
     sendJson(response, 200, await runtime.visualizationService[adminReads.get(url.pathname)](principal, input));
     return true;

@@ -81,6 +81,33 @@ if [[ ! "$identity_introspection_id" =~ $uuid_pattern ]]; then
   exit 1
 fi
 
+lifecycle_client_id=$(client_id liteasy-account-lifecycle)
+if [[ ! "$lifecycle_client_id" =~ $uuid_pattern ]]; then
+  echo "Unable to resolve the account lifecycle client." >&2
+  exit 1
+fi
+
+directory_scope_id=$(client_scope_id accounts:read)
+if [[ ! "$directory_scope_id" =~ $uuid_pattern ]]; then
+  "$kcadm" create client-scopes --config "$config_file" -r liteasy \
+    -s name=accounts:read -s protocol=openid-connect \
+    -s 'attributes={"include.in.token.scope":"true","display.on.consent.screen":"false"}' >/dev/null
+fi
+lifecycle_defaults=$("$kcadm" get "clients/$lifecycle_client_id/default-client-scopes" \
+  --config "$config_file" -r liteasy --fields id --format csv --noquotes)
+for scope in accounts:read accounts:write sessions:revoke; do
+  scope_id=$(client_scope_id "$scope")
+  if [[ ! "$scope_id" =~ $uuid_pattern ]]; then
+    echo "Unable to resolve the account lifecycle scope: $scope" >&2
+    exit 1
+  fi
+  if [[ $'\n'"$lifecycle_defaults"$'\n' == *$'\n'"$scope_id"$'\n'* ]]; then
+    "$kcadm" delete "clients/$lifecycle_client_id/default-client-scopes/$scope_id" --config "$config_file" -r liteasy
+  fi
+  "$kcadm" update "clients/$lifecycle_client_id/optional-client-scopes/$scope_id" \
+    --config "$config_file" -r liteasy -n -b '{}' >/dev/null
+done
+
 visualization_scope_id=$(client_scope_id visualization:generate)
 if [[ ! "$visualization_scope_id" =~ $uuid_pattern ]]; then
   "$kcadm" create client-scopes \

@@ -10,6 +10,8 @@ import { PostgresPersonalizationRepository } from "./personalizationRepository.m
 import { PostgresExternalKnowledgeRepository } from "./externalKnowledgeService.mjs";
 import { PostgresCloudModelUsageRepository } from "./cloudModelUsageRepository.mjs";
 
+import { PostgresAiDiagnosticsRepository } from "./aiDiagnosticsRepository.mjs";
+
 const config = loadCloudConfig();
 const pool = createPostgresPool(config.database);
 const objectStore = new S3ObjectStore(config.s3);
@@ -17,6 +19,7 @@ try {
   await verifyPostgresReadiness(pool);
   await verifyPostgresMigrations(pool);
   const cloudModelUsage = await new PostgresCloudModelUsageRepository(pool).recoverExpired();
+  const aiDiagnosticsPruned = await new PostgresAiDiagnosticsRepository(pool).prune();
   await objectStore.assertSecurityConfiguration();
   const libraryRepository = new PostgresLibraryRepository(pool);
   const pdfUploadService = new PdfUploadService(
@@ -31,7 +34,7 @@ try {
     new PostgresPersonalizationRepository(pool),
     new PostgresExternalKnowledgeRepository(pool)
   ).run();
-  process.stdout.write(`${JSON.stringify({ ...result, cloudModelUsage, pdfSecurity })}\n`);
+  process.stdout.write(`${JSON.stringify({ ...result, cloudModelUsage, pdfSecurity, aiDiagnosticsPruned })}\n`);
   if (storageMaintenanceHasFailures(result) || pdfSecurity.failures.length > 0 || pdfSecurity.remaining > 0) {
     throw new Error("storage_maintenance_incomplete");
   }

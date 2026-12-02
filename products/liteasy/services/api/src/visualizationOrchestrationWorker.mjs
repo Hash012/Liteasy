@@ -151,7 +151,7 @@ export class VisualizationOrchestrationWorker {
         modality,
         requestedBy: source.intent.requestedBy === "automatic" ? "automatic" : "explicit"
       }
-    }, { signal, traceId: claim.traceId });
+    }, { signal, traceId: claim.traceId, generationRequestId: claim.requestId });
     const reservationIds = [generation.reservation.reservationId];
     let submissionStarted = false;
     try {
@@ -181,7 +181,7 @@ export class VisualizationOrchestrationWorker {
             reservationGroupId: generation.reservation.reservationGroupId ?? generation.reservation.reservationId,
             requestedBy: source.intent.requestedBy === "automatic" ? "automatic" : "explicit"
           }
-        }, { signal, traceId: claim.traceId });
+        }, { signal, traceId: claim.traceId, generationRequestId: claim.requestId });
         reservationIds.push(primaryGeneration.reservation.reservationId);
         rasterAsset = await this.visualizationService.materializeRasterAsset({
           image: primaryGeneration.result,

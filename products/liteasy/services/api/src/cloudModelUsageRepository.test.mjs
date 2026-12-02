@@ -4,6 +4,7 @@ import test from "node:test";
 import pg from "pg";
 import { migratePostgres } from "./migrations.mjs";
 import { PostgresCloudModelUsageRepository } from "./cloudModelUsageRepository.mjs";
+import { PostgresInboxRepository } from "./inboxRepository.mjs";
 import { PostgresPlatformAdminRepository } from "./platformAdminRepository.mjs";
 
 const connectionString = process.env.LITEASY_MODEL_TEST_DATABASE_URL;
@@ -19,9 +20,15 @@ test("PostgreSQL enforces cloud token holds, adjustments, settlement and seven B
   try {
     await owner.query(`CREATE SCHEMA ${schema}`);
     await migratePostgres(pool);
-    const usage = new PostgresCloudModelUsageRepository(pool, { globalDailyTokens: 1_000_000, sourceKeySecret: "integration-source-key" });
+    const usage = new PostgresCloudModelUsageRepository(pool, { meteringEnabled: true, sourceKeySecret: "integration-source-key" });
     const admin = new PostgresPlatformAdminRepository(pool, { environment: "test" });
+    const inbox = new PostgresInboxRepository(pool);
     const principal = { subjectId: "test.admin", roles: ["platform_admin"] };
+    assert.equal((await usage.overview()).today.limitTokens, 200_000_000);
+    const adjustPlatform = (limitTokens, expectedRevision, idempotencyKey = randomUUID()) =>
+      admin.setCloudModelPlatformQuota(principal, usage, {
+        limitTokens, expectedRevision, idempotencyKey, traceId: "trace_platform_quota", reason: "Exercise platform quota"
+      });
     const first = await usage.overview("user.alpha");
     assert.equal(first.days.length, 7);
     assert.equal(first.today.limitTokens, 5_000_000);
@@ -38,6 +45,15 @@ test("PostgreSQL enforces cloud token holds, adjustments, settlement and seven B
     await assert.rejects(adjust("user.alpha", 100, 1, randomUUID(), "2000-01-01"), { code: "model_quota_day_changed" });
     await assert.rejects(admin.getCloudModelUsage({ roles: ["developer_diagnostics"] }, usage), { code: "platform_admin_required" });
 
+    const firstReminders = (await inbox.summary("user.alpha", true)).startupReminders;
+    assert.equal(firstReminders.length, 1);
+    assert.match(firstReminders[0].body, /5,000,000.*300/);
+    assert.equal(firstReminders[0].expiresAt, first.resetsAt);
+    assert.deepEqual((await inbox.summary("user.beta", true)).startupReminders, []);
+    assert.deepEqual((await inbox.adminNotices({ after: null })).items, []);
+    await assert.rejects(inbox.changeNotice(principal, { id: firstReminders[0].id, expectedRevision: 1 }, "revoke"),
+      { code: "inbox_not_found" });
+
     const candidates = Array.from({ length: 4 }, () => ({ requestId: randomUUID(), subject: "user.alpha", source: "127.0.0.1" }));
     const admissions = await Promise.allSettled(candidates.map((candidate) => usage.reserve(candidate)));
     const admittedIndex = admissions.findIndex(({ status }) => status === "fulfilled");
@@ -52,7 +68,15 @@ test("PostgreSQL enforces cloud token holds, adjustments, settlement and seven B
     assert.equal(pending.reservedTokens, 180);
     assert.equal(pending.totalTokens, 0);
 
+    await pool.query(`ALTER TABLE inbox_notices ADD CONSTRAINT fixture_fail_notice CHECK (source <> 'cloud_model_quota') NOT VALID`);
+    await assert.rejects(adjust("user.alpha", 0, 1), { code: "23514" });
+    assert.equal((await usage.overview("user.alpha")).today.limitTokens, 300);
+    await pool.query("ALTER TABLE inbox_notices DROP CONSTRAINT fixture_fail_notice");
     await adjust("user.alpha", 0, 1);
+    const latestReminders = (await inbox.summary("user.alpha", true)).startupReminders;
+    assert.equal(latestReminders.length, 1);
+    assert.match(latestReminders[0].body, /300.*0 Token/);
+    assert.equal((await inbox.notices("user.alpha", { after: null })).items.length, 2);
     await assert.rejects(usage.reserve(candidates.find((item) => item !== admitted)), { code: "model_quota_exhausted" });
     const actual = { inputTokens: 100, outputTokens: 32, cachedTokens: 40 };
     await Promise.all([usage.finish(admitted.requestId, actual), usage.finish(admitted.requestId, actual)]);
@@ -74,9 +98,16 @@ test("PostgreSQL enforces cloud token holds, adjustments, settlement and seven B
     assert.equal(report.today.totalTokens, 132);
     assert.equal(report.days[1].totalTokens, 50);
 
-    const limited = new PostgresCloudModelUsageRepository(pool, { globalDailyTokens: 132 });
-    await assert.rejects(limited.reserve({ requestId: randomUUID(), subject: "user.beta" }), { code: "model_platform_quota_exhausted" });
+    const limitKey = randomUUID();
+    const limit = await adjustPlatform(132, 0, limitKey);
+    assert.deepEqual(await adjustPlatform(132, 0, limitKey), limit);
+    await assert.rejects(adjustPlatform(250, 0), { code: "model_platform_quota_revision_conflict" });
+    assert.equal((await usage.overview()).today.remainingTokens, 0);
+    await assert.rejects(usage.reserve({ requestId: randomUUID(), subject: "user.beta" }), { code: "model_platform_quota_exhausted" });
     await assert.rejects(new PostgresCloudModelUsageRepository(pool).reserve({ requestId: randomUUID(), subject: "user.beta" }), { code: "model_cloud_disabled" });
+    await adjustPlatform(0, 1);
+    await assert.rejects(usage.reserve({ requestId: randomUUID(), subject: "user.beta" }), { code: "model_cloud_disabled" });
+    await adjustPlatform(1_000_000, 2);
     const lostPreflight = { requestId: randomUUID(), subject: "user.beta" };
     const lostSubmission = { requestId: randomUUID(), subject: "user.beta" };
     await usage.reserve(lostPreflight);
@@ -88,6 +119,8 @@ test("PostgreSQL enforces cloud token holds, adjustments, settlement and seven B
     assert.equal((await usage.overview()).today.reservedTokens, 140);
     const audit = await pool.query("SELECT count(*)::integer AS count FROM audit_events WHERE action = 'cloud_model_quota_updated'");
     assert.equal(audit.rows[0].count, 2);
+    await adjust("user.alpha", 0, 2);
+    assert.equal((await inbox.notices("user.alpha", { after: null })).items.length, 2);
   } finally {
     await pool.end();
     try { await owner.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); }

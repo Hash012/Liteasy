@@ -1,4 +1,5 @@
-import { accountAuthenticatedFetch } from "../account/accountAuthenticatedFetch";
+import { AiDiagnosticError, aiDiagnosticVersion } from "../ai-diagnostics/aiDiagnostics";
+import { accountAuthenticatedFetch, AccountRequestNotDispatchedError } from "../account/accountAuthenticatedFetch";
 import { cloudModelErrorMessage } from "./cloudModelErrors";
 import type { GenerateAnswerInput, ModelGenerationResult } from "./modelGateway";
 import type { ModelExecutionTrace } from "./modelExecution";
@@ -71,26 +72,15 @@ function isAnswerPayload(payload: unknown): payload is AnswerPayload {
 }
 
 async function readBackendError(response: ModelTransportResponse) {
-  try {
-    const payload = await response.json();
-    if (payload && typeof payload === "object") {
-      const localized = "code" in payload ? cloudModelErrorMessage(payload.code) : null;
-      const trace = "traceId" in payload && typeof payload.traceId === "string" ? `（${payload.traceId}）` : "";
-      if (localized) return `${localized}${trace}`;
-      if ("message" in payload && typeof payload.message === "string") {
-        return `${payload.message}${trace}`;
-      }
-      if ("error" in payload && typeof payload.error === "string") {
-        return payload.error;
-      }
-      if ("code" in payload && typeof payload.code === "string") {
-        return payload.code;
-      }
-    }
-  } catch {
-    return null;
-  }
-  return null;
+  const value = await response.json().catch(() => null);
+  const payload = value as { code?: unknown; message?: unknown; error?: unknown; traceId?: unknown } | null;
+  const code = typeof payload?.code === "string" ? payload.code
+    : [401, 403].includes(response.status) ? "desktop_auth" : "unknown";
+  const traceId = typeof payload?.traceId === "string" ? payload.traceId : undefined;
+  const trace = traceId ? `（${traceId}）` : "";
+  const detail = cloudModelErrorMessage(code) ?? (typeof payload?.message === "string" ? payload.message
+    : typeof payload?.error === "string" ? payload.error : typeof payload?.code === "string" ? code : "");
+  return { code, detail: detail ? detail + trace : "", traceId };
 }
 
 function buildExecutionTrace(
@@ -181,7 +171,9 @@ async function readStreamingAnswer(input: {
         : "code" in event && typeof event.code === "string" ? event.code
           : "error" in event && typeof event.error === "string" ? event.error : "unknown_stream_error");
       const trace = "traceId" in event && typeof event.traceId === "string" ? `（${event.traceId}）` : "";
-      throw new Error(`模型流式请求失败（${input.source}）：${detail}${trace}`);
+      throw new AiDiagnosticError(`模型流式请求失败（${input.source}）：${detail}${trace}`,
+        "code" in event && typeof event.code === "string" ? event.code : "unknown", input.response.status,
+        "traceId" in event && typeof event.traceId === "string" ? event.traceId : undefined);
     }
     if ("type" in event && event.type === "delta" && "delta" in event && typeof event.delta === "string") {
       budget.answer(event.delta);
@@ -224,35 +216,42 @@ export function createHttpModelClient({
   return async (input: GenerateAnswerInput): Promise<ModelGenerationResult> => {
     input.signal?.throwIfAborted();
     validateModelImages(input.images);
+    const attempt = input.diagnosticAttempt;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "X-Idempotency-Key": attempt?.attemptId ?? crypto.randomUUID()
+    };
+    if (attempt?.includeContext) {
+      headers["X-Liteasy-AI-Context"] = [attempt.feature, attempt.operationId, aiDiagnosticVersion, attempt.retryId ?? "", attempt.trackRecovery ? 1 : 0].join(";");
+    }
     const transportRequest: ModelTransportRequest = {
       body: JSON.stringify({
         ...(input.outputFormat ? { outputFormat: input.outputFormat } : {}),
         prompt: input.prompt,
         ...(input.images?.length ? { images: input.images } : {})
       }),
-      headers: {
-        "Content-Type": "application/json",
-        "X-Idempotency-Key": crypto.randomUUID()
-      },
+      headers,
       method: "POST",
       url: buildModelServiceUrl(endpoint, Boolean(input.onDelta))
     };
     if (input.signal) {
       transportRequest.signal = input.signal;
     }
+    let receivedResponse = false;
     try {
       const response = await transport(transportRequest);
+      receivedResponse = true;
       if (input.signal?.aborted) await response.body?.cancel(input.signal.reason).catch(() => undefined);
       input.signal?.throwIfAborted();
 
       if (!response.ok) {
-        const detail = await readBackendError(response);
+        const { code, detail, traceId } = await readBackendError(response);
         if (input.images?.length && /model_request_invalid|model request is invalid|model_images_unsupported|does not support image/i.test(detail ?? ""))
-          throw new Error("当前云端服务或所选模型尚不支持图片上下文。请更新服务或选择支持图片的模型连接后重试。");
-        throw new Error(
+          throw new AiDiagnosticError("当前云端服务或所选模型尚不支持图片上下文。请更新服务或选择支持图片的模型连接后重试。", code, response.status, traceId);
+        throw new AiDiagnosticError(
           detail
             ? `模型服务请求失败（${source} ${response.status}）：${detail}`
-            : `模型服务请求失败（${source} ${response.status}）`
+            : `模型服务请求失败（${source} ${response.status}）`, code, response.status, traceId
         );
       }
 
@@ -277,6 +276,12 @@ export function createHttpModelClient({
         answer: payload.answer,
         trace: buildExecutionTrace(payload, endpoint, source)
       };
+    } catch (error) {
+      if (error instanceof AiDiagnosticError || input.signal?.aborted ||
+        error instanceof AccountRequestNotDispatchedError || error instanceof Error && error.name === "AbortError") throw error;
+      if (error instanceof TypeError && !receivedResponse) throw new AiDiagnosticError(error.message, "desktop_network");
+      if (error instanceof Error && receivedResponse) throw new AiDiagnosticError(error.message, "desktop_response_invalid");
+      throw error;
     } finally {
       globalThis.dispatchEvent?.(new Event(cloudModelUsageChanged));
     }

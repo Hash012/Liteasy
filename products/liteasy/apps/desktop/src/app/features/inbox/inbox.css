@@ -9,3 +9,8 @@
 .inbox-compose { display: grid; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--border-subtle); }
 .inbox-feedback-heading { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; text-align: start; }
 .inbox-empty { padding: 16px; text-align: center; }
+.inbox-startup-surface { width: min(560px, calc(100vw - 32px)); }
+.inbox-startup-content { max-height: 50vh; overflow-y: auto; }
+.inbox-startup-heading { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 8px; }
+.inbox-startup-heading time { color: var(--text-secondary); font-size: 0.85em; }
+.inbox-startup-content .inbox-body { padding: 0; margin: 8px 0; }

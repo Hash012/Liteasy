@@ -16,6 +16,8 @@ test("notice drafts validate recipients, free-form tags, and bound plain-text in
   assert.throws(() => noticeDraft({ ...draft, recipients: [] }), { code: "inbox_audience_invalid" });
   assert.throws(() => noticeDraft({ ...draft, body: "\u0000" }), { code: "inbox_input_invalid" });
   assert.throws(() => noticeDraft({ ...draft, body: "\uD800" }), { code: "inbox_input_invalid" });
+  assert.throws(() => noticeDraft({ ...draft, showOnStartup: "true" }), { code: "inbox_input_invalid" });
+  assert.equal(noticeDraft({ ...draft, showOnStartup: true }).showOnStartup, true);
   assert.throws(() => noticeDraft({ ...draft, expiresAt: "invalid" }), { code: "inbox_expiry_invalid" });
 });
 
@@ -41,7 +43,7 @@ test("PostgreSQL inbox isolates recipients, serializes retries, and removes priv
   assert.equal(initial.notice.revision, 1);
   assert.deepEqual(await repository.saveDraft(actor, draft), initial);
   assert.equal((await repository.notices(owner, { after: null })).items.some((item) => item.id === draft.id), false);
-  const saved = await repository.saveDraft(actor, { ...draft, title: "Updated Release", expectedRevision: 1 });
+  const saved = await repository.saveDraft(actor, { ...draft, title: "Updated Release", showOnStartup: true, expectedRevision: 1 });
   assert.equal(saved.notice.revision, 2);
   await assert.rejects(repository.changeNotice(actor, { id: draft.id, expectedRevision: 1 }, "publish"), { code: "inbox_version_conflict" });
   const [published, retried] = await Promise.all([
@@ -53,6 +55,14 @@ test("PostgreSQL inbox isolates recipients, serializes retries, and removes priv
   assert.equal((await repository.notices(other, { after: null })).items.some((item) => item.id === draft.id), false);
   await assert.rejects(repository.markRead(other, draft.id), { code: "inbox_not_found", status: 404 });
   const unread = (await repository.summary(owner)).unreadCount;
+  const startup = async (subject) => (await repository.summary(subject, true)).startupReminders.map((item) => item.id);
+  assert.ok((await startup(owner)).includes(draft.id));
+  assert.equal((await startup(other)).includes(draft.id), false);
+  await repository.dismissReminders(other, [draft.id]);
+  assert.equal((await pool.query("SELECT 1 FROM inbox_notice_dismissals WHERE subject_id = $1", [other])).rowCount, 0);
+  await Promise.all([repository.dismissReminders(owner, [draft.id]), repository.dismissReminders(owner, [draft.id])]);
+  assert.equal((await startup(owner)).includes(draft.id), false);
+  assert.equal((await repository.summary(owner)).unreadCount, unread);
   await Promise.all([repository.markRead(owner, draft.id), repository.markRead(owner, draft.id)]);
   assert.equal((await repository.summary(owner)).unreadCount, unread - 1);
   await repository.changeNotice(actor, { id: draft.id, expectedRevision: 3 }, "revoke");
@@ -89,8 +99,9 @@ test("PostgreSQL inbox isolates recipients, serializes retries, and removes priv
   await lifecycle.purgeLiteasyData(deletion);
   assert.equal((await repository.feedback(owner, { after: null })).items.length, 0);
   const { rows: [privateData] } = await pool.query(`SELECT
+    (SELECT count(*) FROM inbox_notice_dismissals WHERE subject_id = $1)::int AS dismissals,
     (SELECT count(*) FROM inbox_notice_reads WHERE subject_id = $1)::int AS reads,
     (SELECT count(*) FROM inbox_notice_recipients WHERE subject_id = $1)::int AS recipients`, [owner]);
-  assert.deepEqual(privateData, { reads: 0, recipients: 0 });
+  assert.deepEqual(privateData, { dismissals: 0, reads: 0, recipients: 0 });
   await assert.rejects(repository.submitFeedback(owner, feedback), { code: "account_deletion_started" });
 });

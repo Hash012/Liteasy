@@ -191,6 +191,18 @@ function optionalModelProvider(env, provider, environment, { requiredForMetering
   });
 }
 
+function visualizationDashboardSample(env) {
+  const subjectId = env.LITEASY_VISUALIZATION_SAMPLE_SUBJECT?.trim();
+  const requestIds = env.LITEASY_VISUALIZATION_SAMPLE_REQUESTS?.trim();
+  if (!subjectId && !requestIds) return undefined;
+  const requests = [...new Set((requestIds ?? "").split(",").map((id) => id.trim()))];
+  if (!/^[A-Za-z0-9._:-]{1,300}$/.test(subjectId ?? "") || requests.length > 2 ||
+      requests.some((id) => !/^[A-Za-z0-9._:-]{1,200}$/.test(id))) {
+    throw new Error("cloud_config_invalid: visualization dashboard sample account and one or two request IDs are required");
+  }
+  return Object.freeze({ subjectId, requests: Object.freeze(requests) });
+}
+
 function normalizePrefix(value) {
   const prefix = (value ?? "documents").trim().replace(/^\/+|\/+$/g, "");
   if (!prefix || prefix.split("/").some((part) => part === "." || part === "..")) {
@@ -281,13 +293,14 @@ export function loadCloudConfig(env = process.env) {
   if (mobileClientId && [desktopClientId, adminClientId, managementClientId, intuechoServiceClientId, visualizationServiceClientId, literatureServiceClientId].includes(mobileClientId)) {
     throw new Error("cloud_config_invalid: LITEASY_IDP_MOBILE_CLIENT_ID must be a distinct public client");
   }
-  const tokenBudget = env.LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT?.trim();
-  const globalDailyTokens = !tokenBudget || tokenBudget === "0" ? 0 : parsePositiveInteger(
-    tokenBudget, "LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT", 0, 1_000_000_000
+  const legacyBudget = env.LITEASY_MODEL_GLOBAL_DAILY_TOKEN_LIMIT?.trim();
+  const meteringEnabled = parseBoolean(
+    env.LITEASY_MODEL_METERING_ENABLED, "LITEASY_MODEL_METERING_ENABLED",
+    /^\d+$/.test(legacyBudget ?? "") && Number(legacyBudget) > 0
   );
-  const openai = optionalModelProvider(env, "openai", environment, { requiredForMetering: globalDailyTokens > 0 });
+  const openai = optionalModelProvider(env, "openai", environment, { requiredForMetering: meteringEnabled });
   const modelProviders = openai ? { openai } : {};
-  const sourceKeySecret = globalDailyTokens ? requireDeploymentSecret(env, "LITEASY_MODEL_SOURCE_KEY_SECRET") : undefined;
+  const sourceKeySecret = meteringEnabled ? requireDeploymentSecret(env, "LITEASY_MODEL_SOURCE_KEY_SECRET") : undefined;
   return Object.freeze({
     allowedOrigins: Object.freeze(parseAllowedOrigins(required(env, "LITEASY_ALLOWED_ORIGINS"), environment)),
     database: Object.freeze({
@@ -326,7 +339,7 @@ export function loadCloudConfig(env = process.env) {
       })
     }),
     models: Object.freeze({
-      globalDailyTokens,
+      meteringEnabled,
       providers: Object.freeze(modelProviders),
       sourceKeySecret,
       trustGatewayIp: parseBoolean(env.LITEASY_MODEL_TRUST_GATEWAY_IP, "LITEASY_MODEL_TRUST_GATEWAY_IP"),
@@ -394,6 +407,7 @@ export function loadCloudConfig(env = process.env) {
       region: required(env, "LITEASY_S3_REGION")
     }),
     visualization: Object.freeze({
+      dashboardSample: visualizationDashboardSample(env),
       egressHostnames: parseVisualizationEgressHostnames(env.LITEASY_VISUALIZATION_EGRESS_HOSTNAMES),
       secrets: parseVisualizationSecrets(env.LITEASY_VISUALIZATION_SECRETS_JSON)
     })
@@ -434,7 +448,7 @@ export function publicCloudConfig(config) {
     databaseTls: config.database.sslMode,
     environment: config.environment,
     identity: "oidc+jwks+rfc7662",
-    modelProxy: config.models?.globalDailyTokens > 0 && config.models.providers?.openai ? "configured" : "unavailable",
+    modelProxy: config.models?.meteringEnabled && config.models.providers?.openai ? "configured" : "unavailable",
     objectStorage: "s3",
     region: config.s3.region
   };

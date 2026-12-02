@@ -11,7 +11,7 @@ function transactionHarness(query) {
     async query(sql, values) {
       const normalized = sql.trim();
       calls.push({ sql: normalized, values });
-      if (new Set(["BEGIN ISOLATION LEVEL SERIALIZABLE", "COMMIT", "ROLLBACK"]).has(normalized)) {
+      if (new Set(["BEGIN ISOLATION LEVEL SERIALIZABLE", "BEGIN ISOLATION LEVEL READ COMMITTED", "COMMIT", "ROLLBACK"]).has(normalized)) {
         return { rows: [] };
       }
       return query(normalized, values, calls);
@@ -96,7 +96,10 @@ test("does not allow revoking the final active platform administrator", async ()
     if (sql.includes("SELECT * FROM platform_role_grants WHERE grant_id")) {
       return { rows: [roleRow({ activated_at: new Date(), state: "active" })] };
     }
-    if (sql.includes("count(*)::integer AS count")) return { rows: [{ count: 0 }] };
+    if (sql.includes("pg_try_advisory_xact_lock")) return { rows: [{ locked: true }] };
+    if (sql.includes("WHERE subject_id = $1 AND state = 'active'")) {
+      return { rows: [roleRow({ state: "active" })] };
+    }
     return { rows: [] };
   });
   const repository = new PostgresPlatformAdminRepository(harness.pool, { environment: "production" });

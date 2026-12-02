@@ -23,6 +23,56 @@ function requirePlatformAdmin(principal) {
   return identifier(principal.subjectId, "identity_subject_invalid");
 }
 
+const dashboardStates = {
+  requests: ["queued", "running", "cancel_requested", "succeeded", "failed", "cancelled", "omitted"],
+  calls: ["started", "succeeded", "failed", "cancelled", "timed_out"],
+  artifacts: ["ready", "degraded", "pending_revalidation", "hidden"]
+};
+
+function dashboardInput(input, details = false) {
+  const day = (value) => {
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(value ?? "") ? Date.parse(`${value}T00:00:00.000Z`) : NaN;
+    if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== value) {
+      throw new VisualizationServiceError("visualization_dashboard_date_invalid");
+    }
+    return parsed;
+  };
+  const start = day(input.from);
+  const end = day(input.to);
+  const dayMs = 86_400_000;
+  if (start > end || end - start >= 90 * dayMs ||
+      end > Math.floor((Date.now() + 28_800_000) / dayMs) * dayMs) {
+    throw new VisualizationServiceError("visualization_dashboard_range_invalid");
+  }
+  const range = { from: new Date(start - 28_800_000).toISOString(), to: new Date(end + dayMs - 28_800_000).toISOString() };
+  if (!details) return range;
+  const kind = input.kind;
+  if (!Object.hasOwn(dashboardStates, kind) || (input.state && !dashboardStates[kind].includes(input.state)) ||
+      ((input.routeId || input.operation) && kind !== "calls") || (input.traceId && kind !== "requests") ||
+      (input.operation && !["structured_generation", "image_generation", "validation"].includes(input.operation))) {
+    throw new VisualizationServiceError("visualization_dashboard_filter_invalid");
+  }
+  let cursor = null;
+  if (input.cursor !== undefined) {
+    try {
+      if (!/^[A-Za-z0-9_-]{1,1000}$/.test(input.cursor)) throw new Error();
+      cursor = JSON.parse(Buffer.from(input.cursor, "base64url").toString());
+      if (!Number.isFinite(Date.parse(cursor.at)) || Date.parse(cursor.at) < Date.parse(range.from) ||
+          Date.parse(cursor.at) >= Date.parse(range.to) || typeof cursor.id !== "string" ||
+          !/^[A-Za-z0-9._:-]{1,200}$/.test(cursor.id) || typeof cursor.subject !== "string" || cursor.subject.length > 300) throw new Error();
+    } catch {
+      throw new VisualizationServiceError("visualization_dashboard_cursor_invalid");
+    }
+  }
+  const subjectId = input.subjectId ?? null;
+  if (subjectId !== null && !/^[A-Za-z0-9._:-]{1,300}$/.test(subjectId)) {
+    throw new VisualizationServiceError("visualization_subject_invalid");
+  }
+  return { ...range, kind, cursor, subjectId, state: input.state || null,
+    routeId: input.routeId ? identifier(input.routeId, "visualization_route_invalid") : null,
+    operation: input.operation || null, traceId: input.traceId ? identifier(input.traceId, "trace_id_invalid") : null };
+}
+
 function mutationInput(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new VisualizationServiceError("visualization_admin_input_invalid");
@@ -196,7 +246,7 @@ export class VisualizationServiceError extends Error {
 }
 
 export class VisualizationService {
-  constructor({ authorizeDocument, gateway, objectStore, rasterOcr, repository, validateArtifact }) {
+  constructor({ authorizeDocument, gateway, objectStore, rasterOcr, repository, validateArtifact, dashboardSample }) {
     if (!repository || !gateway || typeof authorizeDocument !== "function" ||
       typeof validateArtifact !== "function") {
       throw new Error("visualization_service_dependencies_invalid");
@@ -206,6 +256,7 @@ export class VisualizationService {
     this.objectStore = objectStore;
     this.rasterOcr = rasterOcr;
     this.repository = repository;
+    this.dashboardSample = dashboardSample;
     this.validateArtifact = validateArtifact;
   }
 
@@ -359,6 +410,7 @@ export class VisualizationService {
         const invocation = await this.repository.startProviderInvocation({
           dataClass,
           idempotencyKey: reserved.reservation.idempotencyKey,
+          generationRequestId: context.generationRequestId,
           invocationId,
           modality: reserved.reservation.modality,
           operation,
@@ -634,6 +686,28 @@ export class VisualizationService {
     const actorId = requirePlatformAdmin(principal);
     mutationInput(input);
     try { return await this.repository.setQuotaPolicy(input.subjectId, { ...input, updatedBy: actorId }); } catch (error) { throw publicError(error); }
+  }
+
+  async dashboard(principal, input) {
+    requirePlatformAdmin(principal);
+    return this.repository.dashboard(dashboardInput(input));
+  }
+
+  async dashboardSamples(principal) {
+    requirePlatformAdmin(principal);
+    return this.repository.dashboardSamples(this.dashboardSample);
+  }
+
+  async dashboardAccountQuota(principal, input) {
+    requirePlatformAdmin(principal);
+    try {
+      return await this.repository.dashboardAccountQuota(identifier(input.subjectId, "visualization_subject_invalid"));
+    } catch (error) { throw publicError(error); }
+  }
+
+  async dashboardDetails(principal, input) {
+    requirePlatformAdmin(principal);
+    return this.repository.dashboardDetails(dashboardInput(input, true));
   }
 
   async listUsage(principal, input = {}) {
