@@ -1,3 +1,4 @@
+import { AdminPageActions } from "./AdminPage";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button, Field, Input, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Textarea } from "@fluentui/react-components";
 import { ArrowSyncRegular, SaveRegular } from "@fluentui/react-icons";
@@ -18,7 +19,8 @@ function requestError(error: unknown) {
   return "云端模型数据暂不可用，请稍后重试。";
 }
 
-export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, initialSubject }: {
+export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, onBack, initialSubject }: {
+  onBack?: () => void;
   initialSubject?: string;
   onOpenAiErrors?: () => void;
   api: AdminApiClient;
@@ -109,8 +111,11 @@ export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, ini
   }
 
   return <section className="admin-section" aria-label="云端模型额度">
-    {onOpenAiErrors && <Button appearance="subtle" onClick={onOpenAiErrors}>查看云端额度相关错误</Button>}
     <h2>云端模型额度</h2>
+    {(onBack || onOpenAiErrors) && <AdminPageActions>
+      {onBack && <Button onClick={onBack}>返回配额</Button>}
+      {onOpenAiErrors && <Button onClick={onOpenAiErrors}>查看云端额度相关错误</Button>}
+    </AdminPageActions>}
     <p>按北京时间统计平台云端模型；不含自设 API。总计为输入加输出，缓存命中不重复计算。</p>
     <Button appearance="subtle" icon={<ArrowSyncRegular />} onClick={() => setRefresh((value) => value + 1)}>刷新全平台用量</Button>
     {overviewError ? <p role="alert">{overviewError}</p> : !overview ? <Spinner size="tiny" label="正在读取全平台用量…" /> : <>

@@ -141,7 +141,7 @@ export function createAdminApiClient({
       return cloudPost<{ accounts: AccountIdentity[]; partial: boolean }>("/v1/admin/accounts/resolve", { subjectIds }, signal);
     },
     audit(input: AuditQuery = {}, signal?: AbortSignal) {
-      return cloudPost<{ events: AuditEvent[]; nextBefore: string | null; nextCursor: string | null }>("/v1/admin/audit/list", input, signal);
+      return cloudPost<{ events: AuditEvent[]; nextBefore: string | null; nextCursor: string | null; page?: number; totalPages?: number }>("/v1/admin/audit/list", input, signal);
     },
     downloadSupportDocument(input: { documentId: string; grantId: string }) {
       return fetchImpl(`${cloudUrl}/v1/admin/support/documents/download`, {
@@ -172,8 +172,8 @@ export function createAdminApiClient({
     },
     forumPage<K extends "annotations" | "appeals" | "audit">(kind: K, query: ForumQuery, signal?: AbortSignal) {
       const search = new URLSearchParams();
-      for (const [key, value] of Object.entries(query)) if (value) search.set(key, value);
-      return request<AdminPageResult<{ annotations: ForumAnnotation; appeals: ForumTagAppeal; audit: ForumAudit }[K]>>(
+      for (const [key, value] of Object.entries(query)) if (value) search.set(key, String(value));
+      return request<AdminPageResult<{ annotations: ForumAnnotation; appeals: ForumTagAppeal; audit: ForumAudit }[K]> & { page?: number; totalPages?: number }>(
         forumUrl, `/v1/admin/forum/${kind}?${search}`, { cache: "no-store", method: "GET", signal }
       );
     },
@@ -232,6 +232,9 @@ export function createAdminApiClient({
     changeInboxNotice(action: "publish" | "revoke", input: { id: string; expectedRevision: number }) {
       return cloudPost<{ notice: AdminInboxNotice }>(`/v1/admin/inbox/notices/${action}`, input);
     },
+    deleteInboxNotice(input: { id: string; expectedRevision: number }) {
+      return cloudPost<{ ok: boolean }>("/v1/admin/inbox/notices/delete", input);
+    },
     inboxFeedback(status: AdminInboxFeedback["status"], after: string | null, signal: AbortSignal) {
       const query = new URLSearchParams({ status });
       if (after) query.set("after", after);
@@ -254,6 +257,12 @@ export function createAdminApiClient({
           body: JSON.stringify({ action: input.action, reason: input.reason, expectedUpdatedAt: input.expectedUpdatedAt }),
           method: "POST"
         }
+      );
+    },
+    deleteForumAnnotation({ annotationId, ...input }: { annotationId: string; reason: string; expectedUpdatedAt: string }) {
+      return request<{ ok: boolean; traceId?: string }>(
+        forumUrl, `/v1/admin/forum/annotations/${encodeURIComponent(annotationId)}/delete`,
+        { body: JSON.stringify(input), method: "POST" }
       );
     },
     resolveForumTagAppeal(input: { appealId: string; decision: "accepted" | "rejected"; reason: string; expectedVersion?: string }) {

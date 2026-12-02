@@ -1,3 +1,4 @@
+import { AdminPageActions } from "./AdminPage";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle,
@@ -282,12 +283,12 @@ export function AccountsView({ api, actor, onReauthenticate, onOpenAiErrors, onO
 
   return <section className="admin-section" aria-label="账号与角色">
     {subjectId ? <>
-      <Link href="#accounts" onClick={() => setSubjectId("")}>返回账号列表</Link>
-      <div className="admin-action-row">
+      <AdminPageActions>
+        <Button as="a" href="#accounts" onClick={() => setSubjectId("")}>返回账号列表</Button>
         {onOpenQuotas && <Button onClick={() => onOpenQuotas(subjectId)}>查看配额</Button>}
         {onOpenForum && <Button onClick={() => onOpenForum(subjectId)}>查看论坛治理</Button>}
         {onOpenAiErrors && <Button onClick={() => onOpenAiErrors(subjectId)}>查看 AI 错误</Button>}
-      </div>
+      </AdminPageActions>
       <AccountDetails key={subjectId} api={api} subjectId={subjectId} actor={actor}
         restored={restored?.subjectId === subjectId && readAccountDraft(actor) ? restored : null}
         onRefresh={() => setRefresh((value) => value + 1)} onReauthenticate={onReauthenticate} />

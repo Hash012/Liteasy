@@ -1,3 +1,4 @@
+import { AdminPageActions } from "./AdminPage";
 import { AccountLabel } from "./AccountLabel";
 import { useEffect, useState } from "react";
 import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Option, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Textarea } from "@fluentui/react-components";
@@ -175,8 +176,8 @@ function CreateGrant({ api, onReauthenticate, onBack, onCreated }: Omit<Props, "
 
   const errorNotice = <ErrorNotice error={error} fallback={fallback} onReauthenticate={onReauthenticate} />;
   return <section className="admin-section">
-    <Button appearance="subtle" disabled={busy} onClick={onBack}>返回授权列表</Button>
     <h2>新建 PDF 支持授权</h2>
+    <AdminPageActions><Button disabled={busy} onClick={onBack}>返回授权列表</Button></AdminPageActions>
     <div className="admin-form">
       <LibraryTargetPicker api={api} disabled={busy} target={target} onChange={(next) => {
         setTarget(next);
@@ -307,8 +308,8 @@ function GrantDetail({ api, actor, grant, onReauthenticate, onBack, onRevoked }:
   const [revoking, setRevoking] = useState(false);
   const errorNotice = <ErrorNotice error={error} fallback="操作失败，请刷新授权状态后重试。" onReauthenticate={onReauthenticate} />;
   return <section className="admin-section">
-    <Button appearance="subtle" disabled={busy} onClick={onBack}>返回授权列表</Button>
     <h2>{grant.documentName ?? grant.documentId}</h2>
+    <AdminPageActions><Button disabled={busy} onClick={onBack}>返回授权列表</Button></AdminPageActions>
     <dl className="admin-details">
       <div><dt>文献库</dt><dd>{grant.scopeName ?? grant.scopeId}</dd></div>
       <div><dt>受托人</dt><dd>{grant.granteeEmail ?? grant.granteeSubject}</dd></div>

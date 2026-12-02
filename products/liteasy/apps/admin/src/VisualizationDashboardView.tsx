@@ -1,3 +1,4 @@
+import { AdminPageActions } from "./AdminPage";
 import { useEffect, useMemo, useState } from "react";
 import { Button, Field, Input, Spinner, Tab, TabList, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@fluentui/react-components";
 import { AccountPicker } from "./AccountPicker";
@@ -181,8 +182,8 @@ function DetailList({ api, range, filters, onBack }: {
   }, [api, effective.from, effective.to, filters, account, cursor, reload, traceId]);
 
   return <section className="admin-section">
-    <Button onClick={onBack} appearance="subtle">返回汇总</Button>
     <h2>{filters.kind === "artifacts" ? "产物验证记录" : filters.kind === "calls" ? "供应商调用明细" : filters.state === "failed" ? "失败请求明细" : "生成请求明细"}</h2>
+    <AdminPageActions><Button onClick={onBack}>返回汇总</Button></AdminPageActions>
     <p>{effective.from} 至 {effective.to}{filters.routeId && <> · {filters.routeId}</>}{filters.operation && <> · {display(filters.operation)}</>} {filters.state && <> · {display(filters.state)}</>}</p>
     <AccountPicker api={api} selected={account} disabled={false} onSelect={(value) => { setCursor(undefined); setAccount(value); }}
       onClear={() => { setCursor(undefined); setAccount(undefined); }} />
@@ -286,7 +287,7 @@ export function VisualizationDashboardView({ api, principal, onOpenAiErrors }: P
 
   if (!authorized) return <p role="status">可视化治理需要平台管理员权限。</p>;
   return <div className="admin-view">
-    {onOpenAiErrors && <Button appearance="subtle" onClick={onOpenAiErrors}>查看可视化错误</Button>}
+    {onOpenAiErrors && <AdminPageActions><Button onClick={onOpenAiErrors}>查看可视化错误</Button></AdminPageActions>}
     <TabList selectedValue={pane} onTabSelect={(_, option) => {
       setPane(option.value as Pane);
       setFilters(undefined);

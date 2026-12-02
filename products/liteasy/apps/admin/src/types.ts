@@ -229,11 +229,11 @@ export type ForumAudit = {
 };
 export type ForumQuery = {
   subjectId?: string; status?: string; from?: string; to?: string;
-  id?: string; resourceId?: string; traceId?: string; cursor?: string;
+  id?: string; resourceId?: string; traceId?: string; cursor?: string; page?: number;
 };
 export type AdminPageResult<T> = { items: T[]; nextCursor: string | null };
 export type AuditQuery = {
-  action?: string; before?: string; cursor?: string; limit?: number; supportGrantId?: string;
+  action?: string; before?: string; cursor?: string; limit?: number; supportGrantId?: string; page?: number;
   actorId?: string; resourceId?: string; traceId?: string; from?: string; to?: string;
 };
 

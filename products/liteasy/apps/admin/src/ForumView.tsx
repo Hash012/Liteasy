@@ -13,12 +13,12 @@ import type { DirectoryAccount, ForumAnnotation, ForumQuery, ForumTagAppeal } fr
 
 type Kind = "appeals" | "annotations";
 type Row = ForumAnnotation | ForumTagAppeal;
-type Action = "withdraw" | "restore" | "accepted" | "rejected";
+type Action = "withdraw" | "restore" | "delete" | "accepted" | "rejected";
 const statusLabels: Record<string, string> = {
   active: "有效", withdrawn: "已撤回", pending: "待处理", accepted: "已移除标签", rejected: "已维持标签"
 };
 const actionLabels: Record<Action, string> = {
-  withdraw: "撤回批注", restore: "恢复批注", accepted: "移除标签", rejected: "维持标签"
+  withdraw: "撤回批注", restore: "恢复批注", delete: "永久删除批注", accepted: "移除标签", rejected: "维持标签"
 };
 const actions = Object.keys(actionLabels);
 const rowId = (row: Row) => "appealId" in row ? row.appealId : row.id;
@@ -46,7 +46,7 @@ function version(row: Row) {
 
 function canAct(row: Row, action: Action) {
   if ("appealId" in row) return Boolean(row.reviewVersion) && row.detailsAvailable !== false && row.status === "pending" && ["accepted", "rejected"].includes(action);
-  return row.withdrawnAt ? action === "restore" : action === "withdraw";
+  return row.withdrawnAt ? action === "restore" || action === "delete" : action === "withdraw";
 }
 
 export function ForumView({ api, actor, visible, refreshKey, filterSubject, onOpenAccount, onOpenAudit, onReauthenticate }: {
@@ -62,7 +62,7 @@ export function ForumView({ api, actor, visible, refreshKey, filterSubject, onOp
   const [reason, setReason] = useState("");
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ traceId?: string }>();
+  const [result, setResult] = useState<{ traceId?: string; action: Action }>();
   const [reload, setReload] = useState(0);
   const origin = useRef<HTMLElement>();
   const mfa = error instanceof AdminApiError && [401, 403].includes(error.status) &&
@@ -118,11 +118,13 @@ export function ForumView({ api, actor, visible, refreshKey, filterSubject, onOp
     try {
       const response = "appealId" in row
         ? await api.resolveForumTagAppeal({ appealId: row.appealId, decision: action as "accepted" | "rejected", expectedVersion: row.reviewVersion!, reason: value })
-        : await api.moderateForumAnnotation({ annotationId: row.id, action: action as "withdraw" | "restore", expectedUpdatedAt: row.updatedAt, reason: value });
-      setResult(response);
+        : action === "delete" ? await api.deleteForumAnnotation({ annotationId: row.id, expectedUpdatedAt: row.updatedAt, reason: value })
+          : await api.moderateForumAnnotation({ annotationId: row.id, action: action as "withdraw" | "restore", expectedUpdatedAt: row.updatedAt, reason: value });
+      setResult({ ...response, action });
       setPending(undefined);
       setReload((value) => value + 1);
-      await inspect(kind, rowId(row));
+      if (action === "delete") closeDetail();
+      else await inspect(kind, rowId(row));
     } catch (failure) {
       setError(failure);
     } finally { setBusy(false); }
@@ -137,7 +139,7 @@ export function ForumView({ api, actor, visible, refreshKey, filterSubject, onOp
       <Tab value="appeals">平台标签申诉</Tab>
       <Tab value="annotations">公开批注</Tab>
     </TabList>
-    {result && <MessageBar intent="success"><MessageBarBody>治理记录已更新。{" "}
+    {result && <MessageBar intent="success"><MessageBarBody>{result.action === "delete" ? "批注已永久删除。" : "治理记录已更新。"}{" "}
       {result.traceId && <Button size="small" onClick={() => onOpenAudit(result.traceId!)}>查看审计</Button>}
     </MessageBarBody></MessageBar>}
     <div className={detail || detailLoading || detailError ? "admin-forum-split" : ""}>
@@ -171,6 +173,7 @@ export function ForumView({ api, actor, visible, refreshKey, filterSubject, onOp
       </aside>}
     </div>
     {pending && <AdminActionDialog title={`确认${actionLabels[pending.action]}`} detail={"appealId" in pending.row ? `#${pending.row.tag}` : pending.row.body.slice(0, 120)}
+      consequence={pending.action === "delete" ? "批注正文、历史版本和关联回复将永久删除，审计会保留操作记录。" : undefined}
       busy={busy} range={{ min: 8, max: kind === "appeals" ? 2000 : 1000 }} reason={reason} onReason={setReason}
       error={error} onConfirm={(text) => void confirm(text)} onClose={() => {
         if (error instanceof AdminApiError && error.status === 409) void inspect(kind, rowId(pending.row));

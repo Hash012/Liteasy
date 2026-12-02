@@ -50,6 +50,30 @@ test("saves a custom tag and multiple recipients and confirms publish separately
   expect(saveInboxDraft).toHaveBeenCalledWith(expect.objectContaining({ audience: "selected", showOnStartup: false, tag: "抢先体验", recipients: ["user-one", "user-two"], body: "包含新的功能" }));
 });
 
+test("only offers permanent deletion for a revoked notice and confirms its revision", async () => {
+  const base = { tag: "测试", body: "通知详情", createdAt: "2026-11-30T00:00:00Z",
+    publishedAt: "2026-11-30T00:00:00Z", expiresAt: null, audience: "all", recipients: [], showOnStartup: true };
+  const published = { ...base, id: "active", title: "已发布的通知", status: "published", revision: 2 };
+  const revoked = { ...base, id: "removed", title: "已撤回的通知", status: "revoked", revision: 3 };
+  let items = [published, revoked];
+  const deleteInboxNotice = vi.fn(async () => {
+    items = [published];
+    return { ok: true };
+  });
+  const api = { deleteInboxNotice, inboxNotices: async () => ({ items, next: null }) } as unknown as AdminApiClient;
+  render(<InboxNoticesView api={api} onReauthenticate={vi.fn()} />);
+  const row = (await screen.findByText(revoked.title)).closest("li")!;
+  expect(screen.getAllByRole("button", { name: "删除" })).toHaveLength(1);
+  fireEvent.click(within(row).getByRole("button", { name: "删除" }));
+  const dialog = screen.getByRole("dialog", { name: "确认永久删除通知" });
+  expect(deleteInboxNotice).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认永久删除" }));
+  expect(await screen.findByText("通知已永久删除。")).toBeVisible();
+  expect(deleteInboxNotice).toHaveBeenCalledWith({ id: revoked.id, expectedRevision: revoked.revision });
+  expect(screen.queryByText(revoked.title)).not.toBeInTheDocument();
+  expect(screen.getByText(published.title)).toBeVisible();
+});
+
 test("processes user feedback with an internal note and switches status filters", async () => {
   const item = { id: "feedback-id", title: "用户建议", body: "描述问题", subjectId: "subject-1", createdAt: "2026-11-30T00:00:00Z", note: "", status: "pending", resolutionAt: null };
   const inboxFeedback = vi.fn(async (status) => ({ items: status === "pending" ? [item] : [], next: null }));

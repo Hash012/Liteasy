@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Option, Spinner, Textarea } from "@fluentui/react-components";
 import { AdminApiError, type AdminApiClient } from "./api";
+import { AdminPageActions } from "./AdminPage";
 import { CloudModelQuotaView } from "./CloudModelQuotaView";
 import { LibraryTargetPicker } from "./LibraryTargetPicker";
 import { capacityBytes, capacityUnits, clearStorageQuotaDraft, formatBytes, libraryAdminError, normalizedReason, readStorageQuotaDraft, requiresAuthentication, saveStorageQuotaDraft, type CapacityUnit } from "./libraryAdmin";
@@ -22,13 +23,16 @@ export function QuotasView(props: Props) {
       <Button onClick={() => setPane("storage")}>管理云端文献存储配额</Button>
     </section>
   </div>;
-  return <>
-    <Button appearance="subtle" onClick={() => { clearStorageQuotaDraft(); setPane(null); }}>返回配额</Button>
-    {pane === "model" ? <CloudModelQuotaView initialSubject={props.initialSubject} api={props.api} onReauthenticate={props.onReauthenticate} onOpenAiErrors={props.onOpenAiErrors} /> : <StorageQuotaView {...props} />}
-  </>;
+  function onBack() {
+    clearStorageQuotaDraft();
+    setPane(null);
+  }
+  return pane === "model" ? <CloudModelQuotaView initialSubject={props.initialSubject} api={props.api}
+    onReauthenticate={props.onReauthenticate} onOpenAiErrors={props.onOpenAiErrors} onBack={onBack} />
+    : <StorageQuotaView {...props} onBack={onBack} />;
 }
 
-function StorageQuotaView({ api, actor, onReauthenticate }: Props) {
+function StorageQuotaView({ api, actor, onReauthenticate, onBack }: Props & { onBack: () => void }) {
   const [draft] = useState(() => readStorageQuotaDraft(actor));
   const [target, setTarget] = useState<LibraryTarget | null>(draft?.target ?? null);
   const [amount, setAmount] = useState(draft?.amount ?? "");
@@ -112,6 +116,7 @@ function StorageQuotaView({ api, actor, onReauthenticate }: Props) {
   return <div className="admin-view">
     <section className="admin-section">
       <h2>云端文献存储配额</h2>
+      <AdminPageActions><Button onClick={onBack}>返回配额</Button></AdminPageActions>
       <LibraryTargetPicker api={api} target={target} disabled={saving} onChange={changeTarget} />
       {loading && <Spinner size="small" label="正在读取配额" />}
       {target && !loading && !quota && error && !needsMfa && <Button onClick={() => {

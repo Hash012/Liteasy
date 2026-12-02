@@ -91,6 +91,29 @@ test("loads identity, policy, retrieval, audit, and forum data into task views",
   expect(screen.getByText("trace-1")).toBeInTheDocument();
 });
 
+test("explains each audit source and jumps directly to a requested page", async () => {
+  const audit = vi.fn(async ({ page }) => ({ events: [], page, totalPages: 7 }));
+  const forumPage = vi.fn(async (_kind, { page }) => ({ items: [], page, totalPages: 2 }));
+  const api = {
+    audit, forumPage,
+    identity: async () => ({ authentication: { fresh: true, methods: ["mfa"] }, principal: { grants: [], roles: ["platform_admin"], subjectId: "admin" } })
+  } as unknown as AdminApiClient;
+  window.history.replaceState(null, "", "#audit");
+  render(<AdminWorkspace api={api} onLogout={vi.fn()} onReauthenticate={vi.fn()}
+    session={{ accessToken: "token", expiresAt: "2026-08-07T01:00:00.000Z", mode: "oauth", subjectId: "admin" }} />);
+  expect(await screen.findByText("第 1 页 / 共 7 页")).toBeVisible();
+  fireEvent.click(screen.getByText(/^审计动作代码说明/));
+  expect(screen.getByText("platform_role_granted")).toBeVisible();
+  fireEvent.change(screen.getByRole("spinbutton", { name: "跳转页码" }), { target: { value: "6" } });
+  fireEvent.click(screen.getByRole("button", { name: "跳转" }));
+  expect(await screen.findByText("第 6 页 / 共 7 页")).toBeVisible();
+  expect(audit).toHaveBeenLastCalledWith(expect.objectContaining({ page: 6, limit: 50 }), expect.any(AbortSignal));
+  fireEvent.click(screen.getByRole("tab", { name: "论坛" }));
+  expect(await screen.findByText("第 1 页 / 共 2 页")).toBeVisible();
+  expect(screen.getByText("delete", { selector: "code" })).toBeVisible();
+  expect(forumPage).toHaveBeenLastCalledWith("audit", expect.objectContaining({ page: 1 }), expect.any(AbortSignal));
+});
+
 test("historical appeals with unknown submission audience show status without enabling review", async () => {
   const api = {
     identity: async () => ({ authentication: { fresh: true, methods: ["mfa"] }, principal: { grants: [], roles: ["platform_admin"], subjectId: "admin" } }),

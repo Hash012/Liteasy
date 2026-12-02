@@ -43,7 +43,9 @@ function useInboxList<Item extends { id: string }>(fetchPage: (after: string | n
     load();
     return () => request.current?.abort();
   }, [load]);
-  return { ...list, loading, error, load };
+  return { ...list, loading, error, load, remove: (id: string) => setList((current) => ({
+    ...current, items: current.items.filter((item) => item.id !== id)
+  })) };
 }
 
 function localDateTime(iso: string | null) {
@@ -71,9 +73,10 @@ function createDraft(notice?: AdminInboxNotice) {
 
 type NoticePreview = {
   record: InboxNoticeDraft;
-  action?: "publish" | "revoke";
+  action?: "publish" | "revoke" | "delete";
 };
 
+const noticeActions = { publish: "发布", revoke: "撤回", delete: "永久删除" };
 const noticeStatuses = { draft: "草稿", published: "已发布", revoked: "已撤回" };
 
 export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClient; onReauthenticate: () => Promise<void> }) {
@@ -113,10 +116,16 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
     setBusy(true); setError(""); setStatus("");
     try {
       const { action, record } = preview;
-      await api.changeInboxNotice(action, { id: record.id, expectedRevision: record.expectedRevision });
+      const input = { id: record.id, expectedRevision: record.expectedRevision };
+      if (action === "delete") {
+        await api.deleteInboxNotice(input);
+        list.remove(record.id);
+      } else {
+        await api.changeInboxNotice(action, input);
+      }
       if (draft.id === record.id) setDraft(createDraft());
       setPreview(null);
-      setStatus(action === "publish" ? "通知已发布。" : "通知已撤回。");
+      setStatus(`通知已${noticeActions[action]}。`);
       list.load();
     } catch (failure) {
       setPreview(null);
@@ -187,6 +196,7 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
             <Button size="small" appearance="primary" icon={<SendRegular />} disabled={busy} onClick={() => inspect(notice, "publish")}>发布</Button>
           </>}
           {notice.status === "published" && <Button size="small" disabled={busy} onClick={() => inspect(notice, "revoke")}>撤回</Button>}
+          {notice.status === "revoked" && <Button size="small" disabled={busy} onClick={() => inspect(notice, "delete")}>删除</Button>}
         </div>
       </li>)}
     </ul>
@@ -194,7 +204,7 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
     {list.next && <Button disabled={list.loading || busy} onClick={() => list.load(list.next)}>加载更多</Button>}
     {preview && <Dialog open onOpenChange={(_, data) => { if (!data.open && !busy) setPreview(null); }}>
       <DialogSurface><DialogBody>
-        <DialogTitle>{preview.action === "publish" ? "确认发布通知" : preview.action === "revoke" ? "确认撤回通知" : "通知预览"}</DialogTitle>
+        <DialogTitle>{preview.action ? `确认${noticeActions[preview.action]}通知` : "通知预览"}</DialogTitle>
         <DialogContent>
           <div className="admin-inbox-text"><strong>{preview.record.title}</strong> <Badge appearance="outline">{preview.record.tag}</Badge></div>
           <p>发送对象：{audienceDescription(preview.record.audience, preview.record.recipients)}</p>
@@ -202,11 +212,12 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
           <p>{preview.record.showOnStartup ? "下次打开桌面端时弹出" : "在站内信收件箱查看"}</p>
           <p>到期时间：{preview.record.expiresAt ? displayTime(preview.record.expiresAt) : "不自动到期"}</p>
           <p className="admin-inbox-text">{preview.record.body}</p>
+          {preview.action === "delete" && <p>通知正文、收件人和阅读记录将永久删除。</p>}
           {preview.action === "revoke" && <p>撤回后，用户刷新站内信时将不再看到此通知。</p>}
         </DialogContent>
         <DialogActions>
           <Button disabled={busy} onClick={() => setPreview(null)}>{preview.action ? "取消" : "关闭"}</Button>
-          {preview.action && <Button appearance="primary" disabled={busy} onClick={() => void confirm()}>{preview.action === "publish" ? "确认发布" : "确认撤回"}</Button>}
+          {preview.action && <Button appearance="primary" disabled={busy} onClick={() => void confirm()}>{`确认${noticeActions[preview.action]}`}</Button>}
         </DialogActions>
       </DialogBody></DialogSurface>
     </Dialog>}

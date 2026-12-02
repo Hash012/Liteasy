@@ -652,3 +652,50 @@ textarea {
   min-width: 0;
   max-width: 100%;
 }
+
+.admin-page-actions,
+.admin-audit-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.admin-page-actions > .fui-Button {
+  background-color: var(--colorNeutralBackground3);
+  border-color: var(--colorNeutralStroke1);
+}
+
+.admin-page-actions > .fui-Button:hover {
+  background-color: var(--colorNeutralBackground3Hover);
+}
+
+.admin-audit-legend {
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid var(--colorNeutralStroke1);
+  border-radius: 6px;
+  background-color: var(--colorNeutralBackground2);
+}
+
+.admin-audit-legend ul {
+  list-style: none;
+  padding: 0;
+  columns: 24rem;
+}
+
+.admin-audit-legend li {
+  margin-bottom: 6px;
+  break-inside: avoid;
+  overflow-wrap: anywhere;
+}
+
+.admin-audit-pagination {
+  margin: 12px 0 0;
+}
+
+.admin-audit-pagination .fui-Input {
+  width: 6rem;
+}
