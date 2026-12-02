@@ -21,6 +21,11 @@ test("drills from automatic classification through a specific trace and its oper
   }], next: null }));
   const user = userEvent.setup();
   render(<AiErrorsView api={{ aiErrorSummary, aiErrorDetails } as unknown as AdminApiClient} initial={{ feature: "visualization" }} />);
+  const trend = await screen.findByRole("button", { name: /错误趋势/ });
+  expect(trend).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("list", { name: "按时段统计的错误尝试数" })).toBeVisible();
+  await user.click(trend);
+  expect(trend).toHaveAttribute("aria-expanded", "false");
   await user.click(await screen.findByRole("button", { name: "可视化任务部分失败" }));
   expect(aiErrorSummary).toHaveBeenCalledWith(expect.objectContaining({ feature: "visualization" }), expect.any(AbortSignal));
   expect(aiErrorDetails).toHaveBeenLastCalledWith(expect.objectContaining(group), expect.any(AbortSignal));

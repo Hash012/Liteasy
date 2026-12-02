@@ -4,6 +4,7 @@ import {
 } from "@fluentui/react-components";
 import { tracePattern, versionPattern } from "../../../packages/shared/aiDiagnostics.mjs";
 import { AccountPicker } from "./AccountPicker";
+import { AdminDisclosure } from "./AdminDisclosure";
 import { AdminApiError, type AdminApiClient } from "./api";
 import type { AiErrorDetails, AiErrorFilters, AiErrorQuery, AiErrorSummary, DirectoryAccount } from "./types";
 
@@ -46,7 +47,7 @@ function Trend({ rows, from, to }: { rows: AiErrorSummary["trend"]; from: string
     bins.push({ start, count });
   }
   const max = Math.max(1, ...bins.map((item) => item.count));
-  return <details open><summary>错误趋势{bin === hour ? "（每小时）" : "（每 24 小时）"}</summary>
+  return <AdminDisclosure title={bin === hour ? "错误趋势（每小时）" : "错误趋势（每 24 小时）"} defaultOpen>
     <div className="ai-error-trend" role="list" aria-label="按时段统计的错误尝试数">
       {bins.map(({ start, count }) => {
         const label = `${time(new Date(start).toISOString())}，${count} 次`;
@@ -55,7 +56,7 @@ function Trend({ rows, from, to }: { rows: AiErrorSummary["trend"]; from: string
         </div>;
       })}
     </div>
-  </details>;
+  </AdminDisclosure>;
 }
 
 export function AiErrorsView({ api, initial }: { api: AdminApiClient; initial: AiErrorFilters }) {

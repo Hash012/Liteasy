@@ -23,11 +23,17 @@ test("drills from a failed day's column into that day's server-side failure quer
   render(<VisualizationDashboardView api={{ visualizationDashboard, visualizationDashboardDetails } as unknown as AdminApiClient}
     principal={{ subjectId: "admin", roles: ["platform_admin"], authenticationFresh: true, grants: [] }} />);
   expect(await screen.findByText(/成功 1 \/ 成功及失败 3/)).toBeVisible();
+  const statistics = screen.getByRole("button", { name: "查看每日统计表" });
+  expect(statistics).toHaveAttribute("aria-expanded", "false");
+  await user.click(statistics);
+  expect(screen.getByRole("table")).toBeVisible();
   await user.click(screen.getByRole("button", { name: `${day} 失败 2 条` }));
   expect(await screen.findByRole("heading", { name: "失败请求明细" })).toBeVisible();
   expect(visualizationDashboardDetails).toHaveBeenCalledWith(
     { from: day, to: day, kind: "requests", state: "failed" }, expect.any(AbortSignal)
   );
-  await user.click(await screen.findByText(/供应商调用失败/));
-  expect(screen.getByText(/Trace trace_req_1/)).toBeVisible();
+  const request = await screen.findByRole("button", { name: /供应商调用失败/ });
+  expect(request).toHaveAttribute("aria-expanded", "false");
+  await user.click(request);
+  expect(await screen.findByText(/Trace trace_req_1/)).toBeVisible();
 });

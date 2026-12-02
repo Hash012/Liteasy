@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Field, Input, Spinner, Tab, TabList, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@fluentui/react-components";
 import { AccountPicker } from "./AccountPicker";
+import { AdminDisclosure } from "./AdminDisclosure";
 import type { AdminApiClient } from "./api";
 import { VisualizationGovernanceView } from "./VisualizationGovernanceView";
 import type { DirectoryAccount, VisualizationDashboardAccountQuota, VisualizationDashboardArtifact, VisualizationDashboardData, VisualizationDashboardDay, VisualizationDashboardDetail, VisualizationDashboardRange, VisualizationDashboardSamples } from "./types";
@@ -62,13 +63,13 @@ function Trend({ days, onSelect }: { days: VisualizationDashboardDay[]; onSelect
             aria-label={`查看 ${day.day} 的 ${day.total} 条请求`} onClick={() => onSelect(day.day)}>{day.day.slice(5)}</button>
         </div>)}
       </div>
-      <details><summary>查看每日统计表</summary><div className="admin-table-wrap"><Table size="small">
+      <AdminDisclosure title="查看每日统计表"><div className="admin-table-wrap"><Table size="small">
         <TableHeader><TableRow>{["日期", ...countsKeys.map((state) => labels[state])].map((label) =>
           <TableHeaderCell key={label}>{label}</TableHeaderCell>)}</TableRow></TableHeader>
         <TableBody>{days.map((day) => <TableRow key={day.day}><TableCell>{day.day}</TableCell>
           {countsKeys.map((state) => <TableCell key={state}>{counts.format(day[state])}</TableCell>)}
         </TableRow>)}</TableBody>
-      </Table></div></details>
+      </Table></div></AdminDisclosure>
     </div>}
   </section>;
 }
@@ -197,17 +198,18 @@ function DetailList({ api, range, filters, onBack }: {
       : !page ? <Spinner size="tiny" label="正在加载明细" />
         : page.items.length === 0 ? <p>此筛选条件下暂无记录。</p> : <>
           {page.items.map((item) => "artifactId" in item
-            ? <details key={`${item.artifactId}:${item.requestId}:${item.createdAt}`}>
-              <summary>{formatDate(item.createdAt)} · {display(item.modality)} · {display(item.state)} · {item.artifactId}</summary><Evidence artifact={item} />
-            </details>
-            : <details key={`${item.subjectId}:${item.id}`}>
-              <summary>{formatDate(item.createdAt)} · {display(item.state)} · {reasonText(item.reason)} · {item.id}</summary>
+            ? <AdminDisclosure key={`${item.artifactId}:${item.requestId}:${item.createdAt}`}
+              title={`${formatDate(item.createdAt)} · ${display(item.modality)} · ${display(item.state)} · ${item.artifactId}`}>
+              <Evidence artifact={item} />
+            </AdminDisclosure>
+            : <AdminDisclosure key={`${item.subjectId}:${item.id}`}
+              title={`${formatDate(item.createdAt)} · ${display(item.state)} · ${reasonText(item.reason)} · ${item.id}`}>
               <p>Subject ID {item.subjectId}{item.traceId && <> · Trace {item.traceId}</>}
                 {item.attempts !== undefined && <> · 尝试 {item.attempts} 次</>}</p>
               {item.operation && <p>{display(item.operation)} · {item.routeId} · 修订 {item.routeRevision}</p>}
               {item.completedAt && <p>结束于 {formatDate(item.completedAt)}</p>}
               {!!item.artifactIds?.length && <p>关联产物 {item.artifactIds.join("、")}</p>}
-            </details>)}
+            </AdminDisclosure>)}
           <div className="admin-inbox-actions">
             {cursor && <Button onClick={() => setCursor(undefined)}>返回第一页</Button>}
             {page.next && <Button onClick={() => setCursor(page.next ?? undefined)}>下一页</Button>}

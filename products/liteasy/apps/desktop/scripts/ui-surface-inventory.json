@@ -308,6 +308,31 @@
       "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
     },
     {
+      "path": "src/app/features/ai-diagnostics/AiDiagnosticsPreference.tsx",
+      "batch": "M6",
+      "owner": "M6 surface owner / shared UI review",
+      "symbols": [
+        "AiDiagnosticsPreference"
+      ],
+      "interactions": [],
+      "styles": [],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
       "path": "src/app/features/ai-prompts/GenerationPromptContext.tsx",
       "batch": "M6",
       "owner": "M6 surface owner / shared UI review",
@@ -2141,6 +2166,40 @@
       "disclosure": {
         "contextualActions": false,
         "semanticSection": true,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
+      "path": "src/app/features/inbox/InboxStartupDialog.tsx",
+      "batch": "M6",
+      "owner": "M6 surface owner / shared UI review",
+      "symbols": [
+        "InboxStartupDialog"
+      ],
+      "interactions": [
+        "Dialog",
+        "DialogActions",
+        "DialogBody",
+        "DialogContent",
+        "DialogSurface",
+        "DialogTitle"
+      ],
+      "styles": [
+        "./inbox.css"
+      ],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
         "infoPopover": false,
         "filterPopover": false,
         "optionPicker": false,
@@ -4108,6 +4167,7 @@
       "batch": "M1",
       "owner": "M1 surface owner / shared UI review",
       "symbols": [
+        "annotationMayBeOnForum",
         "PdfAnnotationDeleteDialog"
       ],
       "interactions": [
@@ -7412,6 +7472,7 @@
         "AiWorkbenchDialog",
         "AppDialogs",
         "GlobalSearchDialog",
+        "InboxStartupDialog",
         "WorkbenchCommandsDialog",
         "button"
       ],
