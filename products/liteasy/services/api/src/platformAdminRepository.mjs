@@ -886,27 +886,44 @@ export class PostgresPlatformAdminRepository {
       identifier(after.id, "audit_cursor_invalid");
     }
     const supportGrantId = input.supportGrantId === undefined ? null : identifier(input.supportGrantId, "support_grant_invalid");
-    const result = await this.pool.query(`
-      SELECT audit_id, occurred_at, actor_id, actor_audience, action,
-             resource_type, resource_id, scope_type, scope_id, reason, trace_id, detail,
-             to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_time
+    const pageNumber = input.page;
+    if (pageNumber !== undefined && (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || cursor !== undefined)) {
+      throw new PlatformAdminError("audit_page_invalid");
+    }
+    const filter = `
         FROM audit_events
        WHERE ($1::timestamptz IS NULL OR occurred_at < $1)
          AND ($2::text IS NULL OR action = $2)
-         AND ($4::text IS NULL
-           OR (resource_type = 'support_access_grant' AND resource_id = $4)
-           OR (action = 'support_document_accessed' AND detail->>'supportGrantId' = $4))
-         AND ($5::text IS NULL OR actor_id = $5)
-         AND ($6::text IS NULL OR resource_id = $6)
-         AND ($7::text IS NULL OR trace_id = $7)
-         AND ($8::timestamptz IS NULL OR occurred_at >= $8)
-         AND ($9::timestamptz IS NULL OR occurred_at < $9)
-         AND ($10::timestamptz IS NULL OR (occurred_at, audit_id) < ($10, $11::text))
-       ORDER BY occurred_at DESC, audit_id DESC
-       LIMIT $3
-    `, [before?.toISOString() ?? null, action, limit + 1, supportGrantId, actor, resourceId, traceId,
-      from?.toISOString(), to?.toISOString(), after?.time, after?.id]);
-    const page = result.rows.slice(0, limit);
+         AND ($3::text IS NULL
+           OR (resource_type = 'support_access_grant' AND resource_id = $3)
+           OR (action = 'support_document_accessed' AND detail->>'supportGrantId' = $3))
+         AND ($4::text IS NULL OR actor_id = $4)
+         AND ($5::text IS NULL OR resource_id = $5)
+         AND ($6::text IS NULL OR trace_id = $6)
+         AND ($7::timestamptz IS NULL OR occurred_at >= $7)
+         AND ($8::timestamptz IS NULL OR occurred_at < $8)
+    `;
+    const params = [before?.toISOString() ?? null, action, supportGrantId, actor, resourceId, traceId,
+      from?.toISOString(), to?.toISOString()];
+    const fields = `audit_id, occurred_at, actor_id, actor_audience, action, resource_type, resource_id, scope_type,
+                    scope_id, reason, trace_id, detail`;
+    const result = pageNumber === undefined ? await this.pool.query(`
+      SELECT ${fields}, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_time
+      ${filter}
+        AND ($10::timestamptz IS NULL OR (occurred_at, audit_id) < ($10, $11::text))
+      ORDER BY occurred_at DESC, audit_id DESC LIMIT $9
+    `, [...params, limit + 1, after?.time, after?.id]) : await this.pool.query(`
+      WITH matching AS NOT MATERIALIZED (SELECT ${fields} ${filter}),
+      totals AS (SELECT greatest(1, (count(*) + $9::bigint - 1) / $9) AS total_pages FROM matching),
+      bounds AS (SELECT total_pages, least($10::bigint, total_pages) AS page FROM totals)
+      SELECT bounds.*, selected.*
+        FROM bounds LEFT JOIN LATERAL (
+          SELECT * FROM matching ORDER BY occurred_at DESC, audit_id DESC
+          LIMIT $9 OFFSET (bounds.page - 1) * $9
+        ) selected ON true
+       ORDER BY selected.occurred_at DESC, selected.audit_id DESC
+    `, [...params, limit, pageNumber]);
+    const page = result.rows.filter((row) => row.audit_id != null).slice(0, limit);
     const last = page.at(-1);
     return {
       events: page.map((row) => ({
@@ -923,7 +940,11 @@ export class PostgresPlatformAdminRepository {
         scopeType: row.scope_type,
         traceId: row.trace_id
       })),
-      nextBefore: page.length === limit ? last.occurred_at.toISOString() : null,
+      ...(pageNumber === undefined ? {} : {
+        page: Number(result.rows[0].page),
+        totalPages: Number(result.rows[0].total_pages)
+      }),
+      nextBefore: pageNumber === undefined && page.length === limit ? last.occurred_at.toISOString() : null,
       nextCursor: result.rows.length > limit
         ? Buffer.from(JSON.stringify({ time: last.cursor_time, id: last.audit_id })).toString("base64url") : null
     };

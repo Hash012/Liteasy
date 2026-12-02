@@ -180,6 +180,17 @@ export class PostgresInboxRepository {
     }, { isolation: "READ COMMITTED" });
   }
 
+  async deleteNotice(actor, input) {
+    return withPostgresTransaction(this.pool, async (client) => {
+      const { rows: [current] } = await client.query("SELECT * FROM inbox_notices WHERE notice_id = $1 FOR UPDATE", [input.id]);
+      if (!current || current.source !== "admin") throw new InboxError("inbox_not_found", 404);
+      requireRevision(current, input, "revoked");
+      await client.query("DELETE FROM inbox_notices WHERE notice_id = $1", [input.id]);
+      await audit(client, actor, "inbox_notice_deleted", "inbox_notice", input.id);
+      return { ok: true };
+    }, { isolation: "READ COMMITTED" });
+  }
+
   async feedback(subject, { after }) {
     const { rows } = await this.pool.query(`SELECT * FROM inbox_feedback
       WHERE subject_id = $1 AND ($2::bigint IS NULL OR sequence < $2) ORDER BY sequence DESC LIMIT 21`, [subject, after]);

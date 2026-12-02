@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { PostgresInboxRepository } from "../src/inboxRepository.mjs";
 import { verifyAiDiagnostics } from "./verify-ai-diagnostics.mjs";
 import { verifyOrganizationActivity } from "./verify-organization-activity.mjs";
 import assert from "node:assert/strict";
@@ -1458,6 +1460,32 @@ try {
   assert.deepEqual(new Set(supportAudit.events.map((event) => event.action)), new Set([
     "support_access_granted", "support_access_revoked", "support_document_accessed"
   ]));
+  const auditPage = (page) => platformAdminRepository.listAudit(adminPrincipal, { supportGrantId: support.grant.grantId, page, limit: 2 });
+  const firstAuditPage = await auditPage(1);
+  const secondAuditPage = await auditPage(2);
+  assert.equal(firstAuditPage.totalPages, 2);
+  assert.equal(secondAuditPage.page, 2);
+  assert.deepEqual([...firstAuditPage.events, ...secondAuditPage.events].map((event) => event.auditId),
+    supportAudit.events.map((event) => event.auditId));
+  assert.equal((await auditPage(999)).page, 2);
+  const inbox = new PostgresInboxRepository(pool);
+  const noticeId = randomUUID();
+  const actor = { subjectId: adminPrincipal.subjectId, traceId: "trace_delete_notice" };
+  await inbox.saveDraft(actor, {
+    id: noticeId, title: "Fixture notice", tag: "test", body: "Fixture body", audience: "selected",
+    recipients: [adminPrincipal.subjectId], expiresAt: null, expectedRevision: 0, showOnStartup: true
+  });
+  await inbox.changeNotice(actor, { id: noticeId, expectedRevision: 1 }, "publish");
+  await assert.rejects(inbox.deleteNotice(actor, { id: noticeId, expectedRevision: 2 }), /inbox_version_conflict/);
+  await inbox.markRead(actor.subjectId, noticeId);
+  await inbox.changeNotice(actor, { id: noticeId, expectedRevision: 2 }, "revoke");
+  await inbox.deleteNotice(actor, { id: noticeId, expectedRevision: 3 });
+  for (const table of ["inbox_notices", "inbox_notice_recipients", "inbox_notice_reads", "inbox_notice_dismissals"]) {
+    assert.equal((await pool.query(`SELECT 1 FROM ${table} WHERE notice_id = $1`, [noticeId])).rowCount, 0);
+  }
+  assert.equal((await platformAdminRepository.listAudit(adminPrincipal, {
+    action: "inbox_notice_deleted", resourceId: noticeId
+  })).events.length, 1);
   const revokedGrants = await platformAdminRepository.listSupportGrants(adminPrincipal, new URLSearchParams({ status: "revoked" }));
   assert.equal(revokedGrants.grants[0].revokedReason, "Support investigation is complete");
   await platformAdminRepository.revokeRole(adminPrincipal, {
@@ -1511,6 +1539,9 @@ try {
   const audit = await pool.query("SELECT audit_id, action, trace_id FROM audit_events ORDER BY occurred_at, audit_id");
   const platformAuditActions = new Set([
     "platform_admin_activated",
+    "inbox_notice_published",
+    "inbox_notice_revoked",
+    "inbox_notice_deleted",
     "platform_admin_bootstrapped",
     "platform_role_granted",
     "platform_role_revoked",
@@ -1603,6 +1634,9 @@ try {
     "support_access_granted",
     "support_document_accessed",
     "support_access_revoked",
+    "inbox_notice_published",
+    "inbox_notice_revoked",
+    "inbox_notice_deleted",
     "platform_role_revoked"
   ]);
 

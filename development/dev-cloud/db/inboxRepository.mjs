@@ -96,8 +96,9 @@ export function createInboxRepository(database, clock = () => new Date()) {
       if (publish) {
         checkExpiry(row.expires_at);
         if (row.audience === "selected" && !selected.length) throw new InboxError("inbox_audience_invalid");
+        database.prepare("UPDATE inbox_publication_counter SET last_value = last_value + 1 WHERE id = 1").run();
         database.prepare(`UPDATE inbox_notices SET status = 'published', published_at = ?, revision = revision + 1,
-          published_sequence = (SELECT COALESCE(MAX(published_sequence), 0) + 1 FROM inbox_notices) WHERE notice_id = ?`).run(now(), id);
+          published_sequence = (SELECT last_value FROM inbox_publication_counter WHERE id = 1) WHERE notice_id = ?`).run(now(), id);
       } else {
         database.prepare("UPDATE inbox_notices SET status = 'revoked', revoked_at = ?, revision = revision + 1 WHERE notice_id = ?").run(now(), id);
       }
@@ -105,6 +106,14 @@ export function createInboxRepository(database, clock = () => new Date()) {
         audience: row.audience, showOnStartup: Boolean(row.show_on_startup), ...(row.audience === "selected" ? { recipientCount: selected.length } : {})
       });
       return { notice: adminNotice(notice(id)) };
+    }),
+    deleteNotice: database.transaction((actor, { id, expectedRevision }) => {
+      const row = notice(id);
+      if (!row) throw notFound();
+      if (row.status !== "revoked" || row.revision !== expectedRevision) throw conflict();
+      database.prepare("DELETE FROM inbox_notices WHERE notice_id = ?").run(id);
+      audit(actor, "inbox_notice_deleted", "inbox_notice", id);
+      return { ok: true };
     }),
     feedback(subject, { after }) {
       const rows = database.prepare(`SELECT * FROM inbox_feedback WHERE subject_id = ? AND (? IS NULL OR sequence < CAST(? AS INTEGER))

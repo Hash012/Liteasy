@@ -151,6 +151,7 @@ const adminRoutes = new Map([
   ["POST /v1/admin/inbox/notices/draft", { area: "notices", parse: noticeDraft, run: (repo, actor, input) => repo.saveDraft(actor, input) }],
   ["POST /v1/admin/inbox/notices/publish", { area: "notices", parse: noticeChange, run: (repo, actor, input) => repo.changeNotice(actor, input, "publish") }],
   ["POST /v1/admin/inbox/notices/revoke", { area: "notices", parse: noticeChange, run: (repo, actor, input) => repo.changeNotice(actor, input, "revoke") }],
+  ["POST /v1/admin/inbox/notices/delete", { area: "notices", parse: noticeChange, run: (repo, actor, input) => repo.deleteNotice(actor, input) }],
   ["GET /v1/admin/inbox/feedback", { area: "feedback", run: (repo, actor, url) => repo.adminFeedback(paging(url, true)) }],
   ["POST /v1/admin/inbox/feedback/resolve", { area: "feedback", parse: resolution, run: (repo, actor, input) => repo.resolveFeedback(actor, input) }]
 ]);

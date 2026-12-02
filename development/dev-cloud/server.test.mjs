@@ -235,6 +235,15 @@ test("local inbox sends broadcast and targeted notices and takes private feedbac
     assert.equal((await call(admin, `${prefix}/revoke`, { id: mass.id, expectedRevision: 2 })).json.notice.status, "revoked");
     assert.deepEqual((await call(other, "/v1/inbox/notices")).json.items, []);
 
+    assert.equal((await call(admin, `${prefix}/delete`, { id: personal.id, expectedRevision: 2 })).statusCode, 409);
+    assert.equal((await call(admin, `${prefix}/revoke`, { id: personal.id, expectedRevision: 2 })).statusCode, 200);
+    assert.equal((await call(admin, `${prefix}/delete`, { id: personal.id, expectedRevision: 2 })).statusCode, 409);
+    assert.equal((await call(admin, `${prefix}/delete`, { id: personal.id, expectedRevision: 3 })).json.ok, true);
+    for (const table of ["inbox_notices", "inbox_notice_recipients", "inbox_notice_reads", "inbox_notice_dismissals"]) {
+      assert.equal(database.prepare(`SELECT count(*) AS count FROM ${table} WHERE notice_id = ?`).get(personal.id).count, 0);
+    }
+    assert.equal((await call(admin, prefix)).json.items.some((item) => item.id === personal.id), false);
+
     const input = { idempotencyKey: randomUUID(), title: "反馈标题", body: "反馈正文" };
     const { feedback } = (await call(owner, "/v1/inbox/feedback", input)).json;
     assert.equal((await call(owner, "/v1/inbox/feedback", input)).json.feedback.id, feedback.id);
