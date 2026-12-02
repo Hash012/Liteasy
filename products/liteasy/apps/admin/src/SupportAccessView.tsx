@@ -1,3 +1,4 @@
+import { AccountLabel } from "./AccountLabel";
 import { useEffect, useState } from "react";
 import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Option, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Textarea } from "@fluentui/react-components";
 import { accountLabel, AccountPicker } from "./AccountPicker";
@@ -6,7 +7,7 @@ import { LibraryTargetPicker } from "./LibraryTargetPicker";
 import { libraryAdminError, normalizedReason, requiresAuthentication } from "./libraryAdmin";
 import type { AuditEvent, DirectoryAccount, LibraryTarget, SupportGrantStatus, SupportGrantSummary } from "./types";
 
-type Props = { api: AdminApiClient; actor: string; onReauthenticate: () => Promise<void> };
+type Props = { onOpenAccount?: (subject: string) => void; api: AdminApiClient; actor: string; onReauthenticate: () => Promise<void> };
 type SupportDocument = { documentId: string; fileName: string };
 const statuses: Record<SupportGrantStatus, string> = { active: "有效", expired: "已过期", revoked: "已撤销", all: "全部" };
 
@@ -30,7 +31,7 @@ function ErrorNotice({ error, fallback, onReauthenticate }: {
   </div>;
 }
 
-export function SupportAccessView({ api, actor, onReauthenticate }: Props) {
+export function SupportAccessView({ api, actor, onReauthenticate, onOpenAccount }: Props) {
   const [status, setStatus] = useState<SupportGrantStatus>("active");
   const [mine, setMine] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -102,10 +103,10 @@ export function SupportAccessView({ api, actor, onReauthenticate }: Props) {
               <TableHeader><TableRow>{["受托人", "文献库", "目标 PDF", "授予人", "到期", "状态", "操作"].map((label) =>
                 <TableHeaderCell key={label}>{label}</TableHeaderCell>)}</TableRow></TableHeader>
               <TableBody>{page.grants.map((grant) => <TableRow key={grant.grantId}>
-                <TableCell>{grant.granteeEmail ?? grant.granteeSubject}</TableCell>
+                <TableCell><AccountLabel subject={grant.granteeSubject} account={{ subjectId: grant.granteeSubject, email: grant.granteeEmail ?? null, nickname: null }} onOpen={onOpenAccount} /></TableCell>
                 <TableCell>{grant.scopeName ?? grant.scopeId}</TableCell>
                 <TableCell>{grant.documentName ?? grant.documentId}</TableCell>
-                <TableCell>{grant.grantedByEmail ?? grant.grantedBy}</TableCell>
+                <TableCell><AccountLabel subject={grant.grantedBy} account={{ subjectId: grant.grantedBy, email: grant.grantedByEmail ?? null, nickname: null }} onOpen={onOpenAccount} /></TableCell>
                 <TableCell>{displayTime(grant.expiresAt)}</TableCell>
                 <TableCell>{statuses[grantStatus(grant)]}</TableCell>
                 <TableCell><Button appearance="subtle" aria-label={`查看授权 ${grant.grantId}`}

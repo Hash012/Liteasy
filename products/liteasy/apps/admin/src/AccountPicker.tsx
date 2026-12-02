@@ -11,12 +11,14 @@ export function accountLabel(account: DirectoryAccount) {
   return account.email ?? `未填写邮箱（${account.subjectId}）`;
 }
 
-export function AccountPicker({ api, selected, excluded = [], recipients = false, adminsOnly = false, disabled, onSelect, onClear }: {
+export function AccountPicker({ api, selected, excluded = [], recipients = false, adminsOnly = false, history = false, label, disabled, onSelect, onClear }: {
   api: AdminApiClient;
   selected?: DirectoryAccount;
   excluded?: string[];
   recipients?: boolean;
   adminsOnly?: boolean;
+  history?: boolean;
+  label?: string;
   disabled: boolean;
   onSelect: (account: DirectoryAccount) => void;
   onClear?: () => void;
@@ -61,10 +63,10 @@ export function AccountPicker({ api, selected, excluded = [], recipients = false
   </div>;
 
   const options = page?.accounts.filter((account) => !excluded.includes(account.subjectId) &&
-    !["deleted", "deletion_pending"].includes(account.status)) ?? [];
+    (history || !["deleted", "deletion_pending"].includes(account.status))) ?? [];
 
   return <div className="admin-account-picker">
-    <Field label={recipients ? "搜索收件人" : adminsOnly ? "搜索受托管理员" : "搜索用户"}
+    <Field label={label ?? (recipients ? "搜索收件人" : adminsOnly ? "搜索受托管理员" : "搜索用户")}
       hint={recipients ? "至少输入 3 个字符，支持邮箱或完整 Subject ID。" : "输入邮箱、部分邮箱或完整 Subject ID。"}>
       <Input value={query} maxLength={320} disabled={disabled} onChange={(_, data) => {
         setQuery(data.value);

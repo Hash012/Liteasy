@@ -37,7 +37,8 @@ export function clearAccountDraft() {
 }
 
 export function accountSubjectFromHash() {
-  return /^#accounts\/([A-Za-z0-9._:-]{1,300})$/.exec(window.location.hash)?.[1] ?? "";
+  const hash = window.location.hash.replace(/%3a/gi, ":");
+  return /^#accounts\/([A-Za-z0-9._:-]{1,300})$/.exec(hash)?.[1] ?? "";
 }
 
 function accountError(error: unknown) {
@@ -244,10 +245,13 @@ function AccountDetails({ api, subjectId, actor, restored, onRefresh, onReauthen
   </>;
 }
 
-export function AccountsView({ api, actor, onReauthenticate }: {
+export function AccountsView({ api, actor, onReauthenticate, onOpenAiErrors, onOpenQuotas, onOpenForum }: {
   api: AdminApiClient;
   actor: string;
   onReauthenticate: () => Promise<void>;
+  onOpenAiErrors?: (subject: string) => void;
+  onOpenQuotas?: (subject: string) => void;
+  onOpenForum?: (subject: string) => void;
 }) {
   const [restored] = useState(() => readAccountDraft(actor));
   const [subjectId, setSubjectId] = useState(() => accountSubjectFromHash() || restored?.subjectId || "");
@@ -279,6 +283,11 @@ export function AccountsView({ api, actor, onReauthenticate }: {
   return <section className="admin-section" aria-label="账号与角色">
     {subjectId ? <>
       <Link href="#accounts" onClick={() => setSubjectId("")}>返回账号列表</Link>
+      <div className="admin-action-row">
+        {onOpenQuotas && <Button onClick={() => onOpenQuotas(subjectId)}>查看配额</Button>}
+        {onOpenForum && <Button onClick={() => onOpenForum(subjectId)}>查看论坛治理</Button>}
+        {onOpenAiErrors && <Button onClick={() => onOpenAiErrors(subjectId)}>查看 AI 错误</Button>}
+      </div>
       <AccountDetails key={subjectId} api={api} subjectId={subjectId} actor={actor}
         restored={restored?.subjectId === subjectId && readAccountDraft(actor) ? restored : null}
         onRefresh={() => setRefresh((value) => value + 1)} onReauthenticate={onReauthenticate} />

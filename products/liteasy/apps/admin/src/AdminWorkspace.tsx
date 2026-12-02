@@ -1,15 +1,16 @@
+import { navigation, canOpenView, routeFromHash, type AdminView } from "./adminRoutes";
+import { AccountLabel, useAccountLabels } from "./AccountLabel";
+import { AdminActionDialog } from "./AdminActionDialog";
+import { AdminPageStatus } from "./AdminPage";
+import { AuditView } from "./AuditView";
+import { ForumView, clearForumDraft } from "./ForumView";
+import { OverviewView } from "./OverviewView";
 import { AiErrorsView } from "./AiErrorsView";
 import type { AiErrorFilters } from "./types";
-import { useCallback, useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Badge,
   Button,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
   Dropdown,
   Option,
   Field,
@@ -28,26 +29,10 @@ import {
   Textarea,
   Tooltip
 } from "@fluentui/react-components";
-import {
-  ArrowSyncRegular,
-  BrainCircuitRegular,
-  ClipboardTaskListLtrRegular,
-  CommentMultipleRegular,
-  DatabaseRegular,
-  DataUsageSettingsRegular,
-  DeleteRegular,
-  PulseRegular,
-  GaugeRegular,
-  KeyRegular,
-  MailRegular,
-  PeopleTeamRegular,
-  SaveRegular,
-  ShieldLockRegular,
-  SignOutRegular
-} from "@fluentui/react-icons";
+import { ArrowSyncRegular, DeleteRegular, SaveRegular, ShieldLockRegular, SignOutRegular } from "@fluentui/react-icons";
 import { AdminApiError, type AdminApiClient } from "./api";
 import { VisualizationDashboardView } from "./VisualizationDashboardView";
-import { accountSubjectFromHash, AccountsView, clearAccountDraft, readAccountDraft } from "./AccountsView";
+import { AccountsView, clearAccountDraft, readAccountDraft } from "./AccountsView";
 import { QuotasView } from "./QuotasView";
 import { SupportAccessView } from "./SupportAccessView";
 import { clearStorageQuotaDraft, formatBytes, readStorageQuotaDraft } from "./libraryAdmin";
@@ -55,16 +40,12 @@ import { InboxFeedbackView, InboxNoticesView } from "./InboxViews";
 import type {
   AdminIdentity,
   AdminSession,
-  AuditEvent,
-  ForumAnnotation,
-  ForumTagAppeal,
   GovernanceDirectory,
   ModelPolicy,
   OrganizationGovernance,
   RetrievalSource
 } from "./types";
 
-type AdminView = "diagnostics" | "accounts" | "audit" | "feedback" | "forum" | "models" | "notices" | "organizations" | "overview" | "quotas" | "support" | "visualization";
 type Notice = { intent: "error" | "success" | "warning"; message: string; title: string };
 type RetrievalConnectorType = Exclude<RetrievalSource["connectorType"], null>;
 type Confirmation = {
@@ -73,29 +54,6 @@ type Confirmation = {
   requireReason?: boolean;
   title: string;
 };
-
-const navigation: Array<{ icon: ReactElement; id: AdminView; label: string }> = [
-  { icon: <ShieldLockRegular />, id: "overview", label: "概览" },
-  { icon: <PeopleTeamRegular />, id: "accounts", label: "账号与角色" },
-  { icon: <DatabaseRegular />, id: "organizations", label: "组织治理" },
-  { icon: <GaugeRegular />, id: "quotas", label: "配额" },
-  { icon: <KeyRegular />, id: "support", label: "PDF 支持授权" },
-  { icon: <MailRegular />, id: "notices", label: "通知管理" },
-  { icon: <CommentMultipleRegular />, id: "feedback", label: "反馈处理" },
-  { icon: <BrainCircuitRegular />, id: "models", label: "模型与检索" },
-  { icon: <DataUsageSettingsRegular />, id: "visualization", label: "可视化治理" },
-  { icon: <PulseRegular />, id: "diagnostics", label: "运行诊断" },
-  { icon: <ClipboardTaskListLtrRegular />, id: "audit", label: "审计" },
-  { icon: <CommentMultipleRegular />, id: "forum", label: "论坛治理" }
-];
-
-function canOpenView(view: AdminView, roles: readonly string[] = []) {
-  if (view === "overview" || roles.includes("platform_admin")) return true;
-  if (view === "diagnostics" || view === "accounts" || view === "support" || view === "quotas") return false;
-  if (view === "notices") return roles.includes("notification_publisher");
-  if (view === "feedback") return roles.includes("feedback_operator");
-  return roles.includes("developer_diagnostics");
-}
 
 const retrievalConnectorEndpoints: Record<RetrievalConnectorType, string> = {
   crossref: "https://api.crossref.org/works",
@@ -112,14 +70,6 @@ function errorMessage(error: unknown) {
 
 function value(form: FormData, name: string) {
   return String(form.get(name) ?? "").trim();
-}
-
-function formatDate(value: string | null | undefined) {
-  if (!value) return "-";
-  return new Intl.DateTimeFormat("zh-CN", {
-    dateStyle: "medium",
-    timeStyle: "short"
-  }).format(new Date(value));
 }
 
 function Section({ children, title }: { children: ReactNode; title: string }) {
@@ -150,7 +100,7 @@ function AdminFormPicker({ name, label, defaultValue, disabled, options }: {
 
 function ReasonField({ minimum = 8 }: { minimum?: number }) {
   return (
-    <Field label="原因" required>
+    <Field label="原因" required hint={`去除首尾空白并规范化后须有 ${minimum}–1,000 个字符。`}>
       <Textarea maxLength={1000} minLength={minimum} name="reason" required resize="vertical" />
     </Field>
   );
@@ -168,23 +118,55 @@ export function AdminWorkspace({
   session: AdminSession;
 }) {
   const [diagnosticFilters, setDiagnosticFilters] = useState<AiErrorFilters>({});
+  const [auditVisited, setAuditVisited] = useState(window.location.hash === "#audit");
+  const [forumTrace, setForumTrace] = useState("");
+  const [forumSubject, setForumSubject] = useState<string>();
+  const [quotaSubject, setQuotaSubject] = useState<string>();
+  const [view, setView] = useState<AdminView>(() => routeFromHash(window.location.hash) ??
+    (readAccountDraft(session.subjectId) ? "accounts" : readStorageQuotaDraft(session.subjectId) ? "quotas" : "overview"));
+  const [forumVisited, setForumVisited] = useState(view === "forum");
+  const positions = useRef<Partial<Record<AdminView, number>>>({});
+  function open(target: AdminView, subject?: string) {
+    positions.current[view] = window.scrollY;
+    if (target === "forum") setForumVisited(true);
+    if (target === "audit") setAuditVisited(true);
+    const hash = `#${target}${subject ? `/${encodeURIComponent(subject)}` : ""}`;
+    if (window.location.hash !== hash) {
+      window.history.pushState(null, "", hash);
+      window.dispatchEvent(new Event("hashchange"));
+    }
+    setView(target);
+  }
   function openAiErrors(filters: AiErrorFilters) {
     setDiagnosticFilters(filters);
-    setView("diagnostics");
+    open("diagnostics");
   }
-  const [view, setView] = useState<AdminView>(() => accountSubjectFromHash() || readAccountDraft(session.subjectId) ? "accounts"
-    : readStorageQuotaDraft(session.subjectId) ? "quotas" : "overview");
+  useEffect(() => {
+    const sync = () => {
+      const page = routeFromHash(window.location.hash) ?? "overview";
+      if (page === "forum") setForumVisited(true);
+      if (page === "audit") setAuditVisited(true);
+      setView(page);
+    };
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      if (positions.current[view]) window.scrollTo(0, positions.current[view]!);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [view]);
   const [identity, setIdentity] = useState<AdminIdentity | null>(null);
   const [policy, setPolicy] = useState<ModelPolicy | null>(null);
   const [governance, setGovernance] = useState<GovernanceDirectory>({
     accountStatuses: [], organizations: [], roleGrants: [], supportGrants: []
   });
   const [sources, setSources] = useState<RetrievalSource[]>([]);
-  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
-  const [nextAuditBefore, setNextAuditBefore] = useState<string | null>(null);
-  const [forumAnnotations, setForumAnnotations] = useState<ForumAnnotation[]>([]);
-  const [forumTagAppeals, setForumTagAppeals] = useState<ForumTagAppeal[]>([]);
-  const [forumError, setForumError] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [pageLoading, setPageLoading] = useState(false);
+  const [pageError, setPageError] = useState<unknown>();
+  const [pageUpdated, setPageUpdated] = useState<number>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -200,38 +182,6 @@ export function AdminWorkspace({
       setIdentity(currentIdentity);
       const { roles } = currentIdentity.principal;
       setView((current) => canOpenView(current, roles) ? current : "overview");
-      if (!roles.includes("platform_admin") && !roles.includes("developer_diagnostics")) return;
-      const [governanceResult, modelResult, sourceResult, auditResult, forumResult, appealResult] = await Promise.allSettled([
-        api.governance(),
-        api.modelPolicy(),
-        api.retrievalSources(),
-        api.audit({ limit: 50 }),
-        api.forumAnnotations(),
-        api.forumTagAppeals()
-      ]);
-      if (governanceResult.status === "fulfilled") setGovernance(governanceResult.value);
-      else setNotice({ intent: "warning", message: errorMessage(governanceResult.reason), title: "治理目录加载失败" });
-      if (modelResult.status === "fulfilled") setPolicy(modelResult.value);
-      else if (!(modelResult.reason instanceof AdminApiError && modelResult.reason.code === "model_policy_not_configured")) {
-        setNotice({ intent: "warning", message: errorMessage(modelResult.reason), title: "模型策略加载失败" });
-      }
-      if (sourceResult.status === "fulfilled") setSources(sourceResult.value.sources);
-      if (auditResult.status === "fulfilled") {
-        setAuditEvents(auditResult.value.events);
-        setNextAuditBefore(auditResult.value.nextBefore);
-      }
-      if (forumResult.status === "fulfilled") {
-        setForumAnnotations(forumResult.value.annotations);
-        setForumError("");
-      } else {
-        setForumAnnotations([]);
-        setForumError(errorMessage(forumResult.reason));
-      }
-      if (appealResult.status === "fulfilled") setForumTagAppeals(appealResult.value.appeals);
-      else {
-        setForumTagAppeals([]);
-        setForumError((current) => current || errorMessage(appealResult.reason));
-      }
     } catch (error) {
       setIdentity(null);
       setView("overview");
@@ -244,6 +194,37 @@ export function AdminWorkspace({
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const allowed = identity !== null && canOpenView(view, identity.principal.roles);
+  useEffect(() => {
+    if (identity && !allowed) setView("overview");
+  }, [identity, allowed]);
+
+  useEffect(() => {
+    setPageError(undefined);
+    setPageUpdated(undefined);
+    setPageLoading(false);
+    if (!allowed || (view !== "models" && view !== "organizations")) return;
+    let active = true;
+    setPageLoading(true);
+    const ignoreMissingPolicy = (error: unknown) => {
+      if (error instanceof AdminApiError && error.code === "model_policy_not_configured") return null;
+      throw error;
+    };
+    const request = view === "organizations"
+      ? api.governance().then((result) => { if (active) setGovernance(result); })
+      : Promise.all([api.modelPolicy().catch(ignoreMissingPolicy), api.retrievalSources()]).then(([model, result]) => {
+        if (active) { setPolicy(model); setSources(result.sources); }
+      });
+    void request.then(() => { if (active) setPageUpdated(Date.now()); })
+      .catch((error) => { if (active) setPageError(error); })
+      .finally(() => { if (active) setPageLoading(false); });
+    return () => { active = false; };
+  }, [api, allowed, refreshKey, view]);
+
+  async function reloadPage() {
+    setRefreshKey((value) => value + 1);
+  }
 
   async function execute(title: string, task: () => Promise<unknown>, after?: () => Promise<void>) {
     setBusy(true);
@@ -279,7 +260,7 @@ export function AdminWorkspace({
         organizationId: organization.organizationId,
         reason,
         status
-      }), refresh),
+      }), reloadPage),
       true
     );
   }
@@ -295,7 +276,7 @@ export function AdminWorkspace({
         reason: value(data, "reason")
       });
       setPolicy(result.policy);
-    }, refresh);
+    }, reloadPage);
   }
 
   async function submitSource(event: FormEvent<HTMLFormElement>) {
@@ -318,7 +299,7 @@ export function AdminWorkspace({
         result.source
       ].sort((left, right) => left.name.localeCompare(right.name, "zh-CN")));
       setSourceDraft(null);
-    }, refresh);
+    }, reloadPage);
   }
 
   function removeSource(source: RetrievalSource) {
@@ -329,62 +310,13 @@ export function AdminWorkspace({
         expectedRevision: source.revision,
         reason,
         sourceId: source.sourceId
-      }), refresh),
+      }), reloadPage),
       true
     );
   }
 
-  async function filterAudit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    await execute("审计记录已刷新。", async () => {
-      const result = await api.audit({
-        ...(value(data, "action") ? { action: value(data, "action") } : {}),
-        limit: 50
-      });
-      setAuditEvents(result.events);
-      setNextAuditBefore(result.nextBefore);
-    });
-  }
-
-  async function loadMoreAudit() {
-    if (!nextAuditBefore) return;
-    await execute("已加载更多审计记录。", async () => {
-      const result = await api.audit({ before: nextAuditBefore, limit: 50 });
-      setAuditEvents((current) => [...current, ...result.events]);
-      setNextAuditBefore(result.nextBefore);
-    });
-  }
-
-  function moderateAnnotation(annotation: ForumAnnotation) {
-    const withdrawn = Boolean(annotation.withdrawnAt);
-    const action = withdrawn ? "restore" : "withdraw";
-    confirm(
-      withdrawn ? "确认恢复批注" : "确认撤回批注",
-      annotation.body.slice(0, 80) || annotation.id,
-      (reason) => execute("批注状态已更新。", () => api.moderateForumAnnotation({
-        action,
-        annotationId: annotation.id,
-        reason
-      }), refresh),
-      true
-    );
-  }
-
-  function resolveTagAppeal(appeal: ForumTagAppeal, decision: "accepted" | "rejected") {
-    if (appeal.detailsAvailable === false) return;
-    confirm(
-      decision === "accepted" ? "确认移除平台标签" : "确认维持平台标签",
-      `#${appeal.tag} · ${appeal.annotationBody.slice(0, 80)}`,
-      (reason) => execute("标签申诉已审核。", () => api.resolveForumTagAppeal({
-        appealId: appeal.appealId,
-        decision,
-        reason
-      }), refresh),
-      true
-    );
-  }
-
+  const resolved = useAccountLabels(api, identity?.principal.roles.includes("platform_admin")
+    ? [session.subjectId, ...(view === "organizations" ? governance.organizations.map((item) => item.ownerSubject) : [])] : []);
   const activeLabel = navigation.find((item) => item.id === view)?.label ?? "管理后台";
 
   return (
@@ -392,45 +324,40 @@ export function AdminWorkspace({
       <header className="admin-topbar">
         <div className="admin-brand"><ShieldLockRegular /><strong>Liteasy 管理后台</strong></div>
         <div className="admin-topbar-actions">
-          <span className="admin-subject">{identity?.principal.subjectId ?? session.subjectId}</span>
+          <span className="admin-subject"><AccountLabel subject={session.subjectId} account={resolved.accounts[session.subjectId]} /></span>
           {identity ? (
             <Badge appearance="tint" color={identity.authentication.fresh ? "success" : "warning"}>
               {identity.authentication.fresh ? "MFA 有效" : "需要重新认证"}
             </Badge>
           ) : null}
           <Tooltip content="刷新" relationship="label">
-            <Button aria-label="刷新" icon={<ArrowSyncRegular />} onClick={() => void refresh()} />
+            <Button aria-label="刷新" icon={<ArrowSyncRegular />} onClick={() => { void reloadPage(); void refresh(); }} />
           </Tooltip>
           <Tooltip content="退出" relationship="label">
-            <Button aria-label="退出" icon={<SignOutRegular />} onClick={() => { clearAccountDraft(); clearStorageQuotaDraft(); void onLogout(); }} />
+            <Button aria-label="退出" icon={<SignOutRegular />} onClick={() => { clearAccountDraft(); clearStorageQuotaDraft(); clearForumDraft(); void onLogout(); }} />
           </Tooltip>
         </div>
       </header>
 
       <aside className="admin-navigation" aria-label="管理功能">
-        {navigation.filter((item) => canOpenView(item.id, identity?.principal.roles)).map((item) => (
-          <Button
-            appearance={view === item.id ? "primary" : "subtle"}
-            aria-current={view === item.id ? "page" : undefined}
-            icon={item.icon}
-            key={item.id}
-            onClick={() => {
-              if (item.id !== "accounts" && window.location.hash.startsWith("#accounts")) {
-                window.history.replaceState(null, "", window.location.pathname + window.location.search);
-                clearAccountDraft();
-              }
-              if (item.id === "diagnostics" && view !== "diagnostics") setDiagnosticFilters({});
-              setView(item.id);
-            }}
-          >
-            {item.label}
-          </Button>
-        ))}
+        {([undefined, "账号与资源", "内容与运营", "运行与审计"] as const).map((group) => {
+          const items = navigation.filter((item) => item.group === group && canOpenView(item.id, identity?.principal.roles ?? []));
+          return items.length ? <div className="admin-nav-group" key={group ?? "home"}>
+            {group && <div className="admin-nav-label">{group}</div>}
+            {items.map((item) => <Button appearance={view === item.id ? "primary" : "subtle"}
+              aria-current={view === item.id ? "page" : undefined} icon={item.icon} key={item.id}
+              onClick={() => {
+                if (item.id === "diagnostics" && view !== "diagnostics") setDiagnosticFilters({});
+                if (item.id === "audit") setForumTrace("");
+                open(item.id);
+              }}>{item.label}</Button>)}
+          </div> : null;
+        })}
       </aside>
 
       <main className="admin-content">
         <div className="admin-page-heading">
-          <div><h1>{activeLabel}</h1><span>更新于 {formatDate(new Date().toISOString())}</span></div>
+          <h1>{activeLabel}</h1>
           {identity && !identity.authentication.fresh ? (
             <Button appearance="primary" onClick={() => void onReauthenticate()}>重新认证</Button>
           ) : null}
@@ -443,30 +370,29 @@ export function AdminWorkspace({
         ) : null}
 
         {loading ? <div className="admin-progress"><Spinner label="正在加载" /></div> : null}
-        {!loading && view === "overview" ? (
-          <Overview
-            forumError={forumError}
-            governance={governance}
-            identity={identity}
-            policy={policy}
-            sources={sources}
-          />
+        {(view === "models" || view === "organizations") && <AdminPageStatus loading={pageLoading}
+          error={pageError} updatedAt={pageUpdated} retry={() => void reloadPage()} />}
+        {view === "overview" && identity && <OverviewView api={api} identity={identity} refreshKey={refreshKey} open={open} />}
+        {allowed && view === "accounts" ? (
+          <AccountsView api={api} actor={session.subjectId} onReauthenticate={onReauthenticate}
+            onOpenAiErrors={(subjectId) => openAiErrors({ subjectId })}
+            onOpenQuotas={(subject) => { setQuotaSubject(subject); open("quotas"); }}
+            onOpenForum={(subject) => { setForumSubject(subject); open("forum"); }} />
         ) : null}
-        {!loading && view === "accounts" ? (
-          <AccountsView api={api} actor={session.subjectId} onReauthenticate={onReauthenticate} />
-        ) : null}
-        {!loading && view === "organizations" ? (
+        {allowed && view === "organizations" ? (
           <OrganizationsView
             busy={busy}
             onStatusChange={setOrganizationStatus}
             organizations={governance.organizations}
+            labels={resolved.accounts}
+            onOpenAccount={(subject) => open("accounts", subject)}
           />
         ) : null}
-        {!loading && view === "quotas" ? <QuotasView api={api} onOpenAiErrors={() => openAiErrors({ mode: "cloud", phase: "admission" })} actor={session.subjectId} onReauthenticate={onReauthenticate} /> : null}
-        {!loading && view === "notices" && canOpenView(view, identity?.principal.roles) ? <InboxNoticesView api={api} onReauthenticate={onReauthenticate} /> : null}
-        {!loading && view === "feedback" && canOpenView(view, identity?.principal.roles) ? <InboxFeedbackView api={api} onReauthenticate={onReauthenticate} /> : null}
-        {!loading && view === "support" ? <SupportAccessView api={api} actor={session.subjectId} onReauthenticate={onReauthenticate} /> : null}
-        {!loading && view === "models" ? (
+        {allowed && view === "quotas" ? <QuotasView api={api} initialSubject={quotaSubject} onOpenAiErrors={() => openAiErrors({ mode: "cloud", phase: "admission" })} actor={session.subjectId} onReauthenticate={onReauthenticate} /> : null}
+        {allowed && view === "notices" && canOpenView(view, identity?.principal.roles) ? <InboxNoticesView api={api} onReauthenticate={onReauthenticate} /> : null}
+        {allowed && view === "feedback" && canOpenView(view, identity?.principal.roles) ? <InboxFeedbackView onOpenAccount={identity?.principal.roles.includes("platform_admin") ? (subject) => open("accounts", subject) : undefined} api={api} onReauthenticate={onReauthenticate} /> : null}
+        {allowed && view === "support" ? <SupportAccessView onOpenAccount={(subject) => open("accounts", subject)} api={api} actor={session.subjectId} onReauthenticate={onReauthenticate} /> : null}
+        {allowed && view === "models" ? (
           <ModelsView
             busy={busy}
             onCancelSource={() => setSourceDraft(null)}
@@ -479,126 +405,36 @@ export function AdminWorkspace({
             sources={sources}
           />
         ) : null}
-        {!loading && view === "diagnostics" && canOpenView(view, identity?.principal.roles) && <AiErrorsView api={api} initial={diagnosticFilters} />}
-        {!loading && view === "visualization" ? (
+        {allowed && view === "diagnostics" && canOpenView(view, identity?.principal.roles) && <AiErrorsView onOpenAccount={(subject) => open("accounts", subject)} api={api} initial={diagnosticFilters} />}
+        {allowed && view === "visualization" ? (
           <VisualizationDashboardView
             api={api}
             onOpenAiErrors={canOpenView("diagnostics", identity?.principal.roles) ? () => openAiErrors({ feature: "visualization" }) : undefined}
             principal={identity ? { ...identity.principal, authenticationFresh: identity.authentication.fresh } : null}
           />
         ) : null}
-        {!loading && view === "audit" ? (
-          <AuditView
-            busy={busy}
-            events={auditEvents}
-            hasMore={Boolean(nextAuditBefore)}
-            onFilter={filterAudit}
-            onLoadMore={loadMoreAudit}
-          />
-        ) : null}
-        {!loading && view === "forum" ? (
-          <ForumView
-            annotations={forumAnnotations}
-            appeals={forumTagAppeals}
-            busy={busy}
-            error={forumError}
-            onModerate={moderateAnnotation}
-            onResolveAppeal={resolveTagAppeal}
-          />
-        ) : null}
+        {auditVisited && identity && canOpenView("audit", identity.principal.roles) && <AuditView visible={view === "audit"} api={api} key={`${forumTrace}:${refreshKey}`} forumTrace={forumTrace}
+          onOpenAccount={(subject) => open("accounts", subject)} />}
+        {forumVisited && identity && canOpenView("forum", identity.principal.roles) && <ForumView
+          key={forumSubject ?? "all"} filterSubject={forumSubject} api={api} actor={session.subjectId} visible={view === "forum"} refreshKey={refreshKey}
+          onOpenAccount={(subject) => open("accounts", subject)} onReauthenticate={onReauthenticate}
+          onOpenAudit={(trace) => { setForumTrace(trace); open("audit"); }} />}
       </main>
 
-      {confirmation ? (
-        <Dialog open onOpenChange={(_, data) => !data.open && setConfirmation(null)}>
-          <DialogSurface>
-            <DialogBody>
-              <DialogTitle>{confirmation.title}</DialogTitle>
-              <DialogContent>
-                <p className="admin-confirm-detail">{confirmation.detail}</p>
-                {confirmation.requireReason ? (
-                  <Field label="原因" required>
-                    <Textarea
-                      autoFocus
-                      minLength={8}
-                      onChange={(_, data) => setConfirmationReason(data.value)}
-                      required
-                      value={confirmationReason}
-                    />
-                  </Field>
-                ) : null}
-              </DialogContent>
-              <DialogActions>
-                <Button appearance="secondary" onClick={() => setConfirmation(null)}>取消</Button>
-                <Button
-                  appearance="primary"
-                  disabled={busy || Boolean(confirmation.requireReason && confirmationReason.trim().length < 8)}
-                  onClick={() => {
-                    const action = confirmation.action;
-                    setConfirmation(null);
-                    void action(confirmationReason.trim());
-                  }}
-                >
-                  确认
-                </Button>
-              </DialogActions>
-            </DialogBody>
-          </DialogSurface>
-        </Dialog>
-      ) : null}
+      {confirmation && <AdminActionDialog title={confirmation.title} detail={confirmation.detail} busy={busy}
+        range={confirmation.requireReason ? { min: 8, max: 1000, normalize: true } : undefined}
+        reason={confirmationReason} onReason={setConfirmationReason} onClose={() => setConfirmation(null)}
+        onConfirm={(reason) => { setConfirmation(null); void confirmation.action(reason); }} />}
     </div>
   );
 }
 
-function Overview({
-  forumError,
-  governance,
-  identity,
-  policy,
-  sources
-}: {
-  forumError: string;
-  governance: GovernanceDirectory;
-  identity: AdminIdentity | null;
-  policy: ModelPolicy | null;
-  sources: RetrievalSource[];
-}) {
-  return (
-    <div className="admin-view">
-      <div className="admin-metrics">
-        <div className="admin-metric"><span>组织</span><strong>{governance.organizations.filter((item) => item.status !== "deleted").length}</strong></div>
-        <div className="admin-metric"><span>活动平台角色</span><strong>{governance.roleGrants.filter((item) => item.state === "active").length}</strong></div>
-        <div className="admin-metric"><span>启用检索源</span><strong>{sources.filter((item) => item.enabled).length}</strong></div>
-        <div className="admin-metric"><span>活动支持授权</span><strong>{governance.supportGrants.filter((item) => !item.revokedAt && Date.parse(item.expiresAt) > Date.now()).length}</strong></div>
-      </div>
-      <Section title="当前身份">
-        <dl className="admin-details">
-          <div><dt>Subject</dt><dd>{identity?.principal.subjectId ?? "-"}</dd></div>
-          <div><dt>角色</dt><dd>{identity?.principal.roles.join(", ") || "-"}</dd></div>
-          <div><dt>认证方法</dt><dd>{identity?.authentication.methods.join(", ") || "-"}</dd></div>
-          <div><dt>新鲜认证</dt><dd>{identity?.authentication.fresh ? "是" : "否"}</dd></div>
-        </dl>
-      </Section>
-      <Section title="模型策略">
-        {policy ? (
-          <dl className="admin-details">
-            <div><dt>默认 Provider</dt><dd>{policy.defaultProvider}</dd></div>
-            <div><dt>代理端点</dt><dd>{policy.cloudProxyEndpoint}</dd></div>
-            <div><dt>修订号</dt><dd>{policy.revision}</dd></div>
-            <div><dt>更新者</dt><dd>{policy.updatedBy}</dd></div>
-          </dl>
-        ) : <Empty>未配置模型策略</Empty>}
-      </Section>
-      {forumError ? (
-        <MessageBar intent="warning"><MessageBarBody><MessageBarTitle>论坛治理不可用</MessageBarTitle>{forumError}</MessageBarBody></MessageBar>
-      ) : null}
-    </div>
-  );
-}
-
-function OrganizationsView({ busy, onStatusChange, organizations }: {
+function OrganizationsView({ busy, onStatusChange, organizations, labels, onOpenAccount }: {
   busy: boolean;
   onStatusChange: (organization: OrganizationGovernance) => void;
   organizations: OrganizationGovernance[];
+  labels: Record<string, import("./types").AccountIdentity>;
+  onOpenAccount: (subject: string) => void;
 }) {
   return (
     <div className="admin-view">
@@ -607,7 +443,7 @@ function OrganizationsView({ busy, onStatusChange, organizations }: {
           <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>组织</TableHeaderCell><TableHeaderCell>负责人</TableHeaderCell><TableHeaderCell>成员</TableHeaderCell><TableHeaderCell>存储</TableHeaderCell><TableHeaderCell>状态</TableHeaderCell><TableHeaderCell>操作</TableHeaderCell></TableRow></TableHeader><TableBody>
             {organizations.map((organization) => <TableRow key={organization.organizationId}>
               <TableCell>{organization.name}<br /><small>{organization.organizationId}</small></TableCell>
-              <TableCell>{organization.ownerSubject}</TableCell>
+              <TableCell><AccountLabel subject={organization.ownerSubject} account={labels[organization.ownerSubject]} onOpen={onOpenAccount} /></TableCell>
               <TableCell>{organization.memberCount}</TableCell>
               <TableCell>{formatBytes(organization.usedBytes)} / {formatBytes(organization.limitBytes)}</TableCell>
               <TableCell><Badge color={organization.status === "active" ? "success" : organization.status === "suspended" ? "warning" : "danger"}>{organization.status}</Badge></TableCell>
@@ -676,63 +512,6 @@ function ModelsView({
             ))}
           </TableBody></Table></div>
         ) : <Empty>没有检索源</Empty>}
-      </Section>
-    </div>
-  );
-}
-
-function AuditView({ busy, events, hasMore, onFilter, onLoadMore }: {
-  busy: boolean;
-  events: AuditEvent[];
-  hasMore: boolean;
-  onFilter: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-  onLoadMore: () => Promise<void>;
-}) {
-  return (
-    <div className="admin-view">
-      <form className="admin-filter" onSubmit={onFilter}>
-        <Field label="动作"><Input name="action" /></Field>
-        <Button appearance="primary" disabled={busy} type="submit">筛选</Button>
-      </form>
-      <Section title="审计事件">
-        {events.length ? (
-          <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>时间</TableHeaderCell><TableHeaderCell>操作者</TableHeaderCell><TableHeaderCell>动作</TableHeaderCell><TableHeaderCell>资源</TableHeaderCell><TableHeaderCell>原因</TableHeaderCell><TableHeaderCell>Trace ID</TableHeaderCell></TableRow></TableHeader><TableBody>
-            {events.map((event) => <TableRow key={event.auditId}><TableCell>{formatDate(event.occurredAt)}</TableCell><TableCell>{event.actorId}</TableCell><TableCell>{event.action}</TableCell><TableCell>{event.resourceType}{event.resourceId ? `:${event.resourceId}` : ""}</TableCell><TableCell>{event.reason ?? "-"}</TableCell><TableCell>{event.traceId}</TableCell></TableRow>)}
-          </TableBody></Table></div>
-        ) : <Empty>没有审计事件</Empty>}
-        {hasMore ? <Button appearance="secondary" disabled={busy} onClick={() => void onLoadMore()}>加载更多</Button> : null}
-      </Section>
-    </div>
-  );
-}
-
-function ForumView({ annotations, appeals, busy, error, onModerate, onResolveAppeal }: {
-  annotations: ForumAnnotation[];
-  appeals: ForumTagAppeal[];
-  busy: boolean;
-  error: string;
-  onModerate: (annotation: ForumAnnotation) => void;
-  onResolveAppeal: (appeal: ForumTagAppeal, decision: "accepted" | "rejected") => void;
-}) {
-  if (error) return <MessageBar intent="error"><MessageBarBody><MessageBarTitle>论坛治理不可用</MessageBarTitle>{error}</MessageBarBody></MessageBar>;
-  return (
-    <div className="admin-view">
-      <Section title="平台标签申诉">
-        {appeals.length ? (
-          <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>标签</TableHeaderCell><TableHeaderCell>批注</TableHeaderCell><TableHeaderCell>申诉人</TableHeaderCell><TableHeaderCell>理由</TableHeaderCell><TableHeaderCell>操作</TableHeaderCell></TableRow></TableHeader><TableBody>
-            {appeals.map((appeal) => <TableRow key={appeal.appealId}><TableCell>#{appeal.tag}</TableCell><TableCell>{appeal.detailsAvailable === false ? "提交时受众未知，等待作者重新提交材料" : appeal.annotationBody.slice(0, 100)}</TableCell><TableCell>{appeal.authorName}<br /><small>{appeal.submittedBy}</small></TableCell><TableCell>{appeal.reason}</TableCell><TableCell><div className="admin-row-actions"><Button appearance="primary" disabled={busy || appeal.detailsAvailable === false} onClick={() => onResolveAppeal(appeal, "accepted")}>移除标签</Button><Button appearance="secondary" disabled={busy || appeal.detailsAvailable === false} onClick={() => onResolveAppeal(appeal, "rejected")}>维持标签</Button></div></TableCell></TableRow>)}
-          </TableBody></Table></div>
-        ) : <Empty>没有待审核的标签申诉</Empty>}
-      </Section>
-      <Section title="批注">
-        {annotations.length ? (
-          <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>批注</TableHeaderCell><TableHeaderCell>作者</TableHeaderCell><TableHeaderCell>可见范围</TableHeaderCell><TableHeaderCell>状态</TableHeaderCell><TableHeaderCell>操作</TableHeaderCell></TableRow></TableHeader><TableBody>
-            {annotations.map((annotation) => {
-              const withdrawn = Boolean(annotation.withdrawnAt);
-              return <TableRow key={annotation.id}><TableCell>{annotation.body.slice(0, 100)}</TableCell><TableCell>{annotation.authorName || annotation.authorId}</TableCell><TableCell>{annotation.visibility}</TableCell><TableCell><Badge color={withdrawn ? "danger" : "success"}>{withdrawn ? "已撤回" : "有效"}</Badge></TableCell><TableCell><Button appearance="secondary" disabled={busy} onClick={() => onModerate(annotation)}>{withdrawn ? "恢复" : "撤回"}</Button></TableCell></TableRow>;
-            })}
-          </TableBody></Table></div>
-        ) : <Empty>没有批注</Empty>}
       </Section>
     </div>
   );

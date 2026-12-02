@@ -552,3 +552,69 @@ textarea {
   background: var(--colorBrandBackground);
   border-radius: 4px 4px 0 0;
 }
+
+/* Shared workspace surfaces. */
+.admin-nav-group {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 9px;
+}
+
+.admin-nav-group .fui-Button {
+  justify-content: flex-start;
+}
+
+.admin-nav-label {
+  padding: 8px 10px 2px;
+  color: #616161;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.admin-account-label {
+  display: inline-grid;
+  overflow-wrap: anywhere;
+}
+
+.admin-account-label a {
+  color: #0f6cbd;
+  text-underline-offset: 2px;
+}
+
+.admin-account-label small,
+.admin-last-updated {
+  color: #616161;
+}
+
+.admin-forum-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+
+.admin-forum-detail {
+  min-width: 0;
+}
+
+.admin-long-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.admin-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 1100px) {
+  .admin-forum-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-forum-detail {
+    grid-row: 1;
+  }
+}

@@ -22,6 +22,7 @@ test("saves a custom tag and multiple recipients and confirms publish separately
     notificationRecipients, inboxNotices: vi.fn(async () => ({ items: saved ? [saved] : [], next: null })), saveInboxDraft, changeInboxNotice
   } as unknown as AdminApiClient;
   render(<InboxNoticesView api={api} onReauthenticate={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "新建通知" }));
   fireEvent.change(screen.getByLabelText(/通知标题/), { target: { value: "版本已上线" } });
   fireEvent.change(screen.getByLabelText(/通知标签/), { target: { value: "抢先体验" } });
   fireEvent.change(screen.getByLabelText(/通知正文/), { target: { value: "包含新的功能" } });

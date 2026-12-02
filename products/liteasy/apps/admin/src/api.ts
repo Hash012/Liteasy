@@ -1,4 +1,5 @@
 import type {
+  AccountIdentity, AdminPageResult, AuditQuery, ForumQuery, ForumAudit,
   AiErrorDetails,
   AiErrorQuery,
   AiErrorSummary,
@@ -136,8 +137,11 @@ export function createAdminApiClient({
         idempotencyKey: input.idempotencyKey ?? idempotencyKey("account-status")
       });
     },
-    audit(input: { action?: string; before?: string; limit?: number; supportGrantId?: string } = {}) {
-      return cloudPost<{ events: AuditEvent[]; nextBefore: string | null }>("/v1/admin/audit/list", input);
+    resolveAccounts(subjectIds: string[], signal?: AbortSignal) {
+      return cloudPost<{ accounts: AccountIdentity[]; partial: boolean }>("/v1/admin/accounts/resolve", { subjectIds }, signal);
+    },
+    audit(input: AuditQuery = {}, signal?: AbortSignal) {
+      return cloudPost<{ events: AuditEvent[]; nextBefore: string | null; nextCursor: string | null }>("/v1/admin/audit/list", input, signal);
     },
     downloadSupportDocument(input: { documentId: string; grantId: string }) {
       return fetchImpl(`${cloudUrl}/v1/admin/support/documents/download`, {
@@ -159,6 +163,19 @@ export function createAdminApiClient({
           fileName: safeFileName(response.headers.get("content-disposition"))
         };
       });
+    },
+    forumPendingCount(signal?: AbortSignal) {
+      return request<{ count: number }>(forumUrl, "/v1/admin/forum/pending-count", { cache: "no-store", signal });
+    },
+    feedbackPendingCount(signal?: AbortSignal) {
+      return cloudGet<{ count: number }>("/v1/admin/inbox/feedback/pending-count", signal);
+    },
+    forumPage<K extends "annotations" | "appeals" | "audit">(kind: K, query: ForumQuery, signal?: AbortSignal) {
+      const search = new URLSearchParams();
+      for (const [key, value] of Object.entries(query)) if (value) search.set(key, value);
+      return request<AdminPageResult<{ annotations: ForumAnnotation; appeals: ForumTagAppeal; audit: ForumAudit }[K]>>(
+        forumUrl, `/v1/admin/forum/${kind}?${search}`, { cache: "no-store", method: "GET", signal }
+      );
     },
     forumAnnotations() {
       return request<{ annotations: ForumAnnotation[] }>(forumUrl, "/v1/admin/annotations", {
@@ -229,21 +246,21 @@ export function createAdminApiClient({
     modelPolicy() {
       return cloudGet<ModelPolicy>("/v1/admin/model-policy");
     },
-    moderateForumAnnotation(input: { action: "restore" | "withdraw"; annotationId: string; reason: string }) {
-      return request<{ action: string; annotationId: string; ok: boolean }>(
+    moderateForumAnnotation(input: { action: "restore" | "withdraw"; annotationId: string; reason: string; expectedUpdatedAt?: string }) {
+      return request<{ action: string; annotationId: string; ok: boolean; traceId?: string }>(
         forumUrl,
-        `/v1/admin/annotations/${encodeURIComponent(input.annotationId)}/moderate`,
+        `/v1/admin/${input.expectedUpdatedAt ? "forum/" : ""}annotations/${encodeURIComponent(input.annotationId)}/moderate`,
         {
-          body: JSON.stringify({ action: input.action, reason: input.reason }),
+          body: JSON.stringify({ action: input.action, reason: input.reason, expectedUpdatedAt: input.expectedUpdatedAt }),
           method: "POST"
         }
       );
     },
-    resolveForumTagAppeal(input: { appealId: string; decision: "accepted" | "rejected"; reason: string }) {
-      return request<{ appealId: string; decision: string; resolvedAt: string }>(
+    resolveForumTagAppeal(input: { appealId: string; decision: "accepted" | "rejected"; reason: string; expectedVersion?: string }) {
+      return request<{ appealId: string; decision: string; resolvedAt: string; traceId?: string }>(
         forumUrl,
-        `/v1/admin/annotation-tag-appeals/${encodeURIComponent(input.appealId)}/resolve`,
-        { body: JSON.stringify({ decision: input.decision, reason: input.reason }), method: "POST" }
+        `/v1/admin/${input.expectedVersion ? "forum/appeals" : "annotation-tag-appeals"}/${encodeURIComponent(input.appealId)}/resolve`,
+        { body: JSON.stringify({ decision: input.decision, reason: input.reason, expectedVersion: input.expectedVersion }), method: "POST" }
       );
     },
     quota(input: { scopeId: string; scopeType: "user" | "organization" }) {

@@ -6,10 +6,10 @@ import { LibraryTargetPicker } from "./LibraryTargetPicker";
 import { capacityBytes, capacityUnits, clearStorageQuotaDraft, formatBytes, libraryAdminError, normalizedReason, readStorageQuotaDraft, requiresAuthentication, saveStorageQuotaDraft, type CapacityUnit } from "./libraryAdmin";
 import type { LibraryTarget, StorageQuota } from "./types";
 
-type Props = { api: AdminApiClient; actor: string; onOpenAiErrors?: () => void; onReauthenticate: () => Promise<void> };
+type Props = { api: AdminApiClient; actor: string; initialSubject?: string; onOpenAiErrors?: () => void; onReauthenticate: () => Promise<void> };
 
 export function QuotasView(props: Props) {
-  const [pane, setPane] = useState<"model" | "storage" | null>(() => readStorageQuotaDraft(props.actor) ? "storage" : null);
+  const [pane, setPane] = useState<"model" | "storage" | null>(() => readStorageQuotaDraft(props.actor) ? "storage" : props.initialSubject ? "model" : null);
   if (!pane) return <div className="admin-view admin-two-columns">
     <section className="admin-section">
       <h2>每日模型额度</h2>
@@ -24,7 +24,7 @@ export function QuotasView(props: Props) {
   </div>;
   return <>
     <Button appearance="subtle" onClick={() => { clearStorageQuotaDraft(); setPane(null); }}>返回配额</Button>
-    {pane === "model" ? <CloudModelQuotaView api={props.api} onReauthenticate={props.onReauthenticate} onOpenAiErrors={props.onOpenAiErrors} /> : <StorageQuotaView {...props} />}
+    {pane === "model" ? <CloudModelQuotaView initialSubject={props.initialSubject} api={props.api} onReauthenticate={props.onReauthenticate} onOpenAiErrors={props.onOpenAiErrors} /> : <StorageQuotaView {...props} />}
   </>;
 }
 

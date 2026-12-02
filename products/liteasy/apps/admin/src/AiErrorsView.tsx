@@ -1,3 +1,4 @@
+import { AccountLabel, useAccountLabels } from "./AccountLabel";
 import { useEffect, useState } from "react";
 import {
   Button, Dropdown, Field, Input, Option, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow
@@ -59,7 +60,7 @@ function Trend({ rows, from, to }: { rows: AiErrorSummary["trend"]; from: string
   </AdminDisclosure>;
 }
 
-export function AiErrorsView({ api, initial }: { api: AdminApiClient; initial: AiErrorFilters }) {
+export function AiErrorsView({ api, initial, onOpenAccount }: { api: AdminApiClient; initial: AiErrorFilters; onOpenAccount?: (subject: string) => void }) {
   const [preset, setPreset] = useState("1");
   const [draft, setDraft] = useState(initial);
   const [account, setAccount] = useState<DirectoryAccount>();
@@ -73,6 +74,7 @@ export function AiErrorsView({ api, initial }: { api: AdminApiClient; initial: A
   const [detailRetry, setDetailRetry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [timeline, setTimeline] = useState(false);
+  const labels = useAccountLabels(api, details?.items.map((row) => row.subjectId) ?? []);
   const detailRows = timeline ? details?.items.slice().reverse() : details?.items;
   const invalidTrace = Boolean(draft.traceId && !tracePattern.test(draft.traceId));
   const invalidVersion = Boolean(draft.version && !versionPattern.test(draft.version));
@@ -186,7 +188,7 @@ export function AiErrorsView({ api, initial }: { api: AdminApiClient; initial: A
           <TableHeader><TableRow>{["时间", "账号", "来源与阶段", "错误码／HTTP", "Trace ID", "版本／路由", "状态"].map((label) => <TableHeaderCell key={label}>{label}</TableHeaderCell>)}</TableRow></TableHeader>
           <TableBody>{detailRows?.map((row) => <TableRow key={row.id}>
             <TableCell>{time(row.occurredAt)}</TableCell>
-            <TableCell>{account?.subjectId === row.subjectId ? account.email ?? row.subjectId : row.subjectId}</TableCell>
+            <TableCell><AccountLabel subject={row.subjectId} account={labels.accounts[row.subjectId] ?? (account?.subjectId === row.subjectId ? account : undefined)} onOpen={onOpenAccount} /></TableCell>
             <TableCell>{row.origin === "server" ? "服务端" : "桌面端"} · {name(features, row.feature)}<br />{name(modes, row.mode)} · {name(phases, row.phase)}</TableCell>
             <TableCell><code>{row.code}</code><br />{cell(row.httpStatus)}</TableCell>
             <TableCell><code>{cell(row.traceId)}</code></TableCell>

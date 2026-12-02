@@ -1,3 +1,6 @@
+import { AccountPicker } from "./AccountPicker";
+import { AccountLabel, useAccountLabels } from "./AccountLabel";
+import type { DirectoryAccount } from "./types";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   Button,
@@ -92,18 +95,23 @@ export function VisualizationGovernanceView({ api, principal }: {
   const [policies, setPolicies] = useState<VisualizationQuotaPolicy[]>([]);
   const [usage, setUsage] = useState<VisualizationUsageRow[]>([]);
   const [audit, setAudit] = useState<VisualizationAuditRow[]>([]);
+  const labels = useAccountLabels(api, [...policies.map((policy) => policy.subjectId), ...usage.map((row) => row.subjectId)]);
   const [routeDraft, setRouteDraft] = useState<VisualizationProviderRouteMutation | null>(null);
   const [routeExpectedRevision, setRouteExpectedRevision] = useState(0);
-  const [subjectId, setSubjectId] = useState("");
+  const [subjectIdAccount, setSubjectIdAccount] = useState<DirectoryAccount>();
+  const subjectId = subjectIdAccount?.subjectId ?? "";
   const [entitlement, setEntitlement] = useState<VisualizationEntitlement | null>(null);
   const [entitlementSubject, setEntitlementSubject] = useState<string | null>(null);
-  const [policySubject, setPolicySubject] = useState("");
+  const [policySubjectAccount, setPolicySubjectAccount] = useState<DirectoryAccount>();
+  const policySubject = policySubjectAccount?.subjectId ?? "";
   const [policyDrafts, setPolicyDrafts] = useState<Record<string, { dailyUnits: number; monthlyUnits: number; maxConcurrency: number; timezone: string; reason: string }>>({});
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<{ intent: "error" | "success"; message: string } | null>(null);
-  const [usageSubjectFilter, setUsageSubjectFilter] = useState("");
-  const [auditSubjectFilter, setAuditSubjectFilter] = useState("");
+  const [usageSubjectFilterAccount, setUsageSubjectFilterAccount] = useState<DirectoryAccount>();
+  const usageSubjectFilter = usageSubjectFilterAccount?.subjectId ?? "";
+  const [auditSubjectFilterAccount, setAuditSubjectFilterAccount] = useState<DirectoryAccount>();
+  const auditSubjectFilter = auditSubjectFilterAccount?.subjectId ?? "";
   const [auditActionFilter, setAuditActionFilter] = useState("");
   const [auditFromFilter, setAuditFromFilter] = useState("");
   const [auditToFilter, setAuditToFilter] = useState("");
@@ -353,7 +361,10 @@ export function VisualizationGovernanceView({ api, principal }: {
           <div className="admin-form-actions"><Button appearance="primary" disabled={busy || !mutationAuthorized} icon={<SaveRegular />} type="submit">保存</Button><Button appearance="subtle" onClick={() => { setRouteDraft(null); setRouteExpectedRevision(0); }} type="button">取消</Button></div>
         </form></section> : null}
 
-        <section className="admin-section"><h2>用户授权</h2><form className="admin-filter" onSubmit={queryEntitlement}><Field label="用户 ID" required><Input aria-label="用户 ID" onChange={(_, data) => { setSubjectId(data.value); setEntitlement(null); setEntitlementSubject(null); }} value={subjectId} required /></Field><Button appearance="primary" disabled={busy} type="submit">查询</Button></form>
+        <section className="admin-section"><h2>用户授权</h2><form className="admin-filter" onSubmit={queryEntitlement}><AccountPicker label="搜索授权用户" api={api} selected={subjectIdAccount} disabled={busy}
+          onSelect={(account) => { setSubjectIdAccount(account); setEntitlement(null); setEntitlementSubject(null); }}
+          onClear={() => { setSubjectIdAccount(undefined); setEntitlement(null); setEntitlementSubject(null); }} />
+          <Button appearance="primary" disabled={busy || !subjectId} type="submit">查询</Button></form>
           {entitlement ? <form className="admin-form visualization-editor" onSubmit={saveEntitlement}>
             <Switch checked={entitlement.allowed} disabled={!mutationAuthorized || entitlementSubject !== subjectId.trim()} label="允许生成" onChange={(_, data) => setEntitlement({ ...entitlement, allowed: data.checked })} />
             <Switch checked={entitlement.explicitRequestsAllowed} disabled={!mutationAuthorized || entitlementSubject !== subjectId.trim()} label="允许显式请求" onChange={(_, data) => setEntitlement({ ...entitlement, explicitRequestsAllowed: data.checked })} />
@@ -362,16 +373,20 @@ export function VisualizationGovernanceView({ api, principal }: {
           </form> : null}
         </section>
 
-        <section className="admin-section"><h2>配额策略</h2><form className="admin-filter" onSubmit={queryPolicy}><Field label="配额用户 ID" required><Input aria-label="配额用户 ID" value={policySubject} onChange={(_, data) => setPolicySubject(data.value)} required /></Field><Button appearance="secondary" disabled={busy} type="submit">查询配额</Button></form><div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>用户</TableHeaderCell><TableHeaderCell>每日</TableHeaderCell><TableHeaderCell>每月</TableHeaderCell><TableHeaderCell>并发</TableHeaderCell><TableHeaderCell>时区</TableHeaderCell><TableHeaderCell>操作</TableHeaderCell></TableRow></TableHeader><TableBody>{policies.map((policy) => { const draft = policyDrafts[policy.subjectId] ?? { dailyUnits: policy.dailyUnits, monthlyUnits: policy.monthlyUnits, maxConcurrency: policy.maxConcurrency, timezone: policy.timezone, reason: policy.reason || "管理员控制面板更新" }; const update = (key: keyof typeof draft, value: string) => setPolicyDrafts((current) => ({ ...current, [policy.subjectId]: { ...draft, [key]: key === "timezone" || key === "reason" ? value : integer(value, Number(draft[key])) } })); return <TableRow key={policy.subjectId}><TableCell>{policy.subjectId}<br /><small>修订 {policy.revision}</small></TableCell><TableCell><Input aria-label={`${policy.subjectId} 每日配额`} value={String(draft.dailyUnits)} onChange={(_, data) => update("dailyUnits", data.value)} type="number" min={0} /></TableCell><TableCell><Input aria-label={`${policy.subjectId} 每月配额`} value={String(draft.monthlyUnits)} onChange={(_, data) => update("monthlyUnits", data.value)} type="number" min={0} /></TableCell><TableCell><Input aria-label={`${policy.subjectId} 并发限制`} value={String(draft.maxConcurrency)} onChange={(_, data) => update("maxConcurrency", data.value)} type="number" min={1} /></TableCell><TableCell><Dropdown aria-label={`${policy.subjectId} 时区`} selectedOptions={[draft.timezone]} value={draft.timezone} onOptionSelect={(_, data) => { if (data.optionValue) update("timezone", data.optionValue); }}>{["UTC", "Asia/Shanghai", "America/Los_Angeles", "Europe/London"].map((zone) => <Option key={zone} value={zone} text={zone}>{zone}</Option>)}</Dropdown></TableCell><TableCell><Input aria-label={`${policy.subjectId} 配额原因`} value={draft.reason} onChange={(_, data) => update("reason", data.value)} /><Button aria-label={`保存 ${policy.subjectId} 配额`} appearance="subtle" disabled={busy || !mutationAuthorized} icon={<SaveRegular />} onClick={() => void savePolicy(policy)} /></TableCell></TableRow>; })}</TableBody></Table></div></section>
+        <section className="admin-section"><h2>配额策略</h2><form className="admin-filter" onSubmit={queryPolicy}><AccountPicker label="搜索配额用户" api={api} selected={policySubjectAccount} disabled={busy}
+          onSelect={setPolicySubjectAccount} onClear={() => setPolicySubjectAccount(undefined)} />
+          <Button appearance="secondary" disabled={busy || !policySubject} type="submit">查询配额</Button></form><div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>用户</TableHeaderCell><TableHeaderCell>每日</TableHeaderCell><TableHeaderCell>每月</TableHeaderCell><TableHeaderCell>并发</TableHeaderCell><TableHeaderCell>时区</TableHeaderCell><TableHeaderCell>操作</TableHeaderCell></TableRow></TableHeader><TableBody>{policies.map((policy) => { const draft = policyDrafts[policy.subjectId] ?? { dailyUnits: policy.dailyUnits, monthlyUnits: policy.monthlyUnits, maxConcurrency: policy.maxConcurrency, timezone: policy.timezone, reason: policy.reason || "管理员控制面板更新" }; const update = (key: keyof typeof draft, value: string) => setPolicyDrafts((current) => ({ ...current, [policy.subjectId]: { ...draft, [key]: key === "timezone" || key === "reason" ? value : integer(value, Number(draft[key])) } })); return <TableRow key={policy.subjectId}><TableCell><AccountLabel subject={policy.subjectId} account={labels.accounts[policy.subjectId]} /><br /><small>修订 {policy.revision}</small></TableCell><TableCell><Input aria-label={`${policy.subjectId} 每日配额`} value={String(draft.dailyUnits)} onChange={(_, data) => update("dailyUnits", data.value)} type="number" min={0} /></TableCell><TableCell><Input aria-label={`${policy.subjectId} 每月配额`} value={String(draft.monthlyUnits)} onChange={(_, data) => update("monthlyUnits", data.value)} type="number" min={0} /></TableCell><TableCell><Input aria-label={`${policy.subjectId} 并发限制`} value={String(draft.maxConcurrency)} onChange={(_, data) => update("maxConcurrency", data.value)} type="number" min={1} /></TableCell><TableCell><Dropdown aria-label={`${policy.subjectId} 时区`} selectedOptions={[draft.timezone]} value={draft.timezone} onOptionSelect={(_, data) => { if (data.optionValue) update("timezone", data.optionValue); }}>{["UTC", "Asia/Shanghai", "America/Los_Angeles", "Europe/London"].map((zone) => <Option key={zone} value={zone} text={zone}>{zone}</Option>)}</Dropdown></TableCell><TableCell><Input aria-label={`${policy.subjectId} 配额原因`} value={draft.reason} onChange={(_, data) => update("reason", data.value)} /><Button aria-label={`保存 ${policy.subjectId} 配额`} appearance="subtle" disabled={busy || !mutationAuthorized} icon={<SaveRegular />} onClick={() => void savePolicy(policy)} /></TableCell></TableRow>; })}</TableBody></Table></div></section>
 
         <section className="admin-section visualization-advanced"><h2>高级管理员数据</h2>
           <form className="visualization-filter" onSubmit={(event) => { event.preventDefault(); void load(); }}>
-            <Field label="使用量用户 ID"><Input aria-label="使用量用户 ID" onChange={(_, data) => setUsageSubjectFilter(data.value)} value={usageSubjectFilter} /></Field>
+            <AccountPicker label="搜索使用量用户" api={api} history selected={usageSubjectFilterAccount} disabled={busy}
+              onSelect={setUsageSubjectFilterAccount} onClear={() => setUsageSubjectFilterAccount(undefined)} />
             <Button appearance="secondary" disabled={busy || loading} type="submit">刷新使用量</Button>
           </form>
-          <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>用户</TableHeaderCell><TableHeaderCell>事件</TableHeaderCell><TableHeaderCell>单位变化</TableHeaderCell><TableHeaderCell>时间</TableHeaderCell><TableHeaderCell>Trace</TableHeaderCell></TableRow></TableHeader><TableBody>{usage.map((row) => <TableRow key={row.eventId}><TableCell>{row.subjectId}</TableCell><TableCell>{row.eventType}</TableCell><TableCell>{row.unitsDelta}</TableCell><TableCell>{date(row.createdAt)}</TableCell><TableCell>{row.traceId}</TableCell></TableRow>)}</TableBody></Table></div>
+          <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>用户</TableHeaderCell><TableHeaderCell>事件</TableHeaderCell><TableHeaderCell>单位变化</TableHeaderCell><TableHeaderCell>时间</TableHeaderCell><TableHeaderCell>Trace</TableHeaderCell></TableRow></TableHeader><TableBody>{usage.map((row) => <TableRow key={row.eventId}><TableCell><AccountLabel subject={row.subjectId} account={labels.accounts[row.subjectId]} /></TableCell><TableCell>{row.eventType}</TableCell><TableCell>{row.unitsDelta}</TableCell><TableCell>{date(row.createdAt)}</TableCell><TableCell>{row.traceId}</TableCell></TableRow>)}</TableBody></Table></div>
           <form className="visualization-filter" onSubmit={(event) => { event.preventDefault(); void load(); }}>
-            <Field label="审计用户 ID"><Input aria-label="审计用户 ID" onChange={(_, data) => setAuditSubjectFilter(data.value)} value={auditSubjectFilter} /></Field><Field label="审计操作"><Input aria-label="审计操作" onChange={(_, data) => setAuditActionFilter(data.value)} value={auditActionFilter} /></Field><Field label="开始日期"><Input aria-label="开始日期" onChange={(_, data) => setAuditFromFilter(data.value)} type="date" value={auditFromFilter} /></Field><Field label="结束日期"><Input aria-label="结束日期" onChange={(_, data) => setAuditToFilter(data.value)} type="date" value={auditToFilter} /></Field>
+            <AccountPicker label="搜索审计用户" api={api} history selected={auditSubjectFilterAccount} disabled={busy}
+              onSelect={setAuditSubjectFilterAccount} onClear={() => setAuditSubjectFilterAccount(undefined)} /><Field label="审计操作"><Input aria-label="审计操作" onChange={(_, data) => setAuditActionFilter(data.value)} value={auditActionFilter} /></Field><Field label="开始日期"><Input aria-label="开始日期" onChange={(_, data) => setAuditFromFilter(data.value)} type="date" value={auditFromFilter} /></Field><Field label="结束日期"><Input aria-label="结束日期" onChange={(_, data) => setAuditToFilter(data.value)} type="date" value={auditToFilter} /></Field>
             <Button appearance="secondary" disabled={busy || loading} type="submit">刷新审计</Button>
           </form>
           <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow><TableHeaderCell>操作</TableHeaderCell><TableHeaderCell>资源</TableHeaderCell><TableHeaderCell>原因</TableHeaderCell><TableHeaderCell>时间</TableHeaderCell><TableHeaderCell>Trace</TableHeaderCell></TableRow></TableHeader><TableBody>{audit.map((row) => <TableRow key={row.auditId}><TableCell>{row.action}</TableCell><TableCell>{row.resourceType}:{row.resourceId ?? "-"}</TableCell><TableCell>{row.reason ?? "-"}</TableCell><TableCell>{date(row.occurredAt)}</TableCell><TableCell>{row.traceId}</TableCell></TableRow>)}</TableBody></Table></div>

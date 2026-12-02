@@ -76,6 +76,9 @@ export function App() {
     setSessionState({ kind: "anonymous" });
   }
 
+  const accessToken = sessionState.kind === "authenticated" ? sessionState.session.accessToken : null;
+  const api = useMemo(() => accessToken ? createAdminApiClient({ accessToken, ...config }) : null, [accessToken, config]);
+
   if (sessionState.kind === "loading") {
     return (
       <FluentProvider className="admin-provider" theme={webLightTheme}>
@@ -107,11 +110,7 @@ export function App() {
     );
   }
 
-  const api = createAdminApiClient({
-    accessToken: sessionState.session.accessToken,
-    cloudUrl: config.cloudUrl,
-    forumUrl: config.forumUrl
-  });
+  if (!api) return null;
   return (
     <FluentProvider className="admin-provider" theme={webLightTheme}>
       <AdminWorkspace

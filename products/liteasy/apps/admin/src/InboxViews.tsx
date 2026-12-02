@@ -1,3 +1,4 @@
+import { AccountLabel, useAccountLabels } from "./AccountLabel";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Badge, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Radio, RadioGroup, Spinner, Tab, TabList, Textarea } from "@fluentui/react-components";
 import { ArrowSyncRegular, SaveRegular, SendRegular } from "@fluentui/react-icons";
@@ -79,6 +80,7 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
   const fetchPage = useCallback((after: string | null, signal: AbortSignal) => api.inboxNotices(after, signal), [api]);
   const list = useInboxList(fetchPage);
   const [draft, setDraft] = useState(() => createDraft());
+  const [editing, setEditing] = useState(false);
   const [recipientLabels, setRecipientLabels] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<NoticePreview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -99,6 +101,7 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
     try {
       const { notice } = await api.saveInboxDraft(payload());
       setDraft(createDraft(notice));
+      setEditing(false);
       setStatus("草稿已保存。请从通知记录确认发布。");
       list.load();
     } catch (failure) { setError(errorMessage(failure)); }
@@ -126,10 +129,13 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
   }
 
   return <section className="admin-section" aria-label="通知管理">
-    <h2>{draft.expectedRevision ? "编辑草稿" : "新建通知"}</h2>
+    <div className="admin-action-row"><h2>通知记录</h2>
+      {!editing && <Button appearance="primary" onClick={() => { setDraft(createDraft()); setEditing(true); }}>新建通知</Button>}
+    </div>
     <InboxErrorMessage text={error || list.error} onReauthenticate={onReauthenticate} />
     {status && <p role="status">{status}</p>}
-    <form className="admin-form admin-inbox-form" onSubmit={(event) => void save(event)}>
+    {editing && <form className="admin-form admin-inbox-form" onSubmit={(event) => void save(event)}>
+      <h3>{draft.expectedRevision ? "编辑草稿" : "新建通知"}</h3>
       <Field label="通知标题" required><Input value={draft.title} maxLength={120} disabled={busy} onChange={(_, data) => setDraft({ ...draft, title: data.value })} /></Field>
       <Field label="通知标签" hint="自由填写；无需设置固定分类。" required><Input value={draft.tag} maxLength={40} disabled={busy} onChange={(_, data) => setDraft({ ...draft, tag: data.value })} /></Field>
       {tags.length > 0 && <div className="admin-inbox-actions" aria-label="复用已用标签">
@@ -163,9 +169,10 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
       <div className="admin-inbox-actions">
         <Button appearance="primary" icon={<SaveRegular />} type="submit" disabled={busy || !draft.title.trim() || !draft.tag.trim() || !draft.body.trim() || (draft.audience === "selected" && !draft.recipients.length)}>保存草稿</Button>
         <Button disabled={busy} onClick={() => { try { setPreview({ record: payload() }); } catch { setError("请输入有效的到期时间。"); } }}>预览草稿</Button>
+        <Button onClick={() => setEditing(false)} disabled={busy}>取消编辑</Button>
         {draft.expectedRevision > 0 && <Button disabled={busy} onClick={() => setDraft(createDraft())}>新建草稿</Button>}
       </div>
-    </form>
+    </form>}
     <div className="admin-inbox-actions"><h2>通知记录</h2><Button icon={<ArrowSyncRegular />} disabled={list.loading || busy} onClick={() => list.load()}>刷新记录</Button></div>
     <ul className="admin-inbox-list">
       {list.items.map((notice) => <li key={notice.id}>
@@ -176,7 +183,7 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
         <div className="admin-inbox-actions">
           <Button size="small" disabled={busy} onClick={() => inspect(notice)}>查看</Button>
           {notice.status === "draft" && <>
-            <Button size="small" disabled={busy} onClick={() => setDraft(createDraft(notice))}>编辑</Button>
+            <Button size="small" disabled={busy} onClick={() => { setDraft(createDraft(notice)); setEditing(true); }}>编辑</Button>
             <Button size="small" appearance="primary" icon={<SendRegular />} disabled={busy} onClick={() => inspect(notice, "publish")}>发布</Button>
           </>}
           {notice.status === "published" && <Button size="small" disabled={busy} onClick={() => inspect(notice, "revoke")}>撤回</Button>}
@@ -206,10 +213,13 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
   </section>;
 }
 
-export function InboxFeedbackView({ api, onReauthenticate }: { api: AdminApiClient; onReauthenticate: () => Promise<void> }) {
+export function InboxFeedbackView({ api, onReauthenticate, onOpenAccount }: {
+  api: AdminApiClient; onReauthenticate: () => Promise<void>; onOpenAccount?: (subject: string) => void;
+}) {
   const [filter, setFilter] = useState<AdminInboxFeedback["status"]>("pending");
   const fetchPage = useCallback((after: string | null, signal: AbortSignal) => api.inboxFeedback(filter, after, signal), [api, filter]);
   const list = useInboxList(fetchPage);
+  const labels = useAccountLabels(api, onOpenAccount ? list.items.map((item) => item.subjectId) : []);
   const [selected, setSelected] = useState<AdminInboxFeedback | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -243,7 +253,7 @@ export function InboxFeedbackView({ api, onReauthenticate }: { api: AdminApiClie
         <Button appearance="subtle" aria-expanded={selected?.id === item.id} disabled={busy} onClick={() => {
           setSelected(selected?.id === item.id ? null : item); setNote(""); setError("");
         }}>{item.title}</Button>
-        <small className="admin-inbox-text">提交者：{item.subjectId} · {displayTime(item.createdAt)}</small>
+        <small className="admin-inbox-text">提交者 <AccountLabel subject={item.subjectId} account={labels.accounts[item.subjectId]} onOpen={onOpenAccount} /> · {displayTime(item.createdAt)}</small>
         {selected?.id === item.id && <div>
           <p className="admin-inbox-text">{item.body}</p>
           {item.status === "pending" ? <form className="admin-form admin-inbox-form" onSubmit={(event) => void resolve(event)}>

@@ -197,13 +197,15 @@ export type ForumAnnotation = {
   authorName: string;
   body: string;
   id: string;
-  parentAnnotationId: string | null;
+  parentAnnotationId?: string | null;
   updatedAt: string;
   visibility: "private" | "organization" | "mutual_followers" | "public";
   withdrawnAt: string | null;
 };
 
 export type ForumTagAppeal = {
+  authorId?: string | null;
+  reviewVersion?: string | null;
   detailsAvailable?: boolean;
   submittedRevision?: number | null;
   annotationBody: string;
@@ -218,6 +220,21 @@ export type ForumTagAppeal = {
   status: "pending" | "accepted" | "rejected";
   submittedBy: string;
   tag: string;
+};
+
+export type AccountIdentity = Pick<DirectoryAccount, "subjectId" | "email" | "nickname">;
+export type ForumAudit = {
+  id: string; annotationId: string; resourceId: string; actorId: string;
+  action: string; reason: string; traceId: string; occurredAt: string;
+};
+export type ForumQuery = {
+  subjectId?: string; status?: string; from?: string; to?: string;
+  id?: string; resourceId?: string; traceId?: string; cursor?: string;
+};
+export type AdminPageResult<T> = { items: T[]; nextCursor: string | null };
+export type AuditQuery = {
+  action?: string; before?: string; cursor?: string; limit?: number; supportGrantId?: string;
+  actorId?: string; resourceId?: string; traceId?: string; from?: string; to?: string;
 };
 
 export type AdminApiErrorBody = {

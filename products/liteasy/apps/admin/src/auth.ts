@@ -1,3 +1,4 @@
+import { routeFromHash } from "./adminRoutes";
 import { UserManager, WebStorageStateStore, type User } from "oidc-client-ts";
 import type { AdminRuntimeConfig } from "./runtimeConfig";
 import type { AdminSession } from "./types";
@@ -93,6 +94,7 @@ function oauthSession(user: User | null): AdminSession | null {
 export async function beginAdminLogin(config: AdminRuntimeConfig, prompt?: "login") {
   const configuration = await loadAdminIdentityConfiguration(config);
   await manager(configuration).signinRedirect({
+    state: routeFromHash(window.location.hash) ? window.location.hash : "",
     ...(prompt ? { prompt } : {})
   });
 }
@@ -100,8 +102,11 @@ export async function beginAdminLogin(config: AdminRuntimeConfig, prompt?: "logi
 export async function completeAdminLogin(config: AdminRuntimeConfig) {
   if (!new URLSearchParams(window.location.search).has("code")) return null;
   const configuration = await loadAdminIdentityConfiguration(config);
-  const session = oauthSession(await manager(configuration).signinRedirectCallback());
-  window.history.replaceState({}, document.title, redirectUri());
+  const user = await manager(configuration).signinRedirectCallback();
+  const session = oauthSession(user);
+  const hash = typeof user.state === "string" && /^#[a-z]+(?:\/[A-Za-z0-9._:%-]{1,900})?$/.test(user.state)
+    && routeFromHash(user.state) ? user.state : "";
+  window.history.replaceState({}, document.title, redirectUri() + hash);
   return session;
 }
 

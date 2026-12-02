@@ -18,7 +18,8 @@ function requestError(error: unknown) {
   return "云端模型数据暂不可用，请稍后重试。";
 }
 
-export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors }: {
+export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, initialSubject }: {
+  initialSubject?: string;
   onOpenAiErrors?: () => void;
   api: AdminApiClient;
   onReauthenticate: () => Promise<void>;
@@ -32,6 +33,21 @@ export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors }: {
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<DirectoryAccount>();
   const [mfaRequired, setMfaRequired] = useState(false);
+
+  useEffect(() => {
+    if (!initialSubject) return;
+    const controller = new AbortController();
+    void api.account(initialSubject, controller.signal).then(async ({ account }) => {
+      if (controller.signal.aborted) return;
+      if (account.status === "deleted" || account.status === "deletion_pending") {
+        setError("此账号已删除或正在删除。"); return;
+      }
+      setSelected(account);
+      const usage = await api.cloudModelUsageForUser(account.subjectId);
+      if (!controller.signal.aborted) setUser({ subject: account.subjectId, usage });
+    }).catch((cause) => { if (!controller.signal.aborted) setError(requestError(cause)); });
+    return () => controller.abort();
+  }, [api, initialSubject]);
 
   function selectAccount(account?: DirectoryAccount) {
     setSelected(account);

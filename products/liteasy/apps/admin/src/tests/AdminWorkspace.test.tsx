@@ -79,6 +79,8 @@ test("loads identity, policy, retrieval, audit, and forum data into task views",
 
   await waitFor(() => expect(api.identity).toHaveBeenCalled());
   expect(await screen.findByText("MFA 有效")).toBeInTheDocument();
+  expect(api.governance).not.toHaveBeenCalled();
+  expect(api.audit).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "组织治理" }));
   expect(await screen.findByText("Research Team")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "模型与检索" }));
@@ -97,11 +99,12 @@ test("historical appeals with unknown submission audience show status without en
     governance: async () => ({ accountStatuses: [], organizations: [], roleGrants: [], supportGrants: [] }),
     audit: async () => ({ events: [], nextBefore: null }),
     forumAnnotations: async () => ({ annotations: [] }),
-    forumTagAppeals: async () => ({ appeals: [{ appealId: "legacy-appeal", annotationId: "public-annotation", annotationBody: "", authorName: "", createdAt: "2026-10-03", detailsAvailable: false, reason: "", resolvedAt: null, resolutionReason: null, status: "pending", submittedBy: "", tag: "Synthetic label" }] }),
+    forumPage: async () => ({ nextCursor: null, items: [{ appealId: "legacy-appeal", annotationId: "public-annotation", annotationBody: "", authorName: "", createdAt: "2026-10-03", detailsAvailable: false, reason: "", resolvedAt: null, resolutionReason: null, status: "pending", submittedBy: "", tag: "Synthetic label" }] }),
     resolveForumTagAppeal: vi.fn()
   } as unknown as AdminApiClient;
   render(<AdminWorkspace api={api} onLogout={async () => undefined} onReauthenticate={async () => undefined} session={{ accessToken: "token", expiresAt: "2026-10-03T12:00:00.000Z", mode: "oauth", subjectId: "admin" }} />);
   fireEvent.click(await screen.findByRole("button", { name: "论坛治理" }));
+  fireEvent.click(await screen.findByRole("button", { name: "#Synthetic label" }));
   expect(await screen.findByText("提交时受众未知，等待作者重新提交材料")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "移除标签" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "维持标签" })).toBeDisabled();
@@ -259,9 +262,9 @@ test("quota hub opens one destination at a time and saves exact capacity for the
   renderStatusWorkspace(api);
   await user.click(await screen.findByRole("button", { name: "配额" }));
   expect(screen.queryByRole("textbox", { name: "搜索用户" })).toBeNull();
-  expect(api.cloudModelUsage).not.toHaveBeenCalled();
+  const overviewCalls = vi.mocked(api.cloudModelUsage).mock.calls.length;
   await user.click(screen.getByRole("button", { name: "管理每日模型额度" }));
-  await waitFor(() => expect(api.cloudModelUsage).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(api.cloudModelUsage).toHaveBeenCalledTimes(overviewCalls + 1));
   expect(screen.queryByRole("heading", { name: "云端文献存储配额" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "返回配额" }));
   await user.click(screen.getByRole("button", { name: "管理云端文献存储配额" }));
@@ -341,4 +344,39 @@ test("PDF support creates a scoped grant after confirmation and revokes the sele
   await waitFor(() => expect(api.revokeSupport).toHaveBeenCalledWith({
     grantId: grant.grantId, reason: "Case complete", idempotencyKey: expect.any(String)
   }));
+});
+
+test("opens a forum record by email, confirms the current version, and follows its trace into audit", async () => {
+  const user = userEvent.setup();
+  const annotation = { authorId: "member-1", authorName: "Member", id: "annotation-1",
+    body: "Public reading note", visibility: "public", updatedAt: "2026-08-07T00:00:00.123456Z", withdrawnAt: null };
+  const api = {
+    identity: async () => ({ authentication: { fresh: true, methods: ["mfa"] }, principal: { grants: [], roles: ["platform_admin"], subjectId: "admin" } }),
+    accounts: vi.fn(async () => ({ accounts: [member], next: null })),
+    resolveAccounts: vi.fn(async () => ({ accounts: [member], partial: false })),
+    forumPage: vi.fn(async (kind: string) => ({ items: kind === "annotations" ? [annotation] : [], nextCursor: null })),
+    moderateForumAnnotation: vi.fn(async () => ({ ok: true, traceId: "trace-public-1" }))
+  } as unknown as AdminApiClient;
+  render(<AdminWorkspace api={api} onLogout={vi.fn()} onReauthenticate={vi.fn()}
+    session={{ accessToken: "token", expiresAt: "2099-01-01T00:00:00Z", mode: "oauth", subjectId: "admin" }} />);
+
+  await user.click(await screen.findByRole("button", { name: "论坛治理" }));
+  await user.click(screen.getByRole("tab", { name: "公开批注" }));
+  await user.type(screen.getByRole("textbox", { name: "搜索用户" }), "member@example.test");
+  await user.click(await screen.findByRole("button", { name: /member@example.test/ }));
+  await user.click(await screen.findByRole("button", { name: annotation.body }));
+  expect(api.forumPage).toHaveBeenCalledWith("annotations", expect.objectContaining({ subjectId: member.subjectId }), expect.any(AbortSignal));
+  await user.click(await screen.findByRole("button", { name: "撤回批注" }));
+  const dialog = screen.getByRole("dialog", { name: "确认撤回批注" });
+  const reason = within(dialog).getByRole("textbox", { name: "原因" });
+  await user.type(reason, "1234567");
+  expect(within(dialog).getByRole("button", { name: "确认提交" })).toBeDisabled();
+  await user.type(reason, "8");
+  await user.click(within(dialog).getByRole("button", { name: "确认提交" }));
+  expect(api.moderateForumAnnotation).toHaveBeenCalledWith({
+    action: "withdraw", annotationId: annotation.id, expectedUpdatedAt: annotation.updatedAt, reason: "12345678"
+  });
+  await user.click(await screen.findByRole("button", { name: "查看审计" }));
+  await waitFor(() => expect(api.forumPage).toHaveBeenCalledWith("audit",
+    expect.objectContaining({ traceId: "trace-public-1" }), expect.any(AbortSignal)));
 });
