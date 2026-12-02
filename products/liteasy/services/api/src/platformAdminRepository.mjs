@@ -451,6 +451,28 @@ export class PostgresPlatformAdminRepository {
     return { account };
   }
 
+  async resolveDirectoryAccounts(principal, input) {
+    this.#requirePlatformAdmin(principal);
+    if (!Array.isArray(input?.subjectIds) || input.subjectIds.length > 100) {
+      throw new PlatformAdminError("account_directory_query_invalid");
+    }
+    const subjects = [...new Set(input.subjectIds.map((subject) => identifier(subject, "identity_subject_invalid")))];
+    const accounts = [];
+    let partial = false;
+    for (let offset = 0; offset < subjects.length; offset += 8) {
+      const page = await Promise.allSettled(subjects.slice(offset, offset + 8)
+        .map((subject) => this.identityDirectory.getAccount(subject)));
+      for (const result of page) {
+        if (result.status === "rejected") partial = true;
+        else if (result.value) {
+          const { subjectId, email, nickname } = result.value;
+          accounts.push({ subjectId, email, nickname });
+        }
+      }
+    }
+    return { accounts, partial };
+  }
+
   async listDirectoryAccounts(principal, params, { recipients = false } = {}) {
     if (!recipients || !principal?.roles?.includes(inboxRoles.notices)) this.#requirePlatformAdmin(principal);
     const q = (params.get("q") ?? "").trim();
@@ -844,21 +866,50 @@ export class PostgresPlatformAdminRepository {
     const before = input.before === undefined ? null : new Date(input.before);
     if (before && !Number.isFinite(before.getTime())) throw new PlatformAdminError("audit_cursor_invalid");
     const action = input.action === undefined ? null : requiredText(input.action, 1, 120, "audit_filter_invalid");
+    const actor = input.actorId === undefined ? null : identifier(input.actorId, "audit_filter_invalid");
+    const resourceId = input.resourceId === undefined ? null : identifier(input.resourceId, "audit_filter_invalid");
+    const traceId = input.traceId === undefined ? null : identifier(input.traceId, "audit_filter_invalid");
+    const from = input.from === undefined ? null : new Date(input.from);
+    const to = input.to === undefined ? null : new Date(input.to);
+    if ([from, to].some((date) => date && !Number.isFinite(date.getTime())) || (from && to && from >= to)) {
+      throw new PlatformAdminError("audit_filter_invalid");
+    }
+    const cursor = input.cursor;
+    let after;
+    if (cursor !== undefined) {
+      if (typeof cursor !== "string" || !/^[A-Za-z0-9_-]{1,600}$/.test(cursor)) throw new PlatformAdminError("audit_cursor_invalid");
+      try { after = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); }
+      catch { throw new PlatformAdminError("audit_cursor_invalid"); }
+      if (typeof after?.time !== "string" || !Number.isFinite(Date.parse(after.time)) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(after.time)) {
+        throw new PlatformAdminError("audit_cursor_invalid");
+      }
+      identifier(after.id, "audit_cursor_invalid");
+    }
     const supportGrantId = input.supportGrantId === undefined ? null : identifier(input.supportGrantId, "support_grant_invalid");
     const result = await this.pool.query(`
       SELECT audit_id, occurred_at, actor_id, actor_audience, action,
-             resource_type, resource_id, scope_type, scope_id, reason, trace_id, detail
+             resource_type, resource_id, scope_type, scope_id, reason, trace_id, detail,
+             to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_time
         FROM audit_events
        WHERE ($1::timestamptz IS NULL OR occurred_at < $1)
          AND ($2::text IS NULL OR action = $2)
          AND ($4::text IS NULL
            OR (resource_type = 'support_access_grant' AND resource_id = $4)
            OR (action = 'support_document_accessed' AND detail->>'supportGrantId' = $4))
+         AND ($5::text IS NULL OR actor_id = $5)
+         AND ($6::text IS NULL OR resource_id = $6)
+         AND ($7::text IS NULL OR trace_id = $7)
+         AND ($8::timestamptz IS NULL OR occurred_at >= $8)
+         AND ($9::timestamptz IS NULL OR occurred_at < $9)
+         AND ($10::timestamptz IS NULL OR (occurred_at, audit_id) < ($10, $11::text))
        ORDER BY occurred_at DESC, audit_id DESC
        LIMIT $3
-    `, [before?.toISOString() ?? null, action, limit, supportGrantId]);
+    `, [before?.toISOString() ?? null, action, limit + 1, supportGrantId, actor, resourceId, traceId,
+      from?.toISOString(), to?.toISOString(), after?.time, after?.id]);
+    const page = result.rows.slice(0, limit);
+    const last = page.at(-1);
     return {
-      events: result.rows.map((row) => ({
+      events: page.map((row) => ({
         action: row.action,
         actorAudience: row.actor_audience,
         actorId: row.actor_id,
@@ -872,7 +923,9 @@ export class PostgresPlatformAdminRepository {
         scopeType: row.scope_type,
         traceId: row.trace_id
       })),
-      nextBefore: result.rows.length === limit ? result.rows.at(-1).occurred_at.toISOString() : null
+      nextBefore: page.length === limit ? last.occurred_at.toISOString() : null,
+      nextCursor: result.rows.length > limit
+        ? Buffer.from(JSON.stringify({ time: last.cursor_time, id: last.audit_id })).toString("base64url") : null
     };
   }
 

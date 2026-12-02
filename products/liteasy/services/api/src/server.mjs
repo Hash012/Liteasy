@@ -387,6 +387,17 @@ export function createCloudRequestHandler(runtime, config) {
       if (await handleAiDiagnostics({ request, url, runtime, config, traceId,
         readBody: (limit) => readJsonBody(request, limit), send: (value) => sendJson(response, 200, value)
       })) return;
+      if (request.method === "GET" && url.pathname === "/v1/admin/inbox/feedback/pending-count") {
+        const identity = await runtime.identityVerifier.verifyAuthorizationHeader(
+          request.headers.authorization, "liteasy-admin", config.identity?.adminClientId
+        );
+        const principal = await runtime.platformAdminRepository.principal(identity);
+        if (!principal.roles.some((role) => role === "platform_admin" || role === "feedback_operator")) {
+          throw new PlatformAdminError("inbox_permission_required", 403);
+        }
+        sendJson(response, 200, await runtime.inboxRepository.pendingFeedbackCount());
+        return;
+      }
       if (await handleInbox({
         request, url, repository: runtime.inboxRepository,
         authenticate: async ({ admin, mutation }) => {
@@ -703,6 +714,17 @@ export function createCloudRequestHandler(runtime, config) {
           principal, runtime.cloudModelUsage, isMutation ? { ...input, traceId } : input
         );
         sendJson(response, 200, result);
+        return;
+      }
+
+      if (request.method === "POST" && url.pathname === "/v1/admin/accounts/resolve") {
+        const identity = await runtime.identityVerifier.verifyAuthorizationHeader(
+          request.headers.authorization, "liteasy-admin", config.identity?.adminClientId
+        );
+        const principal = await runtime.platformAdminRepository.principal(identity);
+        sendJson(response, 200, await runtime.platformAdminRepository.resolveDirectoryAccounts(
+          principal, await readJsonBody(request, 48 * 1024)
+        ));
         return;
       }
 

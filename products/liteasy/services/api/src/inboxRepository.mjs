@@ -202,6 +202,11 @@ export class PostgresInboxRepository {
     });
   }
 
+  async pendingFeedbackCount() {
+    const { rows: [row] } = await this.pool.query("SELECT count(*) AS count FROM inbox_feedback WHERE status = 'pending'");
+    return { count: Number(row.count) };
+  }
+
   async adminFeedback({ after, status }) {
     const { rows } = await this.pool.query(`SELECT * FROM inbox_feedback
       WHERE ($1::bigint IS NULL OR sequence < $1) AND ($2::text IS NULL OR status = $2)
