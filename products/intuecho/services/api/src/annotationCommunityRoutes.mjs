@@ -61,6 +61,8 @@ function plazaFilters(query = {}) {
 
 const messages = {
   ANNOTATION_NOT_FOUND: "找不到这条批注。",
+  ANNOTATION_DELETE_HAS_CHILDREN: "请先处理关联的独立批注，再删除这条批注。",
+  ANNOTATION_DELETE_CONFLICT: "批注已变化或尚未撤回，请刷新后重试。",
   ANNOTATION_MODERATION_CONFLICT: "这条批注已经处于目标治理状态。",
   ANNOTATION_SCOPE_LOCKED_BY_REPLIES: "已有回复后不能修改批注的可见范围或所属组织。",
   ANNOTATION_TARGET_REQUIRED: "批注必须关联至少一篇文献或一个文献字句。",
@@ -389,6 +391,22 @@ export function registerAnnotationCommunityRoutes(app, repository, {
       const result = await repository.moderateAnnotation({
         ...input, expectedUpdatedAt, adminId: admin.id ?? admin.subject,
         annotationId: request.params.annotationId, traceId: request.id
+      });
+      return { ...result, traceId: request.id };
+    }));
+
+    app.post("/v1/admin/forum/annotations/:annotationId/delete", async (request, reply) => route(reply, async () => {
+      const admin = requireAdmin(request, reply);
+      if (!admin) return;
+      const input = validated(annotationModerationSchema, {
+        action: "withdraw", reason: request.body?.reason
+      }, "INVALID_ANNOTATION_MODERATION");
+      const expectedUpdatedAt = request.body?.expectedUpdatedAt;
+      if (!expectedUpdatedAt) throw new AnnotationCommunityError("INVALID_ANNOTATION_MODERATION");
+      platformForumQuery("annotations", { from: expectedUpdatedAt, id: request.params.annotationId });
+      const result = await repository.deleteWithdrawnAnnotation({
+        reason: input.reason, expectedUpdatedAt, annotationId: request.params.annotationId,
+        adminId: admin.id ?? admin.subject, traceId: request.id
       });
       return { ...result, traceId: request.id };
     }));

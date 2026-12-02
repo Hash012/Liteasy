@@ -2454,6 +2454,21 @@ test("administrators govern the annotation entity instead of the legacy post mod
     assert.equal(withdrawn.statusCode, 200, withdrawn.body);
     assert.ok(db.prepare("SELECT withdrawn_at FROM annotations_v2 WHERE id = ?").get(annotationId).withdrawn_at);
     assert.equal(db.prepare("SELECT count(*) AS count FROM annotation_moderation_audit_v2 WHERE annotation_id = ?").get(annotationId).count, 1);
+    const records = await app.inject({ headers: adminHeader, url: `/v1/admin/forum/annotations?id=${annotationId}` });
+    const payload = { expectedUpdatedAt: records.json().items[0].updatedAt, reason: "已核实并确认永久删除这条批注。" };
+    const url = `/v1/admin/forum/annotations/${annotationId}/delete`;
+    const unauthorized = await app.inject({ headers: userHeader, method: "POST", payload, url });
+    assert.ok([401, 403].includes(unauthorized.statusCode), unauthorized.body);
+    const deleted = await app.inject({ headers: adminHeader, method: "POST", payload, url });
+    assert.equal(deleted.statusCode, 200, deleted.body);
+    assert.equal(db.prepare("SELECT 1 FROM annotations_v2 WHERE id = ?").get(annotationId), undefined);
+    assert.equal(db.prepare("SELECT 1 FROM annotation_versions_v2 WHERE annotation_id = ?").get(annotationId), undefined);
+    const audit = await app.inject({ headers: adminHeader, url: `/v1/admin/forum/audit?page=2&limit=1&resourceId=${annotationId}` });
+    assert.equal(audit.statusCode, 200, audit.body);
+    assert.equal(audit.json().page, 2);
+    assert.equal(audit.json().totalPages, 2);
+    const deletionAudit = await app.inject({ headers: adminHeader, url: `/v1/admin/forum/audit?page=1&traceId=${deleted.json().traceId}` });
+    assert.equal(deletionAudit.json().items[0].action, "delete");
   });
 });
 

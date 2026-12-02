@@ -73,5 +73,23 @@ export async function verifyPlatformGovernanceVisibility({ pool, literatureId })
   assert.equal(first.items.length, 1);
   assert.equal(second.items.length, 1);
   assert.notEqual(first.items[0].id, second.items[0].id);
+  const [withdrawn] = (await query("annotations", { id: publicId })).items;
+  const deletion = { ...moderation, expectedUpdatedAt: withdrawn.updatedAt, traceId: "trace-permanent-delete" };
+  await assert.rejects(repository.deleteWithdrawnAnnotation({ ...deletion, expectedUpdatedAt: visible.updatedAt }), { code: "ANNOTATION_DELETE_CONFLICT" });
+  await repository.deleteWithdrawnAnnotation(deletion);
+  assert.deepEqual((await query("annotations", { id: publicId })).items, []);
+  for (const table of ["annotations", "annotation_versions", "annotation_targets", "annotation_tag_appeals"]) {
+    const idColumn = table === "annotations" ? "id" : "annotation_id";
+    assert.equal((await pool.query(`SELECT 1 FROM ${table} WHERE ${idColumn} = $1`, [publicId])).rowCount, 0);
+  }
+  assert.equal((await query("audit", { traceId: deletion.traceId })).items[0].action, "delete");
+  const page = await query("audit", { page: 1, limit: 1, subjectId: "platform-admin" });
+  const last = await query("audit", { page: 999, limit: 1, subjectId: "platform-admin" });
+  assert.equal(page.totalPages, 3);
+  assert.equal(last.page, 3);
+  assert.notEqual(page.items[0].id, last.items[0].id);
+  assert.deepEqual(await query("audit", { page: 1, traceId: "does-not-exist" }), {
+    items: [], nextCursor: null, page: 1, totalPages: 1
+  });
   return { publicListsOnly: true, historicalAppealsRedacted: true, authorResubmission: true };
 }

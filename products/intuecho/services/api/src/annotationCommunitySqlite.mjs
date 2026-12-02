@@ -1,5 +1,5 @@
 import { AnnotationCommunityError } from "./annotationCommunityError.mjs";
-import { platformAnnotationSummary, platformAppealVersion, platformAuditSummary, platformForumPage } from "./platformForumPage.mjs";
+import { platformAnnotationSummary, platformAppealVersion, platformAuditSummary, platformNumberedAuditParams, platformNumberedAuditResult, platformNumberedAuditSql, platformForumPage } from "./platformForumPage.mjs";
 import { scopedPlatformTags } from "./scopedPlatformTags.mjs";
 import { communityPageOptions, communityPageCursor } from "./communityPagination.mjs";
 import { collaborationMetadata, assertSourceSnapshot } from "./collaborationMetadata.mjs";
@@ -2222,6 +2222,10 @@ export class SqliteAnnotationCommunityRepository {
 
 
   async listPlatformForum(query) {
+    if (query.kind === "audit" && query.page !== undefined) {
+      const rows = this.db.prepare(platformNumberedAuditSql({ sqlite: true })).all(platformNumberedAuditParams(query, { sqlite: true }));
+      return platformNumberedAuditResult(rows);
+    }
     const parts = {
       annotations: {
         select: "item.*", table: "annotations_v2 item", time: "item.updated_at", subject: "item.author_id",
@@ -2263,6 +2267,9 @@ export class SqliteAnnotationCommunityRepository {
     });
     return platformForumPage(query, scan, async (row) => {
       const annotation = query.kind === "annotations" ? row : this.#annotationRow(row.annotation_id);
+      if (!annotation && query.kind === "audit" && this.db.prepare(
+        "SELECT 1 FROM annotation_moderation_audit_v2 WHERE annotation_id = ? AND action = 'delete' AND platform_public"
+      ).get(row.annotation_id)) return platformAuditSummary(row);
       if (annotation?.visibility !== "public" || this.#rootAudience(annotation)?.visibility !== "public") return null;
       if (query.kind === "audit") return platformAuditSummary(row);
       if (query.kind === "annotations") return platformAnnotationSummary(row);
@@ -2322,6 +2329,53 @@ export class SqliteAnnotationCommunityRepository {
       visibility: row.visibility,
       withdrawnAt: row.withdrawn_at ?? null
     }));
+  }
+
+  deleteWithdrawnAnnotation({ annotationId, expectedUpdatedAt, adminId, reason, traceId }) {
+    return this.db.transaction(() => {
+      const annotation = this.#annotationRow(annotationId);
+      if (annotation?.visibility !== "public" || this.#rootAudience(annotation)?.visibility !== "public") {
+        throw new AnnotationCommunityError("ANNOTATION_NOT_FOUND", 404);
+      }
+      if (!annotation.withdrawn_at || annotation.updated_at !== expectedUpdatedAt) {
+        throw new AnnotationCommunityError("ANNOTATION_DELETE_CONFLICT", 409);
+      }
+      const child = this.db.prepare(`
+        SELECT 1 FROM annotations_v2 WHERE parent_annotation_id = @id
+        UNION ALL SELECT 1 FROM annotation_replies_v2 WHERE parent_annotation_id = @id AND derived_annotation_id IS NOT NULL
+        LIMIT 1
+      `).get({ id: annotationId });
+      if (child) throw new AnnotationCommunityError("ANNOTATION_DELETE_HAS_CHILDREN", 409);
+
+      this.db.prepare(`
+        INSERT INTO annotation_moderation_audit_v2(id, annotation_id, linked_reply_id, action, reason, admin_user_id, trace_id, created_at, platform_public)
+        VALUES (?, ?, ?, 'delete', ?, ?, ?, ?, 1)
+      `).run(`annotationaudit_${randomUUID()}`, annotationId, annotation.source_reply_id, reason, adminId, traceId, new Date().toISOString());
+      this.db.prepare("DELETE FROM community_preferences WHERE target_kind = 'thread' AND target_id = ?").run(annotationId);
+      this.db.prepare("DELETE FROM community_reports WHERE annotation_id = ?").run(annotationId);
+      this.db.prepare(`
+        DELETE FROM community_notification_events WHERE annotation_id = @id OR reply_id = @source
+           OR reply_id IN (SELECT id FROM annotation_replies_v2 WHERE parent_annotation_id = @id)
+      `).run({ id: annotationId, source: annotation.source_reply_id });
+      this.db.prepare(`
+        DELETE FROM annotation_reply_versions_v2 WHERE reply_id IN (
+          SELECT id FROM annotation_replies_v2 WHERE parent_annotation_id = @id OR id = @source
+        )
+      `).run({ id: annotationId, source: annotation.source_reply_id });
+      this.db.prepare("DELETE FROM annotation_replies_v2 WHERE parent_annotation_id = ? OR id = ?").run(annotationId, annotation.source_reply_id);
+      this.db.prepare(`
+        DELETE FROM annotation_target_evidence_v2 WHERE target_id IN (
+          SELECT id FROM annotation_targets_v2 WHERE annotation_id = ?
+        )
+      `).run(annotationId);
+      for (const table of ["annotation_tag_appeals_v2", "annotation_tags_v2", "annotation_targets_v2",
+        "annotation_signals_v2", "annotation_saves_v2", "annotation_ratings_v2", "annotation_versions_v2",
+        "desktop_annotation_syncs_v2", "desktop_annotation_publications_v2"]) {
+        this.db.prepare(`DELETE FROM ${table} WHERE annotation_id = ?`).run(annotationId);
+      }
+      this.db.prepare("DELETE FROM annotations_v2 WHERE id = ?").run(annotationId);
+      return { action: "delete", annotationId, ok: true };
+    })();
   }
 
   moderateAnnotation(input) {

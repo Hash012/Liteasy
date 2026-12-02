@@ -1,4 +1,4 @@
-import { platformAnnotationSummary, platformAppealVersion, platformAuditSummary, platformForumPage } from "./platformForumPage.mjs";
+import { platformAnnotationSummary, platformAppealVersion, platformAuditSummary, platformNumberedAuditParams, platformNumberedAuditResult, platformNumberedAuditSql, platformForumPage } from "./platformForumPage.mjs";
 import { scopedPlatformTags } from "./scopedPlatformTags.mjs";
 import { communityPageOptions, communityPageCursor } from "./communityPagination.mjs";
 import { collaborationMetadata, assertSourceSnapshot } from "./collaborationMetadata.mjs";
@@ -1939,6 +1939,10 @@ export class PostgresAnnotationCommunityRepository {
 
 
   async listPlatformForum(query) {
+    if (query.kind === "audit" && query.page !== undefined) {
+      const rows = (await this.pool.query(platformNumberedAuditSql(), platformNumberedAuditParams(query))).rows;
+      return platformNumberedAuditResult(rows);
+    }
     const parts = {
       annotations: {
         select: "item.*", table: "annotations item", time: "item.updated_at", subject: "item.author_id",
@@ -1977,6 +1981,7 @@ export class PostgresAnnotationCommunityRepository {
     `, [query.subjectId, query.status, query.from, query.to, after?.time, after?.id, query.id, query.traceId, query.resourceId])).rows;
     return platformForumPage(query, scan, async (row) => {
       const annotation = query.kind === "annotations" ? row : await this.#row(row.annotation_id);
+      if (!annotation && query.kind === "audit" && (await this.pool.query("SELECT 1 FROM annotation_moderation_audit WHERE annotation_id = $1 AND action = 'delete' AND platform_public LIMIT 1", [row.annotation_id])).rowCount) return platformAuditSummary(row);
       if (annotation?.visibility !== "public" || (await this.#rootAudience(annotation))?.visibility !== "public") return null;
       if (query.kind === "audit") return platformAuditSummary(row);
       if (query.kind === "annotations") return platformAnnotationSummary(row);
@@ -2050,6 +2055,47 @@ export class PostgresAnnotationCommunityRepository {
       visibility: row.visibility,
       withdrawnAt: row.withdrawn_at?.toISOString() ?? null
     }));
+  }
+
+  async deleteWithdrawnAnnotation({ annotationId, expectedUpdatedAt, adminId, reason, traceId }) {
+    return withTransaction(this.pool, async (client) => {
+      const current = await this.#row(annotationId, client);
+      // Reply mutations lock the source reply before its annotation.
+      const source = current?.source_reply_id ? await this.#replyRow(current.source_reply_id, client, true) : null;
+      const { rows: [annotation] } = await client.query(
+        "SELECT *, updated_at = $2::timestamptz AS matches FROM annotations WHERE id = $1 FOR UPDATE",
+        [annotationId, expectedUpdatedAt]
+      );
+      if (annotation?.visibility !== "public" || (await this.#rootAudience(annotation, client))?.visibility !== "public") {
+        throw new AnnotationCommunityError("ANNOTATION_NOT_FOUND", 404);
+      }
+      if (!annotation.matches || !annotation.withdrawn_at || (annotation.source_reply_id && source?.derived_annotation_id !== annotationId)) {
+        throw new AnnotationCommunityError("ANNOTATION_DELETE_CONFLICT", 409);
+      }
+      const { rows: [dependencies] } = await client.query(`
+        SELECT EXISTS (SELECT 1 FROM annotations WHERE parent_annotation_id = $1)
+            OR EXISTS (SELECT 1 FROM annotation_replies WHERE parent_annotation_id = $1 AND derived_annotation_id IS NOT NULL)
+          AS has_children
+      `, [annotationId]);
+      if (dependencies.has_children) throw new AnnotationCommunityError("ANNOTATION_DELETE_HAS_CHILDREN", 409);
+
+      await client.query(`
+        INSERT INTO annotation_moderation_audit(id, annotation_id, linked_reply_id, action, reason, admin_user_id, trace_id, platform_public)
+        VALUES ($1, $2, $3, 'delete', $4, $5, $6, true)
+      `, [`annotationaudit_${randomUUID()}`, annotationId, annotation.source_reply_id, reason, adminId, traceId]);
+      await client.query("DELETE FROM annotation_tag_appeals WHERE annotation_id = $1", [annotationId]);
+      await client.query("DELETE FROM community_preferences WHERE target_kind = 'thread' AND target_id = $1", [annotationId]);
+      await client.query("DELETE FROM community_reports WHERE annotation_id = $1", [annotationId]);
+      await client.query(`
+        DELETE FROM community_notification_events
+         WHERE annotation_id = $1 OR reply_id = $2
+            OR reply_id IN (SELECT id FROM annotation_replies WHERE parent_annotation_id = $1)
+      `, [annotationId, annotation.source_reply_id]);
+      await client.query("DELETE FROM annotation_replies WHERE parent_annotation_id = $1", [annotationId]);
+      await client.query("DELETE FROM annotations WHERE id = $1", [annotationId]);
+      if (annotation.source_reply_id) await client.query("DELETE FROM annotation_replies WHERE id = $1", [annotation.source_reply_id]);
+      return { action: "delete", annotationId, ok: true };
+    });
   }
 
   async moderateAnnotation(input) {

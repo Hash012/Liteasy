@@ -143,7 +143,8 @@ try {
     "030_structured_collaboration.sql",
     "031_community_read_indexes.sql",
     "032_restore_annotation_target_constraints.sql",
-    "033_platform_forum_audit.sql"
+    "033_platform_forum_audit.sql",
+    "034_annotation_hard_delete.sql"
   ];
   assert.equal(migrated.applied.every((name) => expectedMigrations.includes(name)), true);
   const stagedMigrationRows = await pool.query("SELECT name FROM schema_migrations ORDER BY name");
@@ -345,7 +346,7 @@ try {
   const sourceConfirmedMigration = await migrateIntuecho(migrationPool, {
     applicationRole: application.user
   });
-  assert.deepEqual(sourceConfirmedMigration.applied, [triggerRepair.name, "033_platform_forum_audit.sql"]);
+  assert.deepEqual(sourceConfirmedMigration.applied, [triggerRepair.name, "033_platform_forum_audit.sql", "034_annotation_hard_delete.sql"]);
   const repairedTriggers = await pool.query(`
     SELECT tgname, tgdeferrable, tginitdeferred
     FROM pg_catalog.pg_trigger
