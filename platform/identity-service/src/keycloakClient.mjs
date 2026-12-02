@@ -21,13 +21,17 @@ function directoryAccount(user) {
   if (typeof user?.id !== "string" || typeof user.enabled !== "boolean") {
     throw new IdentityManagementError("keycloak_admin_invalid_response");
   }
+  const name = [user.lastName, user.firstName]
+    .map((part) => typeof part === "string" ? part.trim() : "")
+    .filter(Boolean)
+    .join(" ");
   const values = user.attributes?.nickname;
-  const nickname = Array.isArray(values) ? values[0] : null;
+  const nickname = Array.isArray(values) && typeof values[0] === "string" ? values[0].trim() : "";
   return {
     subjectId: user.id,
     email: typeof user.email === "string" && user.email.trim() ? user.email : null,
     emailVerified: user.emailVerified === true,
-    nickname: typeof nickname === "string" && nickname.trim() ? nickname : null,
+    nickname: name || nickname || null,
     enabled: user.enabled
   };
 }

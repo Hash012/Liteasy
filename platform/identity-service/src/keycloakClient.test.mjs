@@ -63,11 +63,24 @@ test("queries Keycloak email pagination and returns only directory attributes", 
   const calls = [];
   const client = new KeycloakClient(config, { fetchImpl: mockFetch([
     Response.json({ access_token: "admin-token" }),
-    Response.json([{ id: "reader-1", enabled: false, email: "reader@example.test", emailVerified: true,
-      username: "different", attributes: { nickname: ["Reader"], private: ["unused"] } }])
+    Response.json([
+      { id: "reader-1", enabled: false, email: "reader@example.test", emailVerified: true,
+        lastName: " 王 ", firstName: " 小明 ", username: "different",
+        attributes: { nickname: ["Reader"], private: ["unused"] } },
+      { id: "reader-2", enabled: true, firstName: "Ada" },
+      { id: "reader-3", enabled: true, lastName: "Curie", firstName: "  " },
+      { id: "reader-4", enabled: true, attributes: { nickname: ["Legacy Reader"] } },
+      { id: "reader-5", enabled: true, username: "no-display-name" }
+    ])
   ], calls) });
   const accounts = await client.listAccounts({ email: "reader@example.test", exact: true, first: 5, max: 25 });
-  assert.deepEqual(accounts, [{ subjectId: "reader-1", enabled: false, email: "reader@example.test", emailVerified: true, nickname: "Reader" }]);
+  assert.deepEqual(accounts, [
+    { subjectId: "reader-1", enabled: false, email: "reader@example.test", emailVerified: true, nickname: "王 小明" },
+    { subjectId: "reader-2", enabled: true, email: null, emailVerified: false, nickname: "Ada" },
+    { subjectId: "reader-3", enabled: true, email: null, emailVerified: false, nickname: "Curie" },
+    { subjectId: "reader-4", enabled: true, email: null, emailVerified: false, nickname: "Legacy Reader" },
+    { subjectId: "reader-5", enabled: true, email: null, emailVerified: false, nickname: null }
+  ]);
   const url = new URL(calls[1].url);
   assert.match(url.pathname, /\/users$/);
   assert.deepEqual(Object.fromEntries(url.searchParams), {
