@@ -142,7 +142,7 @@ textarea {
   overflow-y: auto;
 }
 
-.admin-navigation > button {
+.admin-nav-group > button {
   width: 100%;
   min-height: 36px;
   justify-content: flex-start;
@@ -407,7 +407,7 @@ textarea {
 
 @media (max-width: 900px) {
   .admin-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 48px auto minmax(0, 1fr);
     grid-template-areas:
       "topbar"
@@ -427,7 +427,7 @@ textarea {
     overflow-x: auto;
   }
 
-  .admin-navigation > button {
+  .admin-nav-group > button {
     width: auto;
     min-width: max-content;
   }
@@ -617,4 +617,38 @@ textarea {
   .admin-forum-detail {
     grid-row: 1;
   }
+}
+
+
+.admin-view[hidden] {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .admin-nav-group {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    margin: 0;
+  }
+
+  .admin-nav-label {
+    white-space: nowrap;
+    padding: 0 6px;
+  }
+}
+
+.admin-view:not(.admin-two-columns) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.admin-view .admin-filter {
+  max-width: none;
+  flex-wrap: wrap;
+}
+
+.admin-view .admin-filter > div {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }

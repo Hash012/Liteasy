@@ -31,12 +31,14 @@ export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, ini
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loadingTarget, setLoadingTarget] = useState(Boolean(initialSubject));
   const [selected, setSelected] = useState<DirectoryAccount>();
   const [mfaRequired, setMfaRequired] = useState(false);
 
   useEffect(() => {
     if (!initialSubject) return;
     const controller = new AbortController();
+    setLoadingTarget(true);
     void api.account(initialSubject, controller.signal).then(async ({ account }) => {
       if (controller.signal.aborted) return;
       if (account.status === "deleted" || account.status === "deletion_pending") {
@@ -45,7 +47,8 @@ export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, ini
       setSelected(account);
       const usage = await api.cloudModelUsageForUser(account.subjectId);
       if (!controller.signal.aborted) setUser({ subject: account.subjectId, usage });
-    }).catch((cause) => { if (!controller.signal.aborted) setError(requestError(cause)); });
+    }).catch((cause) => { if (!controller.signal.aborted) setError(requestError(cause)); })
+      .finally(() => { if (!controller.signal.aborted) setLoadingTarget(false); });
     return () => controller.abort();
   }, [api, initialSubject]);
 
@@ -71,7 +74,7 @@ export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, ini
 
   async function findUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || busy) return;
+    if (!selected || busy || loadingTarget) return;
     const subject = selected.subjectId;
     setBusy(true); setUser(undefined); setNotice(""); setError(""); setMfaRequired(false);
     try { setUser({ subject, usage: await api.cloudModelUsageForUser(subject) }); }
@@ -81,7 +84,7 @@ export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, ini
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!user || busy) return;
+    if (!user || user.subject !== selected?.subjectId || busy || loadingTarget) return;
     const data = new FormData(event.currentTarget);
     const reason = String(data.get("reason") ?? "").normalize("NFKC").trim();
     setMfaRequired(false);
@@ -128,9 +131,9 @@ export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, ini
       </Table></div>
     </>}
     <h3>调整用户当日额度</h3>
-    <AccountPicker api={api} selected={selected} disabled={busy} onSelect={selectAccount} onClear={() => selectAccount()} />
+    <AccountPicker api={api} selected={selected} disabled={busy || loadingTarget} onSelect={selectAccount} onClear={() => selectAccount()} />
     <form className="admin-form" onSubmit={findUser}>
-      <Button type="submit" disabled={busy || !selected}>查询用户额度</Button>
+      <Button type="submit" disabled={busy || loadingTarget || !selected}>查询用户额度</Button>
     </form>
     {error ? <div><p role="alert">{error}</p>{mfaRequired && <Button onClick={() => void onReauthenticate()}>重新验证 MFA</Button>}</div> : null}
     {notice ? <p role="status">{notice}</p> : null}
