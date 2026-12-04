@@ -137,8 +137,7 @@ export function useObjectWorkbenchController(input: {
     () => new Map<string, ObjectDraft & { kind: "content.fragment" }>(),
     [repository],
   );
-  const boardRef = useRef(board);
-  boardRef.current = board;
+  const boardRef = useRef<ObjectEnvelope>();
   const pending = useRef(new Set<{ api: AgentPublicApi; sessionId: string }>());
   const isolatedContextSessions = useRef(new Set<string>());
   const tickets = useMemo(createCaptureTickets, [input.scopeId]);
@@ -242,6 +241,7 @@ export function useObjectWorkbenchController(input: {
   }, [visible, repository]);
   async function selectBoard(object: ObjectEnvelope) {
     const current = await repository.resolveLatest(object.objectId);
+    if (!active()) return;
     if (current.kind !== "workspace.board" || current.lifecycle !== "active") throw new Error("白板不可用，请从回收站恢复后打开。");
     boardRef.current = current;
     setOpened(undefined);
