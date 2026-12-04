@@ -276,13 +276,15 @@ fn parse_callback_request_line(
 
 fn write_callback_response(stream: &mut TcpStream, success: bool) {
     let body = if success {
-        "Liteasy sign-in completed. You can close this browser tab."
+        "<!doctype html><meta charset=utf-8><script>window.close()</script>"
     } else {
         "Liteasy could not complete sign-in. Return to the app and try again."
     };
     let status = if success { "200 OK" } else { "400 Bad Request" };
+    let content_type = if success { "text/html" } else { "text/plain" };
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
     let response = format!(
-        "HTTP/1.1 {status}\r\ncontent-length: {}\r\ncontent-type: text/plain; charset=utf-8\r\ncache-control: no-store\r\nconnection: close\r\nx-content-type-options: nosniff\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\ncontent-length: {}\r\ncontent-type: {content_type}; charset=utf-8\r\ncache-control: no-store\r\nconnection: close\r\nx-content-type-options: nosniff\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(response.as_bytes());
@@ -293,7 +295,7 @@ fn receive_callback(
     listener: TcpListener,
     callback_origin: String,
     expected_state: CsrfToken,
-) -> Result<CallbackResult, String> {
+) -> Result<(CallbackResult, TcpStream), String> {
     listener
         .set_nonblocking(true)
         .map_err(|_| "oauth_callback_listener_failed".to_string())?;
@@ -330,8 +332,7 @@ fn receive_callback(
         };
         match parsed {
             Ok(callback) if callback.state == expected_state => {
-                write_callback_response(&mut stream, true);
-                return Ok(callback);
+                return Ok((callback, stream));
             }
             Err(code) if code == "oauth_authorization_denied" => {
                 write_callback_response(&mut stream, false);
@@ -420,93 +421,98 @@ pub async fn begin_desktop_oauth_login(
         .url();
     webbrowser::open(authorization_url.as_str())
         .map_err(|_| "oauth_system_browser_failed".to_string())?;
-    let callback = tauri::async_runtime::spawn_blocking(move || {
+    let (callback, mut stream) = tauri::async_runtime::spawn_blocking(move || {
         receive_callback(listener, callback_origin, expected_state)
     })
     .await
     .map_err(|_| "oauth_callback_failed".to_string())??;
-    let token_response = client
-        .exchange_code(callback.code)
-        .map_err(|_| "oauth_token_endpoint_missing".to_string())?
-        .set_pkce_verifier(pkce_verifier)
-        .request_async(&http_client)
-        .await
-        .map_err(|_| "oauth_code_exchange_failed".to_string())?;
-    let id_token = token_response
-        .id_token()
-        .ok_or_else(|| "oauth_id_token_missing".to_string())?;
-    let verifier = client.id_token_verifier();
-    let claims = id_token
-        .claims(&verifier, &nonce)
-        .map_err(|_| "oauth_id_token_invalid".to_string())?;
-    if let Some(expected_hash) = claims.access_token_hash() {
-        let actual_hash = AccessTokenHash::from_token(
-            token_response.access_token(),
-            id_token
-                .signing_alg()
-                .map_err(|_| "oauth_id_token_invalid".to_string())?,
-            id_token
-                .signing_key(&verifier)
-                .map_err(|_| "oauth_id_token_invalid".to_string())?,
-        )
-        .map_err(|_| "oauth_access_token_hash_invalid".to_string())?;
-        if &actual_hash != expected_hash {
-            return Err("oauth_access_token_hash_mismatch".to_string());
+    let result = async {
+        let token_response = client
+            .exchange_code(callback.code)
+            .map_err(|_| "oauth_token_endpoint_missing".to_string())?
+            .set_pkce_verifier(pkce_verifier)
+            .request_async(&http_client)
+            .await
+            .map_err(|_| "oauth_code_exchange_failed".to_string())?;
+        let id_token = token_response
+            .id_token()
+            .ok_or_else(|| "oauth_id_token_missing".to_string())?;
+        let verifier = client.id_token_verifier();
+        let claims = id_token
+            .claims(&verifier, &nonce)
+            .map_err(|_| "oauth_id_token_invalid".to_string())?;
+        if let Some(expected_hash) = claims.access_token_hash() {
+            let actual_hash = AccessTokenHash::from_token(
+                token_response.access_token(),
+                id_token
+                    .signing_alg()
+                    .map_err(|_| "oauth_id_token_invalid".to_string())?,
+                id_token
+                    .signing_key(&verifier)
+                    .map_err(|_| "oauth_id_token_invalid".to_string())?,
+            )
+            .map_err(|_| "oauth_access_token_hash_invalid".to_string())?;
+            if &actual_hash != expected_hash {
+                return Err("oauth_access_token_hash_mismatch".to_string());
+            }
         }
+        let subject = claims.subject().as_str().to_string();
+        let user_info: CoreUserInfoClaims = client
+            .user_info(
+                token_response.access_token().to_owned(),
+                Some(claims.subject().clone()),
+            )
+            .map_err(|_| "oauth_userinfo_endpoint_missing".to_string())?
+            .request_async(&http_client)
+            .await
+            .map_err(|_| "oauth_userinfo_failed".to_string())?;
+        let email = user_info
+            .email()
+            .map(|value| value.as_str().to_string())
+            .unwrap_or_default();
+        let name = user_info
+            .name()
+            .and_then(|localized| localized.get(None))
+            .map(|value| value.as_str().to_string())
+            .or_else(|| {
+                user_info
+                    .preferred_username()
+                    .map(|value| value.as_str().to_string())
+            })
+            .unwrap_or_else(|| subject.clone());
+        let refresh_token = token_response
+            .refresh_token()
+            .ok_or_else(|| "oauth_refresh_token_missing".to_string())?
+            .secret()
+            .to_string();
+        let credential = StoredRefreshCredential {
+            audience: configuration.audience,
+            client_id: configuration.client_id,
+            email: email.clone(),
+            issuer: configuration.issuer,
+            name: name.clone(),
+            refresh_token,
+            revocation_url: Some(configuration.revocation_url),
+            subject: subject.clone(),
+        };
+        let session = session_from_token(
+            token_response.access_token().secret().to_string(),
+            token_response.expires_in(),
+            email,
+            name,
+            subject,
+        )?;
+        IDENTITY_STATE
+            .lock()
+            .map_err(|_| "oauth_session_unavailable")?
+            .commit_session(generation, &session, || {
+                save_refresh_credential(&credential)
+            })?;
+        Ok(session)
     }
-    let subject = claims.subject().as_str().to_string();
-    let user_info: CoreUserInfoClaims = client
-        .user_info(
-            token_response.access_token().to_owned(),
-            Some(claims.subject().clone()),
-        )
-        .map_err(|_| "oauth_userinfo_endpoint_missing".to_string())?
-        .request_async(&http_client)
-        .await
-        .map_err(|_| "oauth_userinfo_failed".to_string())?;
-    let email = user_info
-        .email()
-        .map(|value| value.as_str().to_string())
-        .unwrap_or_default();
-    let name = user_info
-        .name()
-        .and_then(|localized| localized.get(None))
-        .map(|value| value.as_str().to_string())
-        .or_else(|| {
-            user_info
-                .preferred_username()
-                .map(|value| value.as_str().to_string())
-        })
-        .unwrap_or_else(|| subject.clone());
-    let refresh_token = token_response
-        .refresh_token()
-        .ok_or_else(|| "oauth_refresh_token_missing".to_string())?
-        .secret()
-        .to_string();
-    let credential = StoredRefreshCredential {
-        audience: configuration.audience,
-        client_id: configuration.client_id,
-        email: email.clone(),
-        issuer: configuration.issuer,
-        name: name.clone(),
-        refresh_token,
-        revocation_url: Some(configuration.revocation_url),
-        subject: subject.clone(),
-    };
-    let session = session_from_token(
-        token_response.access_token().secret().to_string(),
-        token_response.expires_in(),
-        email,
-        name,
-        subject,
-    )?;
-    IDENTITY_STATE
-        .lock()
-        .map_err(|_| "oauth_session_unavailable")?
-        .commit_session(generation, &session, || {
-            save_refresh_credential(&credential)
-        })?;
-    Ok(session)
+    .await;
+    write_callback_response(&mut stream, result.is_ok());
+    result
 }
 
 #[tauri::command]
@@ -838,6 +844,25 @@ mod tests {
             .unwrap_err(),
             "oauth_callback_invalid"
         );
+    }
+
+    #[test]
+    fn callback_attempts_tab_close_only_on_success() {
+        use std::io::Read;
+
+        for success in [true, false] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let mut browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (mut connection, _) = listener.accept().unwrap();
+            write_callback_response(&mut connection, success);
+            drop(connection);
+
+            let mut response = String::new();
+            browser.read_to_string(&mut response).unwrap();
+            assert_eq!(response.contains("window.close()"), success);
+            assert_eq!(response.contains("text/html"), success);
+            assert!(!response.contains("Liteasy sign-in completed"));
+        }
     }
 
     #[test]
