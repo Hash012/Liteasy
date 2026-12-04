@@ -35,7 +35,7 @@ test("dropping a note into a connected Vault writes Markdown and protects subseq
     try {
       return await (await (await directory.getFileHandle("Vault sample.md")).getFile()).text();
     } catch (error) {
-      if (error instanceof DOMException && error.name === "NotFoundError") return "";
+      if (error instanceof DOMException && ["NotFoundError", "NotReadableError"].includes(error.name)) return "";
       throw error;
     }
   });

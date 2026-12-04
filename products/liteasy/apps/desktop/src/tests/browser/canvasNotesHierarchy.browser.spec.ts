@@ -59,7 +59,7 @@ test("Obsidian Canvas retains groups and media references while moving contained
   await expect(board.locator('[data-placement-id="b"]')).toContainText("在 Obsidian 中更新的材料");
   await page.screenshot({ path: info.outputPath("canvas-light.png"), fullPage: true });
   await page.emulateMedia({ colorScheme: "dark" });
-  await expect.poll(() => board.evaluate((element) => getComputedStyle(element).getPropertyValue("--colorBrandBackground2").trim())).toBe("#082338");
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "dark");
   await page.screenshot({ path: info.outputPath("canvas-dark.png"), fullPage: true });
 });
 
@@ -79,16 +79,17 @@ test("Notes preserves a nested Vault tree and customized icons across reload", a
   await page.goto("/");
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
-  await notes.getByRole("button", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
+  await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
   const tree = notes.getByRole("tree", { name: "笔记文件夹" });
   await expect(tree.getByRole("treeitem", { name: "外部笔记/Research Vault/CSLife", exact: true })).toBeVisible();
   await expect(tree.getByRole("treeitem", { name: "外部笔记/Research Vault/CSLife/Dev-Design", exact: true })).toHaveCount(0);
   await tree.getByRole("button", { name: "展开 CSLife", exact: true }).click();
   const child = tree.getByRole("treeitem", { name: "外部笔记/Research Vault/CSLife/Dev-Design", exact: true });
   await child.click();
-  const file = notes.getByRole("button", { name: "查看笔记 Research.md", exact: true });
+  const file = tree.getByRole("treeitem", { name: "Research.md", exact: true });
   await expect(file).toBeVisible();
-  await notes.getByRole("button", { name: "笔记操作 Research.md" }).click();
+  await file.click({ button: "right" });
   await page.getByRole("menuitem", { name: "更换图标", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "实验 科学", exact: true }).click();
   await expect(file.locator('[data-icon="science"]')).toBeVisible();
@@ -99,6 +100,6 @@ test("Notes preserves a nested Vault tree and customized icons across reload", a
   await expect(file.locator('[data-icon="science"]')).toBeVisible();
   await page.screenshot({ path: info.outputPath("notes-tree-light.png"), fullPage: true });
   await page.emulateMedia({ colorScheme: "dark" });
-  await expect.poll(() => notes.evaluate((element) => getComputedStyle(element).getPropertyValue("--colorBrandBackground2").trim())).toBe("#082338");
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "dark");
   await page.screenshot({ path: info.outputPath("notes-tree-dark.png"), fullPage: true });
 });

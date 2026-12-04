@@ -3,6 +3,11 @@ import { expect, test } from "@playwright/test";
 test("offline board persists references, relations, keyboard movement and context after reopening", async ({
   page,
 }, testInfo) => {
+  await page.addInitScript(() => {
+    const key = "liteasy.view-settings.v1";
+    const settings = JSON.parse(localStorage.getItem(key) ?? "{}");
+    localStorage.setItem(key, JSON.stringify({ ...settings, "view.markdown_mode": "manual" }));
+  });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
   await page.getByRole("button", { name: "研究白板", exact: true }).click();
@@ -42,7 +47,11 @@ test("offline board persists references, relations, keyboard movement and contex
   await page
     .getByRole("button", { name: "查看实际发送内容", exact: true })
     .click();
-  await expect(page.locator(".object-context pre")).toHaveCount(2);
+  await expect(page.locator(".object-context pre")).toHaveText([
+    /白板结构/,
+    /方法 A：稀疏表示减少存储成本/,
+    /方法 B：长尾查询需要额外的语义召回/,
+  ]);
   await page.screenshot({
     path: testInfo.outputPath("research-board-context.png"),
     fullPage: true,
@@ -172,12 +181,13 @@ test("a saved answer can be dragged into the board without a new model call", as
   const answer = page.getByRole("article", { name: "AI 回复", exact: true });
   await expect(answer).toContainText("This saved answer");
   await answer.hover();
-  await answer.getByRole("button", { name: "加入白板", exact: true }).click();
+  await answer.getByRole("button", { name: "保存到…", exact: true }).click();
+  await page.getByRole("menuitem", { name: "加入白板", exact: true }).click();
   await expect(page.locator(".object-placement")).toHaveCount(1);
   await page.getByRole("button", { name: "关闭白板", exact: true }).click();
   await page.getByRole("button", { name: "研究白板", exact: true }).click();
   await answer.hover();
-  const drag = answer.getByRole("button", { name: "加入白板", exact: true });
+  const drag = answer.getByRole("button", { name: "保存到…", exact: true });
   // Opening the board retains the chat; dragging chooses the destination explicitly.
   const box = (await drag.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
