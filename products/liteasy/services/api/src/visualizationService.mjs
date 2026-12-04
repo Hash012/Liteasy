@@ -1,4 +1,6 @@
 import { validateAndStoreRasterIllustration } from "./visualizationRasterService.mjs";
+import { providerProposalVersion } from "./visualizationProviderProposal.mjs";
+import { visualizationContractProbe } from "./visualizationProviderContractProbe.mjs";
 
 const unavailableCapability = Object.freeze({
   allowed: false,
@@ -201,7 +203,14 @@ function providerProbeFailure(error) {
   if (code === "visualization_provider_timeout" || error?.name === "TimeoutError") {
     return new VisualizationServiceError("visualization_provider_timeout", 504);
   }
+  if (code === "visualization_provider_contract_invalid" || code === "visualization_provider_response_invalid") {
+    return new VisualizationServiceError(code, 422);
+  }
   return new VisualizationServiceError("visualization_provider_unavailable", 503);
+}
+
+function providerExecutionRoute({ updatedAt: _updatedAt, updatedBy: _updatedBy, ...route }) {
+  return route;
 }
 
 async function rollback(repository, subjectId, reservationId, error, traceId) {
@@ -246,12 +255,13 @@ export class VisualizationServiceError extends Error {
 }
 
 export class VisualizationService {
-  constructor({ authorizeDocument, gateway, objectStore, rasterOcr, repository, validateArtifact, dashboardSample }) {
+  constructor({ authorizeDocument, gateway, objectStore, rasterOcr, repository, validateArtifact, dashboardSample, compilerRegistry }) {
     if (!repository || !gateway || typeof authorizeDocument !== "function" ||
       typeof validateArtifact !== "function") {
       throw new Error("visualization_service_dependencies_invalid");
     }
     this.authorizeDocument = authorizeDocument;
+    this.compilerRegistry = compilerRegistry;
     this.gateway = gateway;
     this.objectStore = objectStore;
     this.rasterOcr = rasterOcr;
@@ -402,7 +412,7 @@ export class VisualizationService {
       const providerInput = {
         ...request,
         modality: reserved.reservation.modality,
-        route,
+        route: providerExecutionRoute(route),
         signal: context.signal
       };
       providerRequestId = providerRequest.providerRequestId;
@@ -635,19 +645,42 @@ export class VisualizationService {
       if (!route || Number(route.revision) !== Number(input.expectedRevision)) {
         throw new VisualizationServiceError("visualization_route_revision_conflict", 409);
       }
-      const { route: _ignoredRoute, routes: _ignoredRoutes, ...providerRequest } = input.providerRequest ?? {};
+      const providerRequest = input.providerRequest ?? {};
       const ownsClaim = typeof this.repository.claimProviderProbe !== "function"
         || (claim && !claim.pending && !claim.replayed);
       let result;
       try {
         throwIfAborted(signal);
-        result = await this.gateway.testRoute({
-          ...providerRequest,
-          dataClass: input.providerRequest?.dataClass ?? route.dataClasses[0],
-          modality: input.providerRequest?.modality ?? route.modalities[0],
-          route,
+        const routeInput = {
+          dataClass: providerRequest.dataClass ?? route.dataClasses[0],
+          modality: providerRequest.modality ?? route.modalities[0],
+          route: providerExecutionRoute(route),
           signal
-        });
+        };
+        const modalities = this.compilerRegistry && route.operations?.includes("structured_generation")
+          ? route.modalities.filter((modality) => providerProposalVersion(modality)) : [];
+        if (modalities.length === 0) {
+          result = await this.gateway.testRoute(routeInput);
+        } else {
+          const checks = [];
+          for (const modality of modalities) {
+            const version = providerProposalVersion(modality);
+            try {
+              await this.gateway.testRoute({
+                ...routeInput,
+                dataClass: route.dataClasses.includes("paper") ? "paper" : route.dataClasses[0],
+                modality,
+                contract: visualizationContractProbe(this.compilerRegistry, modality)
+              });
+              checks.push({ modality, version, passed: true });
+            } catch (error) {
+              throwIfAborted(signal);
+              checks.push({ modality, version, passed: false, code: providerProbeFailure(error).code });
+            }
+          }
+          const passed = checks.every((check) => check.passed);
+          result = { authenticated: passed, reachable: passed, capabilities: passed ? ["structured_generation", "validation"] : [], checks };
+        }
         throwIfAborted(signal);
       } catch (error) {
         const failure = providerProbeFailure(error);
@@ -659,7 +692,8 @@ export class VisualizationService {
       if (typeof this.repository.recordProviderProbe === "function" && ownsClaim) {
         return await this.repository.recordProviderProbe({
           ...probeInput,
-          result: { authenticated: result.authenticated === true, capabilities: result.capabilities ?? [], reachable: result.reachable === true }
+          credentialRevision: claim?.credentialRevision,
+          result: { authenticated: result.authenticated === true, capabilities: result.capabilities ?? [], reachable: result.reachable === true, checks: result.checks }
         });
       }
       return result;

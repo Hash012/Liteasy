@@ -53,6 +53,25 @@ export function noticeDraft(input) {
   };
 }
 
+function defaultNoticeChange(input) {
+  object(input, ["action", "expectedRevision", "draft"]);
+  const { action, draft } = input;
+  const expectedRevision = revision(input.expectedRevision);
+  if (action === "draft") {
+    object(draft, ["title", "tag", "body"]);
+    return { action, expectedRevision, draft: {
+      title: text(draft.title, 120), tag: text(draft.tag, 40), body: text(draft.body, 8000, { multiline: true })
+    } };
+  }
+  if (!["publish", "scan"].includes(action) || draft !== undefined) throw new InboxError("inbox_input_invalid");
+  return { action, expectedRevision };
+}
+
+function defaultNoticeRepository(repo) {
+  if (!repo.defaultNotice) throw new InboxError("inbox_default_notice_unavailable", 503);
+  return repo.defaultNotice;
+}
+
 function noticeChange(input) {
   object(input, ["expectedRevision", "id"]);
   return { expectedRevision: revision(input.expectedRevision), id: uuid(input.id) };
@@ -147,6 +166,9 @@ const userRoutes = new Map([
 ]);
 
 const adminRoutes = new Map([
+  ["GET /v1/admin/inbox/default-notice", { area: "notices", run: (repo) => defaultNoticeRepository(repo).configuration() }],
+  ["POST /v1/admin/inbox/default-notice", { area: "notices", parse: defaultNoticeChange,
+    run: (repo, actor, input) => defaultNoticeRepository(repo).change(actor, input) }],
   ["GET /v1/admin/inbox/notices", { area: "notices", run: (repo, actor, url) => repo.adminNotices(paging(url)) }],
   ["POST /v1/admin/inbox/notices/draft", { area: "notices", parse: noticeDraft, run: (repo, actor, input) => repo.saveDraft(actor, input) }],
   ["POST /v1/admin/inbox/notices/publish", { area: "notices", parse: noticeChange, run: (repo, actor, input) => repo.changeNotice(actor, input, "publish") }],

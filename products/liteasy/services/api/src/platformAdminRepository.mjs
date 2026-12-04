@@ -257,7 +257,7 @@ function mapAccountStatus(row) {
   };
 }
 
-async function appendAudit(client, input) {
+export async function appendAudit(client, input) {
   await client.query(`
     INSERT INTO audit_events(
       audit_id, actor_id, actor_audience, action, resource_type, resource_id,
@@ -270,7 +270,7 @@ async function appendAudit(client, input) {
   ]);
 }
 
-async function idempotentMutation(client, actorId, input, operation, requestBody, mutate) {
+export async function idempotentMutation(client, actorId, input, operation, requestBody, mutate) {
   const key = operationKey(input.idempotencyKey);
   const requestHash = createHash("sha256").update(JSON.stringify(requestBody)).digest("hex");
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [

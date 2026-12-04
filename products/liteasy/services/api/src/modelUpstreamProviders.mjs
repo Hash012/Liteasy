@@ -238,3 +238,24 @@ export function createModelUpstreamProviders(config = {}, options = {}) {
   }
   return Object.freeze(providers);
 }
+
+export async function probeMeteredModel(provider) {
+  const input = {
+    prompt: "Reply with the single word OK.",
+    outputLimit: 64,
+    signal: AbortSignal.timeout(20_000)
+  };
+  try {
+    if (await provider.countInput(input) < 1) return false;
+    const regular = await provider.generateMetered(input);
+    if (!regular.complete || !regular.answer?.trim() || !regular.usage) return false;
+    let receivedText = false;
+    for await (const event of provider.streamMetered(input)) {
+      if (event.delta?.trim()) receivedText = true;
+      if (event.complete !== undefined) return receivedText && event.complete && Boolean(event.usage);
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}

@@ -1,6 +1,7 @@
 import { lookup as systemDnsLookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { Readable } from "node:stream";
 import { EnvironmentVisualizationSecretStore, validateVisualizationSecretRef } from "./visualizationSecretStore.mjs";
 import { VisualizationCircuitBreaker } from "./visualizationCircuitBreaker.mjs";
 
@@ -46,7 +47,7 @@ function parseEndpoint(value) {
   } catch {
     throw new Error("visualization_route_endpoint_invalid");
   }
-  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || /[?#]/.test(endpoint.href)) {
     throw new Error("visualization_route_endpoint_invalid");
   }
   return endpoint;
@@ -231,6 +232,65 @@ function pinnedLookup(records) {
   };
 }
 
+async function publicDnsRecords(hostname, signal, dnsLookup = systemDnsLookup) {
+  try {
+    const addresses = await waitWithSignal(dnsLookup(hostname, { all: true, verbatim: true }), signal);
+    const records = Array.isArray(addresses) ? addresses.map((entry) => typeof entry === "string"
+      ? { address: entry, family: isIP(entry) }
+      : { address: entry.address, family: entry.family ?? isIP(entry.address) }) : [];
+    if (records.length > 0 && records.every(({ address }) => publicAddress(address))) return records;
+  } catch (error) {
+    if (signal.aborted) throw signal.reason ?? error;
+  }
+  throw new VisualizationProviderError("visualization_egress_denied");
+}
+
+export async function validatePublicProviderEndpoint(endpoint, signal = AbortSignal.timeout(5000)) {
+  const url = parseEndpoint(endpoint.toString());
+  const records = await publicDnsRecords(url.hostname, signal);
+  return { url, records };
+}
+
+export function createPinnedModelFetch(origin, {
+  validateEndpoint = validatePublicProviderEndpoint, requestImpl = httpsRequest
+} = {}) {
+  return async (endpoint, init) => {
+    const url = parseEndpoint(endpoint);
+    if (url.origin !== origin) throw new VisualizationProviderError("visualization_egress_denied");
+    const { records } = await validateEndpoint(url, init.signal);
+    const addresses = records.map(({ address }) => canonicalAddress(address));
+    return new Promise((resolve, reject) => {
+      const request = requestImpl(url, {
+        agent: false,
+        headers: Object.fromEntries(new Headers(init.headers)),
+        lookup: pinnedLookup(records),
+        method: init.method,
+        signal: init.signal
+      }, (response) => {
+        if (!addresses.includes(canonicalAddress(response.socket?.remoteAddress)) ||
+            (response.statusCode >= 300 && response.statusCode < 400)) {
+          response.destroy();
+          reject(new VisualizationProviderError("visualization_egress_denied"));
+          return;
+        }
+        if (response.statusCode < 200 || response.statusCode > 599) {
+          response.destroy();
+          reject(new VisualizationProviderError("visualization_provider_response_invalid"));
+          return;
+        }
+        const noBody = response.statusCode === 204 || response.statusCode === 205;
+        if (noBody) response.resume();
+        resolve(new Response(noBody ? null : Readable.toWeb(response), {
+          status: response.statusCode,
+          headers: response.headers
+        }));
+      });
+      request.on("error", (error) => reject(init.signal?.aborted ? init.signal.reason : error));
+      request.end(init.body);
+    });
+  };
+}
+
 export async function pinnedHttpsFetch(url, init, security, requestImpl = httpsRequest) {
   const parsed = new URL(url);
   const headers = Object.fromEntries(new Headers(init.headers).entries());
@@ -240,6 +300,7 @@ export async function pinnedHttpsFetch(url, init, security, requestImpl = httpsR
   }
   return new Promise((resolve, reject) => {
     const request = requestImpl(parsed, {
+      agent: false,
       headers,
       lookup: security.lookup,
       method: init.method ?? "GET",
@@ -248,6 +309,11 @@ export async function pinnedHttpsFetch(url, init, security, requestImpl = httpsR
       const maximumBytes = Number.isSafeInteger(security?.maximumBytes) ? security.maximumBytes : responseLimits.structured_generation;
       const declared = Number(response.headers["content-length"] ?? 0);
       const peerAddress = response.socket?.remoteAddress;
+      if (response.statusCode < 200 || response.statusCode > 599) {
+        response.destroy();
+        reject(new VisualizationProviderError("visualization_provider_response_invalid"));
+        return;
+      }
       if (declared > maximumBytes) {
         response.destroy();
         reject(new VisualizationProviderError("visualization_provider_response_too_large"));
@@ -347,7 +413,7 @@ function responseLimit(operationCap, requestedLimit) {
 }
 
 export class VisualizationProviderGateway {
-  constructor({ adapter, adapters = {}, circuitBreaker = new VisualizationCircuitBreaker(), clearTimeoutImpl = clearTimeout, dnsLookup = systemDnsLookup, egressPolicy = {}, fetchImpl = pinnedHttpsFetch, secretStore = new EnvironmentVisualizationSecretStore(), setTimeoutImpl = setTimeout } = {}) {
+  constructor({ adapter, adapters = {}, circuitBreaker = new VisualizationCircuitBreaker(), clearTimeoutImpl = clearTimeout, dnsLookup = systemDnsLookup, egressPolicy = {}, fetchImpl = pinnedHttpsFetch, managedConnections = false, secretStore = new EnvironmentVisualizationSecretStore(), setTimeoutImpl = setTimeout } = {}) {
     if ((!adapter || typeof adapter !== "object") && (!adapters || typeof adapters !== "object")) throw new Error("visualization_provider_adapter_invalid");
     if (typeof clearTimeoutImpl !== "function" || typeof setTimeoutImpl !== "function") throw new Error("visualization_provider_timer_invalid");
     this.adapter = adapter;
@@ -357,6 +423,7 @@ export class VisualizationProviderGateway {
     this.egressPolicy = { allowedHostnames: [...new Set(egressPolicy.allowedHostnames ?? [])].map((host) => host.toLowerCase()) };
     this.fetchImpl = fetchImpl;
     this.secretStore = secretStore;
+    this.managedConnections = managedConnections;
     this.timers = { clearTimeoutImpl, setTimeoutImpl };
     this.activeRequests = new Map();
   }
@@ -378,17 +445,40 @@ export class VisualizationProviderGateway {
   }
 
   async testRoute(input) {
-    const route = this.#selectRoute(input, "validation", { allowCircuitOpen: true });
+    const candidate = this.managedConnections && input.route ? {
+      ...input.route,
+      enabled: true,
+      operations: [...new Set([...input.route.operations, "validation"])]
+    } : input.route;
+    const route = this.#selectRoute({ ...input, route: candidate }, "validation", { allowCircuitOpen: true });
     const adapter = this.#adapterFor(route);
     const probe = adapter.probe ?? adapter.test;
     if (typeof probe !== "function") throw new Error("visualization_provider_adapter_invalid");
-    const credential = this.secretStore.resolve(route.secretRef);
     const lifecycle = requestSignal(input?.signal, route.timeoutMs, this.timers);
     const { signal } = lifecycle;
-    const request = this.#authenticatedRequest(route, signal, credential, responseLimits.validation);
     this.#incrementActive(route);
+    let credential;
     try {
+      credential = await waitWithSignal(this.secretStore.resolve(route.secretRef, route.endpoint), signal);
+    } catch (error) {
+      lifecycle.dispose();
+      this.#decrementActive(route);
+      throw signal.aborted ? this.#providerError(error, input?.signal) : error;
+    }
+    try {
+      const request = this.#authenticatedRequest(route, signal, credential, route.operations.includes("image_generation")
+        ? responseLimits.image_generation : input.contract ? responseLimits.structured_generation : responseLimits.validation);
       await this.#validateEgress(route.endpoint, signal);
+      if (input.contract) {
+        const result = await adapter.generateStructured({ payload: input.contract.payload, request, route, signal });
+        try {
+          await input.contract.validate(result.text);
+        } catch {
+          throw new VisualizationProviderError("visualization_provider_contract_invalid");
+        }
+        throwIfAborted(signal);
+        return normalizedProbeResult({ authenticated: true, capabilities: ["structured_generation", "validation"], reachable: true }, route);
+      }
       const result = await probe.call(adapter, {
         operation: "validation",
         route,
@@ -430,13 +520,20 @@ export class VisualizationProviderGateway {
     if (!this.circuitBreaker.allows(route)) throw new VisualizationProviderError("visualization_circuit_open");
     const adapter = this.#adapterFor(route);
     if (typeof adapter[adapterMethod] !== "function") throw new Error("visualization_provider_adapter_invalid");
-    const credential = this.secretStore.resolve(route.secretRef);
     const lifecycle = requestSignal(input?.signal, route.timeoutMs, this.timers);
     const { signal } = lifecycle;
-    const request = this.#authenticatedRequest(route, signal, credential, responseLimits[operation]);
     this.#incrementActive(route);
     let adapterInvoked = false;
+    let credential;
     try {
+      credential = await waitWithSignal(this.secretStore.resolve(route.secretRef, route.endpoint), signal);
+    } catch (error) {
+      lifecycle.dispose();
+      this.#decrementActive(route);
+      throw signal.aborted ? this.#providerError(error, input?.signal) : error;
+    }
+    try {
+      const request = this.#authenticatedRequest(route, signal, credential, responseLimits[operation]);
       await this.#validateEgress(route.endpoint, signal);
       adapterInvoked = true;
       const result = await adapter[adapterMethod]({
@@ -552,7 +649,7 @@ export class VisualizationProviderGateway {
       }
       if (![301, 302, 303, 307, 308].includes(response.status)) return response;
       const location = response.headers.get("location");
-      if (!location || redirects === 5) throw new VisualizationProviderError("visualization_provider_redirect_invalid");
+      if (this.managedConnections || !location || redirects === 5) throw new VisualizationProviderError("visualization_provider_redirect_invalid");
       const redirect = new URL(location, current);
       if (redirect.origin !== new URL(current).origin) {
         throw new VisualizationProviderError("visualization_provider_redirect_invalid");
@@ -564,25 +661,12 @@ export class VisualizationProviderGateway {
 
   async #validateEgress(endpoint, signal) {
     const parsed = parseEndpoint(endpoint);
-    if (!hostnameAllowed(parsed.hostname.toLowerCase(), this.egressPolicy.allowedHostnames)) {
+    if (!this.managedConnections && !hostnameAllowed(parsed.hostname.toLowerCase(), this.egressPolicy.allowedHostnames)) {
       throw new VisualizationProviderError("visualization_egress_denied");
     }
-    let addresses;
-    try {
-      addresses = await waitWithSignal(this.dnsLookup(parsed.hostname, { all: true, verbatim: true }), signal);
-    } catch (error) {
-      if (signal?.aborted) throw signal.reason ?? error;
-      throw new VisualizationProviderError("visualization_egress_denied");
-    }
-    const records = Array.isArray(addresses) ? addresses.map((entry) => typeof entry === "string"
-      ? { address: entry, family: isIP(entry) }
-      : { address: entry.address, family: entry.family ?? isIP(entry.address) }) : [];
-    const values = records.map((entry) => entry.address);
-    if (values.length === 0 || values.some((address) => !publicAddress(address))) {
-      throw new VisualizationProviderError("visualization_egress_denied");
-    }
+    const records = await publicDnsRecords(parsed.hostname, signal, this.dnsLookup);
     return {
-      addresses: [...new Set(values.map(canonicalAddress))],
+      addresses: [...new Set(records.map(({ address }) => canonicalAddress(address)))],
       records
     };
   }

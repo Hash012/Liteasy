@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { PostgresInboxRepository } from "../src/inboxRepository.mjs";
 import { verifyAiDiagnostics } from "./verify-ai-diagnostics.mjs";
 import { verifyOrganizationActivity } from "./verify-organization-activity.mjs";
+import { verifyProviderConfiguration } from "./verify-provider-configuration.mjs";
 import assert from "node:assert/strict";
 import pg from "pg";
 import { PostgresAccountLifecycleRepository } from "../src/accountLifecycleRepository.mjs";
@@ -188,7 +189,9 @@ try {
     "032_inbox_startup_reminders.sql",
     "033_cloud_model_platform_quota.sql",
     "034_visualization_dashboard.sql",
-    "035_ai_diagnostics.sql"
+    "035_ai_diagnostics.sql",
+    "036_provider_credentials.sql",
+    "038_default_inbox_notice.sql"
   ]);
   await assert.rejects(
     () => pool.query("CREATE TABLE app_role_must_not_create(id text)"),
@@ -1999,6 +2002,47 @@ try {
   const organizationLifecycleConcurrency = await verifyOrganizationLifecycleConcurrency(pool);
   await verifyVisualizationDashboard(pool);
   await verifyAiDiagnostics(pool);
+  let pendingVerified = false;
+  const welcome = new PostgresInboxRepository(pool, {
+    defaultNoticeEmailVerification: async () => true,
+    listAccounts: async () => [
+      { subjectId: "welcome-existing", email: "existing@example.test", enabled: true, emailVerified: true },
+      { subjectId: "welcome-pending", email: "pending@example.test", enabled: true, emailVerified: false }
+    ],
+    defaultNoticeRegistrationEvents: async () => ["welcome-pending", "welcome-new", "welcome-new"],
+    getAccount: async (subjectId) => ({ subjectId, email: "new@example.test", enabled: true, emailVerified: subjectId === "welcome-new" || pendingVerified })
+  });
+  const defaultNotice = welcome.defaultNotice;
+  const welcomeActor = { subjectId: adminPrincipal.subjectId, traceId: "trace-default-notice" };
+  const firstDraft = await defaultNotice.change(welcomeActor, {
+    action: "draft", expectedRevision: 0, draft: { title: "Welcome A", tag: "Welcome", body: "First version" }
+  });
+  assert.equal(firstDraft.active, null);
+  const firstNotice = await defaultNotice.change(welcomeActor, { action: "publish", expectedRevision: firstDraft.revision });
+  await defaultNotice.run({ eventsSince: Date.now() - 60_000 });
+  assert.equal((await defaultNotice.configuration()).delivered, 2);
+  assert.equal((await welcome.summary("welcome-existing", true)).startupReminders[0].title, "Welcome A");
+  assert.equal((await welcome.summary("welcome-new", true)).startupReminders[0].title, "Welcome A");
+  assert.ok(!(await welcome.notices("welcome-pending", { after: null })).items.some((item) => item.id === firstNotice.active.id));
+  const secondDraft = await defaultNotice.change(welcomeActor, {
+    action: "draft", expectedRevision: firstNotice.revision, draft: { title: "Welcome B", tag: "Welcome", body: "Second version" }
+  });
+  assert.equal(secondDraft.active.id, firstNotice.active.id);
+  await assert.rejects(() => defaultNotice.change(welcomeActor, { action: "publish", expectedRevision: firstNotice.revision }),
+    { code: "inbox_version_conflict" });
+  const secondNotice = await defaultNotice.change(welcomeActor, { action: "publish", expectedRevision: secondDraft.revision });
+  assert.notEqual(secondNotice.active.id, firstNotice.active.id);
+  pendingVerified = true;
+  await Promise.all([defaultNotice.run({ eventsSince: Date.now() - 60_000 }), defaultNotice.deliver("welcome-pending")]);
+  assert.equal((await defaultNotice.configuration()).delivered, 3);
+  assert.equal(await defaultNotice.deliver("welcome-existing"), 0);
+  assert.equal((await welcome.summary("welcome-existing", true)).startupReminders[0].title, "Welcome A");
+  assert.equal((await welcome.summary("welcome-pending", true)).startupReminders[0].title, "Welcome B");
+  await welcome.dismissReminders("welcome-pending", [secondNotice.active.id]);
+  assert.ok(!(await welcome.summary("welcome-pending", true)).startupReminders.some((item) => item.id === secondNotice.active.id));
+  assert.ok((await welcome.notices("welcome-pending", { after: null })).items.some((item) => item.id === secondNotice.active.id));
+
+  await verifyProviderConfiguration(pool);
   process.stdout.write(`${JSON.stringify({
     auditEvents: verifiedAudit.rows[0].count,
     accountDeletion: true,
@@ -2007,6 +2051,7 @@ try {
     organizationActivity: true,
     visualizationDashboard: true,
     aiDiagnostics: true,
+    providerConfiguration: true,
     migrations: migrated.applied.length,
     revision: 12,
     verified: true

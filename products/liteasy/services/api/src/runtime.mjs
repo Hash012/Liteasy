@@ -16,7 +16,7 @@ import { PostgresLibraryRepository } from "./libraryRepository.mjs";
 import { ModelProxyService } from "./modelProxyService.mjs";
 import { PostgresCloudModelUsageRepository } from "./cloudModelUsageRepository.mjs";
 import { PostgresInboxRepository } from "./inboxRepository.mjs";
-import { createModelUpstreamProviders } from "./modelUpstreamProviders.mjs";
+import { createModelUpstreamProviders, probeMeteredModel } from "./modelUpstreamProviders.mjs";
 import { verifyPostgresMigrations } from "./migrations.mjs";
 import { PostgresOrganizationGovernanceRepository } from "./organizationGovernanceRepository.mjs";
 import { PostgresOrganizationPolicyRepository } from "./organizationPolicyRepository.mjs";
@@ -24,14 +24,14 @@ import { createPostgresPool, verifyPostgresReadiness } from "./postgres.mjs";
 import { PdfUploadService } from "./pdfUploadService.mjs";
 import { HttpsPdfSecurityScanner } from "./pdfSecurityScanner.mjs";
 import { PostgresPersonalizationRepository } from "./personalizationRepository.mjs";
-import { PostgresPlatformAdminRepository } from "./platformAdminRepository.mjs";
+import { PlatformAdminError, PostgresPlatformAdminRepository } from "./platformAdminRepository.mjs";
 import { PostgresRecommendationRepository } from "./recommendationRepository.mjs";
 import { RecommendationService } from "./recommendationService.mjs";
 import { S3ObjectStore } from "./s3ObjectStore.mjs";
 import { SecureExternalPdfDownloader } from "./secureExternalPdfDownloader.mjs";
 import { PostgresTeamAnnotationRepository } from "./teamAnnotationRepository.mjs";
 import { authorizeLibraryScope } from "./libraryAuthorization.mjs";
-import { VisualizationProviderGateway } from "./visualizationProviderGateway.mjs";
+import { createPinnedModelFetch, validatePublicProviderEndpoint, VisualizationProviderGateway } from "./visualizationProviderGateway.mjs";
 import { EnvironmentVisualizationSecretStore } from "./visualizationSecretStore.mjs";
 import { validateVisualizationArtifact } from "./visualizationArtifactValidator.mjs";
 import { VisualizationArtifactCompilerRegistry } from "./visualizationArtifactCompiler.mjs";
@@ -49,9 +49,25 @@ import { LocalTesseractRasterOcr } from "./visualizationRasterOcr.mjs";
 import { PostgresDeviceControlRepository } from "./deviceControlRepository.mjs";
 import { DeviceControlService } from "../../../packages/device-control/src/service.mjs";
 import { MarketingWaitlistService, createOssInstallerSigner } from "./marketingWaitlist.mjs";
+import { createProviderSecretCipher } from "./providerSecretCipher.mjs";
+import { PostgresProviderCredentialRepository } from "./providerCredentialRepository.mjs";
 
 export async function startCloudRuntime(config, dependencies = {}) {
   const pool = dependencies.pool ?? createPostgresPool(config.database);
+  const providerCredentials = config.providerMasterKey
+    ? new PostgresProviderCredentialRepository(pool, createProviderSecretCipher(config.providerMasterKey)) : null;
+  const providerStatus = async () => {
+    if (providerCredentials) {
+      return config.models?.meteringEnabled && await providerCredentials.hasActiveChat() ? "configured" : "unavailable";
+    }
+    return Object.keys(modelProviders).length > 0 ? "configured" : "unavailable";
+  };
+  function managedModel(connection) {
+    if (!connection) return null;
+    return createModelUpstreamProviders({ ...config.models, providers: { openai: connection } }, {
+      fetchImpl: dependencies.modelFetch ?? createPinnedModelFetch(new URL(connection.baseUrl).origin)
+    }).openai;
+  }
   const objectStore = dependencies.objectStore ?? new S3ObjectStore(config.s3);
   const marketingWaitlist = config.marketingWaitlist ? new MarketingWaitlistService(
     pool, config.marketingWaitlist,
@@ -88,7 +104,7 @@ export async function startCloudRuntime(config, dependencies = {}) {
     literatureProjectionVerifier: literatureAuthorityClient
   });
   const visualizationRepository = dependencies.visualizationRepository ??
-    new PostgresVisualizationRepository(pool);
+    new PostgresVisualizationRepository(pool, { managedConnections: Boolean(providerCredentials) });
   const visualizationArtifactCompilerRegistry = dependencies.visualizationArtifactCompilerRegistry ??
     new VisualizationArtifactCompilerRegistry({
       catalog: dependencies.visualizationBuiltinCatalog,
@@ -106,12 +122,14 @@ export async function startCloudRuntime(config, dependencies = {}) {
       ? dependencies.visualizationProviderGatewayFactory({
         adapters: visualizationProviderAdapters,
         egressPolicy: { allowedHostnames: config.visualization?.egressHostnames ?? [] },
-        secretStore: new EnvironmentVisualizationSecretStore(config.visualization?.secrets ?? {})
+        ...(providerCredentials ? { managedConnections: true } : {}),
+        secretStore: providerCredentials ?? new EnvironmentVisualizationSecretStore(config.visualization?.secrets ?? {})
       })
       : new VisualizationProviderGateway({
         adapters: visualizationProviderAdapters,
         egressPolicy: { allowedHostnames: config.visualization?.egressHostnames ?? [] },
-        secretStore: new EnvironmentVisualizationSecretStore(config.visualization?.secrets ?? {})
+        managedConnections: Boolean(providerCredentials),
+        secretStore: providerCredentials ?? new EnvironmentVisualizationSecretStore(config.visualization?.secrets ?? {})
       }));
   const visualizationDocumentAuthorizer = dependencies.visualizationDocumentAuthorizer ??
     (async ({ document, subjectId }) => {
@@ -130,6 +148,7 @@ export async function startCloudRuntime(config, dependencies = {}) {
   const visualizationRasterOcr = dependencies.visualizationRasterOcr ?? new LocalTesseractRasterOcr();
   const visualizationService = dependencies.visualizationService ?? new VisualizationService({
     dashboardSample: config.visualization?.dashboardSample,
+    compilerRegistry: visualizationArtifactCompilerRegistry,
     authorizeDocument: visualizationDocumentAuthorizer,
     gateway: visualizationProviderGateway,
     objectStore,
@@ -170,6 +189,8 @@ export async function startCloudRuntime(config, dependencies = {}) {
   const modelProxyService = dependencies.modelProxyService ?? new ModelProxyService({
     loadPolicy: () => platformAdminRepository.loadModelPolicy(),
     providers: modelProviders,
+    resolveProvider: providerCredentials && !dependencies.modelProviders
+      ? async () => managedModel(await providerCredentials.resolveChat()) : undefined,
     usageRepository: cloudModelUsage
   });
   const retrievalConfig = config.retrieval ?? {
@@ -178,7 +199,10 @@ export async function startCloudRuntime(config, dependencies = {}) {
     timeoutMs: config.recommendation.timeoutMs
   };
   const externalRetrievalConnectors = dependencies.externalRetrievalConnectors ??
-    createExternalRetrievalConnectors(retrievalConfig, { fetchImpl: dependencies.retrievalFetch });
+    createExternalRetrievalConnectors({
+      ...retrievalConfig,
+      ...(providerCredentials ? { resolveSemanticScholarKey: () => providerCredentials.resolveOptionalRetrieval() } : {})
+    }, { fetchImpl: dependencies.retrievalFetch });
   const externalKnowledgeRepository = dependencies.externalKnowledgeRepository ??
     new PostgresExternalKnowledgeRepository(pool);
   const externalPdfDownloader = dependencies.externalPdfDownloader ?? new SecureExternalPdfDownloader({
@@ -216,6 +240,17 @@ export async function startCloudRuntime(config, dependencies = {}) {
   try {
     const postgres = await verifyPostgresReadiness(pool);
     await verifyPostgresMigrations(pool);
+    if (providerCredentials) {
+      await providerCredentials.importLegacy(config.loadLegacyProviderConfig ?? (() => ({
+        visualization: config.visualization?.secrets,
+        allowedHostnames: config.visualization?.egressHostnames,
+        chat: config.models?.providers?.openai,
+        retrieval: config.retrieval?.semanticScholarApiKey
+      })));
+    } else {
+      const { rows: [row] } = await pool.query("SELECT EXISTS(SELECT 1 FROM provider_credential_imports) AS managed");
+      if (row?.managed === true) throw new Error("provider_secret_master_key_required_after_import");
+    }
     const objectStorage = await objectStore.assertSecurityConfiguration();
     const identity = await identityReadinessCheck(config.identity);
     const rasterOcr = typeof visualizationRasterOcr.assertConfigured === "function"
@@ -240,9 +275,19 @@ export async function startCloudRuntime(config, dependencies = {}) {
       libraryRepository,
       literatureAuthorityClient,
       modelProxyService,
+      providerCredentials,
+      providerStatus,
+      providerTransport: {
+        async validateEndpoint(url) {
+          try { await validatePublicProviderEndpoint(url); } catch {
+            throw new PlatformAdminError("provider_endpoint_unreachable");
+          }
+        },
+        probeChat: (connection) => probeMeteredModel(managedModel(connection))
+      },
       cloudModelUsage,
       aiDiagnosticsRepository: dependencies.aiDiagnosticsRepository ?? new PostgresAiDiagnosticsRepository(pool),
-      inboxRepository: dependencies.inboxRepository ?? new PostgresInboxRepository(pool),
+      inboxRepository: dependencies.inboxRepository ?? new PostgresInboxRepository(pool, identityAdminClient),
       objectStore,
       marketingWaitlist,
       organizationGovernanceRepository,
@@ -265,7 +310,7 @@ export async function startCloudRuntime(config, dependencies = {}) {
       readiness: Object.freeze({
         identity: identity.discovery && identity.jwks ? "ready" : "failed",
         migrations: "current",
-        modelProxy: Object.keys(modelProviders).length > 0 ? "configured" : "unavailable",
+        modelProxy: await providerStatus(),
         objectStorage: objectStorage.privateAccess ? "ready" : "failed",
         pdfSecurity: pdfSecurity.unverified === 0 ? "ready" : "failed",
         postgres: postgres.writable ? "ready" : "failed",

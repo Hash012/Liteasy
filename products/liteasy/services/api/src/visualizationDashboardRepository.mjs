@@ -69,7 +69,7 @@ export async function visualizationDashboard(pool, { from, to }) {
           round(percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM completed_at - started_at) * 1000))::int AS "p95Ms"
         FROM visualization_provider_invocations WHERE ${callWindow} GROUP BY route_id, operation
       )
-      SELECT COALESCE(route.route_id, stats.route_id) AS "routeId", route.provider_id AS "providerId",
+      SELECT COALESCE(route.route_id, stats.route_id) AS "routeId", route.provider_id AS "providerId", route.model,
         route.enabled, route.circuit_state AS circuit, route.circuit_open_until AS "circuitUntil", stats.operation,
         COALESCE(stats.total, 0) AS total, COALESCE(stats.failed, 0) AS failed, COALESCE(stats."timedOut", 0) AS "timedOut",
         COALESCE(stats.samples, 0) AS samples, stats."p50Ms", stats."p95Ms"

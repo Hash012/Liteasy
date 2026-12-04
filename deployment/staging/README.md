@@ -836,7 +836,7 @@ sudoedit /etc/liteasy/staging/intuecho-api.env
 - OSS bucket 必须是第 8 节创建的私有 staging bucket。
 - `LITEASY_PDF_SCANNER_URL` 只能填写真实、私有、HTTPS 扫描服务。
 - `LITEASY_RECOMMENDATION_CONTACT_EMAIL` 和 `LITEASY_RETRIEVAL_CONTACT_EMAIL` 都要替换成第 3 节记录的真实 `<RESEARCH_CONTACT_EMAIL>`；`operations@liteasyclaw.com` 并未在仓库中证明存在，不能自行假定。
-- 不需要的模型密钥保持注释，不要填写假值。
+- 启用后台服务商管理时，在 `liteasy-api.env` 中配置独立的 `LITEASY_PROVIDER_MASTER_KEY`。该值为 32 字节随机值的标准 Base64 编码，所有 Liteasy API 实例使用同一个值。首次启动前保留旧的上游配置，迁移并验证之后再删除。完整步骤见 [后台管理服务商和 API Key](../../products/liteasy/services/api/README.md#后台管理服务商和-api-key)。
 - 不得删除 TLS、OIDC audience 或独立 client 的检查项。
 - `INTUECHO_ALLOWED_ORIGINS` 保留部署模板中的 Windows `http://tauri.localhost` 和 macOS `tauri://localhost`。更新已有部署时，在 `/etc/liteasy/staging/intuecho-api.env` 保留现有 Web 来源并追加缺失的桌面来源，随支持这些来源的 Intuecho API 镜像重新创建服务；不要添加 `*` 或 `null`。部署后分别检查两个来源对 `/v1/pdf-annotations:sync` 的预检响应是否回显对应的 `Access-Control-Allow-Origin`。
 
@@ -1126,6 +1126,8 @@ https://auth.staging.liteasyclaw.com/admin/
 注意：`--import-realm` 对已存在的 realm 使用忽略策略。修改仓库中的 realm JSON 后重启，不会自动更新已经存入 RDS 的 realm；后续变更必须通过受审的 Keycloak 管理操作或专门迁移完成。
 
 账号目录启用前，在已有的 `liteasy` realm 中创建 OpenID Connect 客户端范围 `accounts:read`，开启 Include in token scope，并仅把它作为 Optional 范围分配给 `liteasy-account-lifecycle`。同一客户端的 `accounts:write` 和 `sessions:revoke` 也改为 Optional。API 已在写入时显式请求这两个范围，目录查询的令牌只请求 `accounts:read`。部署对应版本的身份服务、Liteasy API 和管理后台后，用从未被授予角色的测试账号验证邮箱查询，再用通知发布员账号验证只能从通知页面查询收件人。身份服务继续校验服务账号、签发方和受众，管理员的角色与状态写入仍须通过 MFA。
+
+**默认站内信的注册投递。** 已存在的 realm 需要在 Keycloak 管理控制台启用保存用户事件，加入 `REGISTER` 和 `VERIFY_EMAIL`，并将保留期设为 7 天。为 `liteasy-keycloak-admin` 服务账号增加 `realm-management` 的 `view-events`、`view-realm`。新建 realm 的导入模板包含这些设置。更新身份管理服务、Liteasy API 和网关并应用 `038_default_inbox_notice.sql` 后，在管理端预览并确认生效。API 每 30 秒轮询近期注册事件，每日通过身份目录补漏。首次确认和「立即补发」也通过此后台任务执行。请用新注册测试账号验证邮箱验证前后的投递，并检查 API 日志中的 `[default-inbox-notice] delivery_failed`。
 
 ### 11.8 创建产品平台管理员
 

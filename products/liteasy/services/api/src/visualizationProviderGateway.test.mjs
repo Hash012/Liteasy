@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { EnvironmentVisualizationSecretStore } from "./visualizationSecretStore.mjs";
 import { VisualizationCircuitBreaker } from "./visualizationCircuitBreaker.mjs";
-import { pinnedHttpsFetch, VisualizationProviderGateway } from "./visualizationProviderGateway.mjs";
+import { createPinnedModelFetch, pinnedHttpsFetch, VisualizationProviderGateway } from "./visualizationProviderGateway.mjs";
 
 const route = Object.freeze({
   circuitFailures: 0,
@@ -25,6 +26,41 @@ const route = Object.freeze({
   timeoutMs: 1_000
 });
 const publicAddress = "93.184.216.34";
+
+test("managed chat streams through a pinned HTTPS connection and denies redirects", async () => {
+  let incoming;
+  let status = 200;
+  let requests = 0;
+  const request = createPinnedModelFetch("https://provider.example", {
+    validateEndpoint: async () => ({ records: [{ address: publicAddress, family: 4 }] }),
+    requestImpl(url, options, onResponse) {
+      requests++;
+      assert.equal(url.origin, "https://provider.example");
+      assert.equal(options.agent, false);
+      options.lookup(url.hostname, { family: 4 }, (error, address) => {
+        assert.ifError(error);
+        assert.equal(address, publicAddress);
+      });
+      const request = new EventEmitter();
+      request.end = () => {
+        incoming = Object.assign(new PassThrough(), { socket: { remoteAddress: publicAddress }, statusCode: status, headers: {} });
+        onResponse(incoming);
+      };
+      return request;
+    }
+  });
+  const init = { method: "POST", signal: AbortSignal.timeout(5000) };
+  const response = await request("https://provider.example/v1/responses", init);
+  const reader = response.body.getReader();
+  incoming.write("first response event");
+  assert.equal(Buffer.from((await reader.read()).value).toString(), "first response event");
+  incoming.end();
+  assert.equal((await reader.read()).done, true);
+  status = 307;
+  await assert.rejects(request("https://provider.example/v1/responses", init), /visualization_egress_denied/);
+  await assert.rejects(request("https://other.example/v1/responses", init), /visualization_egress_denied/);
+  assert.equal(requests, 2);
+});
 
 function secretStore() {
   return new EnvironmentVisualizationSecretStore({

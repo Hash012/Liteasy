@@ -1,4 +1,6 @@
+import { providerProposalVersion } from "./visualizationProviderProposal.mjs";
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { withPostgresTransaction } from "./postgres.mjs";
 import { visualizationDashboard, visualizationDashboardDetails, visualizationDashboardSamples } from "./visualizationDashboardRepository.mjs";
 import { withAccountWriteTransaction } from "./accountDeletionFence.mjs";
@@ -429,19 +431,70 @@ function providerProbeError(error) {
 function providerProbeResult(value) {
   const probe = value?.probe ?? value ?? {};
   if (probe.cancelled === true) return { cancelled: true };
+  const checks = Array.isArray(probe.checks) ? probe.checks.filter(({ modality, version }) =>
+    providerProposalVersion(modality) === version && Number.isInteger(version)).map(({ modality, version, passed, code }) =>
+    ({ modality, version, passed: passed === true, ...(passed === true ? {} : {
+      code: ["visualization_provider_contract_invalid", "visualization_provider_response_invalid"].includes(code)
+        ? code : providerProbeError({ code }).code
+    }) })) : null;
   return {
     authenticated: probe.authenticated === true,
     capabilities: Array.isArray(probe.capabilities)
       ? probe.capabilities.filter((item) => typeof item === "string").slice(0, 32)
       : [],
-    reachable: probe.reachable === true
+    reachable: probe.reachable === true,
+    ...(checks ? { checks } : {})
   };
 }
 
 export class PostgresVisualizationRepository {
-  constructor(pool, { now = () => new Date() } = {}) {
+  constructor(pool, { now = () => new Date(), managedConnections = false } = {}) {
     this.pool = pool;
     this.now = now;
+    this.managedConnections = managedConnections;
+  }
+
+  get #availableCredential() {
+    if (!this.managedConnections) return "";
+    return "AND EXISTS (SELECT 1 FROM provider_connections connection JOIN provider_credentials credential USING(reference)" +
+      " WHERE connection.reference = route.secret_ref AND credential.ciphertext IS NOT NULL" +
+      " AND connection.origin = split_part(route.endpoint, '/', 1) || '//' || split_part(route.endpoint, '/', 3))";
+  }
+
+  async #credentialRevision(client, route) {
+    const origin = new URL(route.endpoint).origin;
+    const { rows: [credential] } = await client.query(
+      "SELECT c.revision FROM provider_connections p JOIN provider_credentials c USING(reference) WHERE p.reference=$1 AND p.origin=$2 AND c.ciphertext IS NOT NULL FOR SHARE OF c",
+      [route.secretRef, origin]
+    );
+    return credential ? Number(credential.revision) : null;
+  }
+
+  async #validateManagedRoute(client, route, current) {
+    if (!route.enabled && current?.enabled && route.secretRef === current.secret_ref && route.endpoint === current.endpoint) return;
+    if (!["openai", "openai-compatible"].includes(route.providerId) ||
+        (route.operations.includes("image_generation") && route.operations.includes("structured_generation"))) {
+      throw new VisualizationRepositoryError("visualization_route_operations_invalid");
+    }
+    const credentialRevision = await this.#credentialRevision(client, route);
+    if (credentialRevision === null) throw new VisualizationRepositoryError("visualization_route_connection_invalid");
+    if (!route.enabled) return;
+    if (!current) throw new VisualizationRepositoryError("visualization_route_test_required", 409);
+    const prior = providerRouteView(current);
+    const unchanged = ["providerId", "endpoint", "model", "secretRef", "operations", "modalities", "dataClasses", "region", "priority", "timeoutMs", "maxConcurrency"]
+      .every((field) => isDeepStrictEqual(prior[field], route[field]));
+    if (!unchanged) throw new VisualizationRepositoryError("visualization_route_save_disabled", 409);
+    if (prior.enabled) return;
+    const requiredChecks = route.operations.includes("structured_generation")
+      ? route.modalities.flatMap((modality) => {
+        const version = providerProposalVersion(modality);
+        return version === null ? [] : [{ modality, version, passed: true }];
+      }) : [];
+    const { rows } = await client.query(
+      "SELECT 1 FROM audit_events WHERE action='visualization_provider_probe' AND resource_id=$1 AND detail->>'routeRevision'=$2 AND detail->>'credentialRevision'=$3 AND detail->'probe'->>'authenticated'='true' AND detail->'probe'->>'reachable'='true' AND ($4::jsonb = '[]'::jsonb OR detail->'probe'->'checks' @> $4::jsonb) LIMIT 1",
+      [route.routeId, String(prior.revision), String(credentialRevision), json(requiredChecks)]
+    );
+    if (!rows.length) throw new VisualizationRepositoryError("visualization_route_test_required", 409);
   }
 
   async getEntitlement(subject) {
@@ -503,6 +556,7 @@ export class PostgresVisualizationRepository {
       if (revision !== input.expectedRevision) {
         throw new Error("visualization_route_revision_conflict");
       }
+      if (this.managedConnections) await this.#validateManagedRoute(client, route, current.rows[0]);
       const saved = await client.query(`
         INSERT INTO visualization_provider_configs(
           route_id, provider_id, endpoint, model, secret_ref, operations, modalities,
@@ -695,43 +749,8 @@ export class PostgresVisualizationRepository {
       SELECT e.*, p.enabled AS preference_enabled, p.revision AS preference_revision,
              q.subject_id AS quota_subject_id, q.daily_units, q.monthly_units,
              q.max_concurrency, q.timezone, q.revision AS policy_revision,
-             EXISTS(
-               SELECT 1 FROM visualization_provider_configs route
-                WHERE route.enabled = true AND route.circuit_state <> 'open'
-                  AND EXISTS (
-                    SELECT 1
-                      FROM jsonb_array_elements_text(route.operations) operation(value)
-                      CROSS JOIN jsonb_array_elements_text(route.data_classes) data_class(value)
-                      JOIN visualization_cost_policies cost
-                        ON cost.provider_id = route.provider_id
-                       AND cost.operation = operation.value
-                       AND cost.data_class = data_class.value
-                       AND cost.enabled = true
-                     WHERE operation.value IN ('structured_generation','image_generation')
-                  )
-                  AND route.modalities ?| ARRAY(
-                    SELECT jsonb_array_elements_text(e.allowed_modalities)
-                  )
-             ) AS route_available,
-             COALESCE((
-               SELECT jsonb_agg(modality ORDER BY modality)
-                 FROM (
-                   SELECT DISTINCT allowed_modality.value AS modality
-                     FROM jsonb_array_elements_text(e.allowed_modalities) allowed_modality(value)
-                     JOIN visualization_provider_configs route
-                       ON route.enabled = true AND route.circuit_state <> 'open'
-                      AND route.modalities ? allowed_modality.value
-                     JOIN LATERAL jsonb_array_elements_text(route.operations) operation(value) ON true
-                     JOIN LATERAL jsonb_array_elements_text(route.data_classes) data_class(value) ON true
-                     JOIN visualization_cost_policies cost
-                       ON cost.provider_id = route.provider_id
-                      AND cost.modality = allowed_modality.value
-                      AND cost.operation = operation.value
-                      AND cost.data_class = data_class.value
-                      AND cost.enabled = true
-                      AND cost.operation IN ('structured_generation','image_generation')
-                 ) available
-             ), '[]'::jsonb) AS available_modalities,
+             available.modalities <> '[]'::jsonb AS route_available,
+             available.modalities AS available_modalities,
              COALESCE((SELECT SUM(u.units_delta) FROM visualization_usage_ledger u
                        LEFT JOIN visualization_quota_reservations r ON r.reservation_id = u.reservation_id
                        WHERE u.subject_id = e.subject_id
@@ -745,6 +764,25 @@ export class PostgresVisualizationRepository {
         FROM visualization_entitlements e
         LEFT JOIN visualization_user_preferences p ON p.subject_id = e.subject_id
         LEFT JOIN visualization_quota_policies q ON q.subject_id = e.subject_id
+        CROSS JOIN LATERAL (
+          SELECT COALESCE(jsonb_agg(modality ORDER BY modality), '[]'::jsonb) AS modalities
+          FROM (
+            SELECT allowed_modality.value AS modality
+              FROM jsonb_array_elements_text(e.allowed_modalities) allowed_modality(value)
+              JOIN visualization_provider_configs route
+                ON route.enabled = true AND route.circuit_state <> 'open'
+                AND route.modalities ? allowed_modality.value AND route.data_classes ? 'paper'
+                ${this.#availableCredential}
+              JOIN visualization_cost_policies cost
+                ON cost.provider_id = route.provider_id AND cost.modality = allowed_modality.value
+                AND cost.data_class = 'paper' AND cost.enabled AND route.operations ? cost.operation
+             WHERE cost.operation = 'structured_generation'
+                OR (allowed_modality.value = 'raster_illustration' AND cost.operation = 'image_generation')
+             GROUP BY allowed_modality.value
+            HAVING bool_or(cost.operation = 'structured_generation')
+               AND (allowed_modality.value <> 'raster_illustration' OR bool_or(cost.operation = 'image_generation'))
+          ) eligible
+        ) available
        WHERE e.subject_id = $1
     `, [id, currentTime]);
     const row = result.rows[0];
@@ -1173,10 +1211,14 @@ export class PostgresVisualizationRepository {
       }
       if (!policy) throw new VisualizationRepositoryError("visualization_quota_unconfigured", 503);
       const route = (await client.query(routeIdentifier
-        ? "SELECT * FROM visualization_provider_configs WHERE route_id = $1 FOR UPDATE"
-        : `SELECT * FROM visualization_provider_configs
+        ? `SELECT * FROM visualization_provider_configs route WHERE route_id = $1 ${this.#availableCredential} FOR UPDATE`
+        : `SELECT * FROM visualization_provider_configs route
              WHERE enabled = true AND circuit_state <> 'open'
+               ${this.#availableCredential}
                AND operations ? $1 AND modalities ? $2 AND data_classes ? $3
+               AND EXISTS (SELECT 1 FROM visualization_cost_policies cost
+                            WHERE cost.provider_id = route.provider_id AND cost.operation = $1
+                              AND cost.modality = $2 AND cost.data_class = $3 AND cost.enabled)
              ORDER BY priority, route_id LIMIT 1 FOR UPDATE`,
       routeIdentifier ? [routeIdentifier] : [operation, modality, dataClass])).rows[0];
       if (!route?.enabled || route.circuit_state === "open" || !route.operations?.includes?.(operation) || !route.modalities?.includes?.(modality) || !route.data_classes?.includes?.(dataClass)) throw new VisualizationRepositoryError("visualization_route_unavailable", 503);
@@ -1387,7 +1429,9 @@ export class PostgresVisualizationRepository {
           response_body, expires_at
         ) VALUES ($1,'visualization-provider-probe',$2,$3,202,$4::jsonb,now()+interval '24 hours')
       `, [actorId, key, hash, json({ state: "pending" })]);
-      return { claimed: true, replayed: false, route: providerRouteView(route) };
+      const projection = providerRouteView(route);
+      const credentialRevision = this.managedConnections ? await this.#credentialRevision(client, projection) : undefined;
+      return { claimed: true, replayed: false, route: projection, credentialRevision };
     });
   }
 
@@ -1421,6 +1465,7 @@ export class PostgresVisualizationRepository {
       `, [`audit_${randomUUID()}`, actorId, routeIdentifier, reason, traceId, json({
         ...(failure ? { error: failure } : { probe: response.probe }),
         redacted: true,
+        ...(input.credentialRevision != null ? { credentialRevision: input.credentialRevision } : {}),
         routeId: routeIdentifier,
         routeRevision: Number(input.expectedRevision)
       })]);

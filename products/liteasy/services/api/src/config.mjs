@@ -1,5 +1,6 @@
 import { parseVisualizationSecrets } from "./visualizationSecretStore.mjs";
 import { loadMarketingWaitlistConfig } from "./marketingWaitlist.mjs";
+import { createProviderSecretCipher } from "./providerSecretCipher.mjs";
 
 const allowedEnvironments = new Set(["production", "staging", "test"]);
 const allowedSslModes = new Set(["require", "verify-ca", "verify-full"]);
@@ -191,6 +192,18 @@ function optionalModelProvider(env, provider, environment, { requiredForMetering
   });
 }
 
+function legacyProviderConfig(env, environment) {
+  const parse = (read) => {
+    try { return read(); } catch { return undefined; }
+  };
+  return {
+    visualization: parse(() => parseVisualizationSecrets(env.LITEASY_VISUALIZATION_SECRETS_JSON)),
+    allowedHostnames: parse(() => parseVisualizationEgressHostnames(env.LITEASY_VISUALIZATION_EGRESS_HOSTNAMES)),
+    chat: parse(() => optionalModelProvider(env, "openai", environment)),
+    retrieval: parse(() => optionalSecret(env.LITEASY_RETRIEVAL_SEMANTIC_SCHOLAR_API_KEY, "LITEASY_RETRIEVAL_SEMANTIC_SCHOLAR_API_KEY"))
+  };
+}
+
 function visualizationDashboardSample(env) {
   const subjectId = env.LITEASY_VISUALIZATION_SAMPLE_SUBJECT?.trim();
   const requestIds = env.LITEASY_VISUALIZATION_SAMPLE_REQUESTS?.trim();
@@ -298,9 +311,11 @@ export function loadCloudConfig(env = process.env) {
     env.LITEASY_MODEL_METERING_ENABLED, "LITEASY_MODEL_METERING_ENABLED",
     /^\d+$/.test(legacyBudget ?? "") && Number(legacyBudget) > 0
   );
-  const openai = optionalModelProvider(env, "openai", environment, { requiredForMetering: meteringEnabled });
+  const providerMasterKey = env.LITEASY_PROVIDER_MASTER_KEY || undefined;
+  const openai = providerMasterKey ? undefined : optionalModelProvider(env, "openai", environment, { requiredForMetering: meteringEnabled });
   const modelProviders = openai ? { openai } : {};
   const sourceKeySecret = meteringEnabled ? requireDeploymentSecret(env, "LITEASY_MODEL_SOURCE_KEY_SECRET") : undefined;
+  if (providerMasterKey) createProviderSecretCipher(providerMasterKey);
   return Object.freeze({
     allowedOrigins: Object.freeze(parseAllowedOrigins(required(env, "LITEASY_ALLOWED_ORIGINS"), environment)),
     database: Object.freeze({
@@ -351,6 +366,8 @@ export function loadCloudConfig(env = process.env) {
       )
     }),
     port: parsePort(env.LITEASY_CLOUD_PORT),
+    providerMasterKey,
+    ...(providerMasterKey ? { loadLegacyProviderConfig: () => legacyProviderConfig(env, environment) } : {}),
     pdfSecurity: Object.freeze({
       endpoint: requireServiceEndpoint(env, "LITEASY_PDF_SCANNER_URL", environment),
       secret: requireDeploymentSecret(env, "LITEASY_PDF_SCANNER_SECRET"),
@@ -386,7 +403,7 @@ export function loadCloudConfig(env = process.env) {
         32 * 1024 * 1024,
         256 * 1024 * 1024
       ),
-      semanticScholarApiKey: optionalSecret(
+      semanticScholarApiKey: providerMasterKey ? undefined : optionalSecret(
         env.LITEASY_RETRIEVAL_SEMANTIC_SCHOLAR_API_KEY,
         "LITEASY_RETRIEVAL_SEMANTIC_SCHOLAR_API_KEY"
       ),
@@ -408,8 +425,8 @@ export function loadCloudConfig(env = process.env) {
     }),
     visualization: Object.freeze({
       dashboardSample: visualizationDashboardSample(env),
-      egressHostnames: parseVisualizationEgressHostnames(env.LITEASY_VISUALIZATION_EGRESS_HOSTNAMES),
-      secrets: parseVisualizationSecrets(env.LITEASY_VISUALIZATION_SECRETS_JSON)
+      egressHostnames: providerMasterKey ? [] : parseVisualizationEgressHostnames(env.LITEASY_VISUALIZATION_EGRESS_HOSTNAMES),
+      secrets: providerMasterKey ? {} : parseVisualizationSecrets(env.LITEASY_VISUALIZATION_SECRETS_JSON)
     })
   });
 }

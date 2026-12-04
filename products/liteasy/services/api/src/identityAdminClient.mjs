@@ -85,11 +85,11 @@ export class IdentityAdminClient {
     return body.access_token;
   }
 
-  async #readDirectory(path, allowMissing = false) {
+  async #readDirectory(path, allowMissing = false, resource = "/v1/accounts") {
     const token = await this.#accessToken("accounts:read");
     let response;
     try {
-      response = await this.fetchImpl(`${this.config.managementUrl}/v1/accounts${path}`, {
+      response = await this.fetchImpl(`${this.config.managementUrl}${resource}${path}`, {
         headers: { authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(12_000)
       });
@@ -115,6 +115,22 @@ export class IdentityAdminClient {
       throw new AccountLifecycleError("identity_management_invalid_response", 503);
     }
     return accounts;
+  }
+
+  async defaultNoticeEmailVerification() {
+    const { requireVerified } = await this.#readDirectory("", false, "/v1/default-notice/eligibility");
+    if (typeof requireVerified !== "boolean") throw new AccountLifecycleError("identity_management_invalid_response", 503);
+    return requireVerified;
+  }
+
+  async defaultNoticeRegistrationEvents({ from, to, first, max }) {
+    const params = new URLSearchParams({ from, to, first, max });
+    const { subjects } = await this.#readDirectory(`?${params}`, false, "/v1/default-notice/events");
+    if (!Array.isArray(subjects) || subjects.length > max || subjects.some((id) =>
+      typeof id !== "string" || !/^[A-Za-z0-9._:-]{1,300}$/.test(id))) {
+      throw new AccountLifecycleError("identity_management_invalid_response", 503);
+    }
+    return subjects;
   }
 
   async getAccount(subjectId) {

@@ -1,3 +1,4 @@
+import { DefaultInboxNotice } from "./defaultInboxNotice.mjs";
 import { randomUUID } from "node:crypto";
 import { adminNoticeView, InboxError, inboxFeedbackView, inboxNoticeView, inboxPage, inboxStartupReminderLimit, inboxStartupReminderView } from "../../../packages/shared/inbox.mjs";
 import { withAccountWriteTransaction } from "./accountDeletionFence.mjs";
@@ -50,8 +51,9 @@ function requireFutureExpiry(expiresAt) {
 }
 
 export class PostgresInboxRepository {
-  constructor(pool) {
+  constructor(pool, identityDirectory) {
     this.pool = pool;
+    this.defaultNotice = new DefaultInboxNotice(pool, identityDirectory);
   }
 
   async summary(subject, startup = false) {
@@ -70,7 +72,7 @@ export class PostgresInboxRepository {
       ) AND NOT EXISTS (
         SELECT 1 FROM inbox_notice_dismissals WHERE notice_id = notice.notice_id AND subject_id = $1
       )
-      ORDER BY notice.published_sequence DESC LIMIT $2
+      ORDER BY (notice.source = 'default_notice') DESC, notice.published_sequence DESC LIMIT $2
     `, [subject, inboxStartupReminderLimit]);
     return { ...result, startupReminders: rows.map(inboxStartupReminderView) };
   }

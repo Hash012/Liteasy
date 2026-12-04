@@ -128,6 +128,18 @@ async function generateImage({ payload: payloadInput, request, route }) {
 }
 
 async function probe({ request, route }) {
+  if (route.operations.includes("image_generation")) {
+    if (route.operations.includes("structured_generation")) {
+      throw new VisualizationProviderError("visualization_provider_request_invalid");
+    }
+    const { bytes } = await generateImage({
+      request, route, payload: { prompt: "A plain blue circle on a white background.", width: 1024, height: 1024 }
+    });
+    if (!bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+      throw new VisualizationProviderError("visualization_provider_response_invalid");
+    }
+    return { authenticated: true, capabilities: ["image_generation", "validation"], reachable: true };
+  }
   if (typeof request !== "function" || !object(route) || typeof route.model !== "string") {
     throw new VisualizationProviderError("visualization_provider_request_invalid");
   }
@@ -148,7 +160,12 @@ async function probe({ request, route }) {
     method: "POST"
   });
   const body = await jsonResponse(response);
-  if (!responseText(body)) throw new VisualizationProviderError("visualization_provider_response_invalid");
+  try {
+    const payload = object(JSON.parse(responseText(body)));
+    if (!payload || Object.keys(payload).length !== 0) throw new Error();
+  } catch {
+    throw new VisualizationProviderError("visualization_provider_response_invalid");
+  }
   return {
     authenticated: true,
     capabilities: ["structured_generation", "validation"],

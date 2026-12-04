@@ -102,10 +102,11 @@ function publicError(error, phase) {
 }
 
 export class ModelProxyService {
-  constructor({ loadPolicy, logger = console, providers, usageRepository }) {
+  constructor({ loadPolicy, logger = console, providers, resolveProvider, usageRepository }) {
     this.loadPolicy = loadPolicy;
     this.logger = logger;
     this.providers = providers;
+    this.resolveProvider = resolveProvider;
     this.usageRepository = usageRepository;
   }
 
@@ -113,7 +114,8 @@ export class ModelProxyService {
     state.phase = "admission";
     const input = generationInput(body);
     const policy = await this.loadPolicy();
-    const provider = Object.hasOwn(this.providers, policy.defaultProvider) ? this.providers[policy.defaultProvider] : null;
+    const provider = this.resolveProvider ? await this.resolveProvider()
+      : Object.hasOwn(this.providers, policy.defaultProvider) ? this.providers[policy.defaultProvider] : null;
     if (!provider?.countInput || !provider.generateMetered || !provider.streamMetered) {
       throw new ModelProxyError("model_provider_unavailable", 503);
     }

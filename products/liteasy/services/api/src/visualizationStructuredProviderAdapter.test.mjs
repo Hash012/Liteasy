@@ -122,4 +122,8 @@ test("probes without paper content and declares only implemented operations", as
     reachable: true
   });
   assert.equal(JSON.stringify(requestBody).includes("paper"), false);
+  await assert.rejects(openAiCompatibleVisualizationAdapter.probe({
+    request: async () => Response.json({ output_text: "This endpoint only returns plain text." }),
+    route
+  }), /visualization_provider_response_invalid/);
 });

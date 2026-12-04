@@ -99,7 +99,10 @@ test("testRoute loads the stored route, checks revision, and records a redacted 
     secretRef: "viz-secret:provider-1", timeoutMs: 30000
   };
   const repository = {
-    async getProviderRoute(routeId) { calls.push(["load", routeId]); return storedRoute; },
+    async getProviderRoute(routeId) {
+      calls.push(["load", routeId]);
+      return { ...storedRoute, updatedAt: "2026-12-04T00:00:00.000Z", updatedBy: "admin-1" };
+    },
     async recordProviderProbe(input) { calls.push(["audit", input]); return { probe: { reachable: true } }; }
   };
   const gateway = {
@@ -114,7 +117,7 @@ test("testRoute loads the stored route, checks revision, and records a redacted 
     providerRequest: { dataClass: "paper", modality: "semantic_graph", routes: [{ endpoint: "https://attacker.invalid" }] }, traceId: "trace-1"
   });
   assert.equal(calls[0][0], "load");
-  assert.equal(calls.find(([kind]) => kind === "probe")[1].route, storedRoute);
+  assert.deepEqual(calls.find(([kind]) => kind === "probe")[1].route, storedRoute);
   assert.equal(calls.find(([kind]) => kind === "probe")[1].routes, undefined);
   assert.equal(calls.find(([kind]) => kind === "audit")[1].paperContent, undefined);
 });

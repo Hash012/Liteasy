@@ -118,6 +118,7 @@ function descriptor({
       skillVersion: "1.0.0"
     },
     modality,
+    strictProviderProposal: ["physics_process", "raster_illustration"].includes(modality),
     proposalSchema: proposalSchema(modality)
   };
 }

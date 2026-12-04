@@ -42,6 +42,47 @@ function jsonBody(result) {
   return JSON.parse(result.body.toString("utf8"));
 }
 
+test("supplier configuration uses the admin client, platform role and fresh MFA", async () => {
+  const instance = runtime();
+  const config = internalConfig();
+  config.identity.adminClientId = "admin-client";
+  instance.identityVerifier.verifyAuthorizationHeader = async (header, audience, clientId) => {
+    assert.equal(audience, "liteasy-admin");
+    assert.equal(clientId, "admin-client");
+    const subject = header.split(" ")[1];
+    return { subject, audience, authenticationMethods: ["mfa"], authTime: Date.now() / 1000 - (subject === "stale" ? 3600 : 0) };
+  };
+  instance.platformAdminRepository.principal = async ({ subject }) => ({
+    subjectId: subject, roles: subject === "reader" ? ["feedback_operator"] : ["platform_admin"]
+  });
+  let written = 0;
+  instance.providerCredentials = {
+    list: async () => ({ available: true, connections: [{ configured: true }] }),
+    mutate: async (action, input, actorId) => {
+      written++;
+      assert.equal(actorId, "current");
+      assert.equal(action, "credential_set");
+      assert.equal(input.apiKey, "sample-retrieval-key");
+      return { saved: true };
+    }
+  };
+  const handler = createCloudRequestHandler(instance, config);
+  const base = "/v1/admin/provider-connections";
+  const input = { action: "credential_set", reference: "retrieval:semantic-scholar", expectedRevision: 0,
+    apiKey: "sample-retrieval-key", reason: "Add retrieval key", idempotencyKey: randomUUID() };
+  const send = async (subject, method, path, body) => {
+    const result = response();
+    await handler(request(method, path, body, "Bearer " + subject), result);
+    return result;
+  };
+  assert.equal((await send("reader", "GET", base)).status, 403);
+  assert.equal((await send("stale", "POST", base + "/mutate", input)).status, 403);
+  assert.equal((await send("current", "POST", base + "/mutate", { ...input, unknown: true })).status, 400);
+  assert.deepEqual(jsonBody(await send("current", "POST", base + "/mutate", input)), { saved: true });
+  assert.equal(written, 1);
+  assert.deepEqual(jsonBody(await send("current", "GET", base)), { available: true, connections: [{ configured: true }] });
+});
+
 test("inbox routes bind desktop subject and separately authorize admin actions with fresh MFA", async () => {
   const instance = runtime();
   const config = internalConfig();

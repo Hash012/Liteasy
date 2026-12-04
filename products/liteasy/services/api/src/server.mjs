@@ -26,9 +26,11 @@ import { PlatformAdminError } from "./platformAdminRepository.mjs";
 import { startCloudRuntime } from "./runtime.mjs";
 import { VisualizationServiceError } from "./visualizationService.mjs";
 import { handleVisualizationRequest } from "./visualizationRoutes.mjs";
+import { handleProviderAdministration } from "./providerAdminRoutes.mjs";
 import { handleDeviceControl } from "../../../packages/device-control/src/routes.mjs";
 import { DeviceControlError } from "../../../packages/device-control/src/service.mjs";
 import { MarketingWaitlistError } from "./marketingWaitlist.mjs";
+import { startDefaultNoticeDelivery } from "./defaultInboxNotice.mjs";
 import { handleInbox, InboxError, inboxMaximumJsonBytes } from "../../../packages/shared/inbox.mjs";
 
 function sendJson(response, status, body) {
@@ -416,9 +418,10 @@ export function createCloudRequestHandler(runtime, config) {
         return;
       }
       if (request.method === "GET" && url.pathname === "/readyz") {
+        const managedModelStatus = runtime.providerCredentials ? { modelProxy: await runtime.providerStatus() } : {};
         sendJson(response, 200, {
-          deployment: publicCloudConfig(config),
-          readiness: runtime.readiness,
+          deployment: { ...publicCloudConfig(config), ...managedModelStatus },
+          readiness: { ...runtime.readiness, ...managedModelStatus },
           status: "ready"
         });
         return;
@@ -758,6 +761,8 @@ export function createCloudRequestHandler(runtime, config) {
         sendJson(response, 200, await runtime.platformAdminRepository[adminLibraryRead](principal, input, runtime.libraryRepository));
         return;
       }
+
+      if (await handleProviderAdministration({ config, request, response, runtime, url, readJsonBody, sendJson, traceId })) return;
 
       const adminMutationRoutes = new Map([
         ["/v1/admin/roles/grant", "grantRole"],
@@ -1299,9 +1304,12 @@ export async function startCloudServer(config = loadCloudConfig(), dependencies 
     await runtime.close();
     throw error;
   }
+  const stopDefaultNotice = runtime.inboxRepository.defaultNotice
+    ? startDefaultNoticeDelivery(runtime.inboxRepository.defaultNotice) : undefined;
   return {
     close: async () => {
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await stopDefaultNotice?.();
       await runtime.close();
     },
     runtime,

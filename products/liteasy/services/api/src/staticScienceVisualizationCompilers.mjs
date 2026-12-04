@@ -227,6 +227,7 @@ function descriptor({
       skillVersion: "1.0.0"
     },
     modality,
+    strictProviderProposal: modality === "semantic_graph",
     proposalSchema: proposalSchema(modality)
   };
 }

@@ -219,6 +219,7 @@ async function fetchJson(url, input) {
 }
 
 export function createExternalRetrievalConnectors(config, { fetchImpl = fetch } = {}) {
+  const resolveSemanticScholarKey = config.resolveSemanticScholarKey ?? (() => config.semanticScholarApiKey);
   const commonHeaders = {
     Accept: "application/json",
     "User-Agent": `Liteasy/0.1 (mailto:${config.contactEmail})`
@@ -262,9 +263,8 @@ export function createExternalRetrievalConnectors(config, { fetchImpl = fetch } 
       url.searchParams.set("fields", "paperId,title,abstract,authors,year,url,externalIds,openAccessPdf,citationCount");
       url.searchParams.set("limit", String(input.limit));
       url.searchParams.set("query", input.query);
-      const headers = config.semanticScholarApiKey
-        ? { "x-api-key": config.semanticScholarApiKey }
-        : {};
+      const apiKey = await resolveSemanticScholarKey();
+      const headers = apiKey ? { "x-api-key": apiKey } : {};
       const payload = await request(url, headers, input.signal);
       return (Array.isArray(payload?.data) ? payload.data : [])
         .map((item, rank) => semanticScholarSource(item, input.query, rank)).filter(Boolean);
@@ -318,10 +318,11 @@ export function createExternalRetrievalConnectors(config, { fetchImpl = fetch } 
             .map((value) => doiKey(value)).filter(Boolean).sort()[0];
           return doi ? [`DOI:${doi}`] : [];
         }))].sort();
+        const apiKey = await resolveSemanticScholarKey();
+        const headers = apiKey ? { "x-api-key": apiKey } : {};
         return (await Promise.all(candidates.map(async (candidate) => {
           const url = new URL(`${source.baseUrl.replace(/\/search$/, "")}/${encodeURIComponent(candidate)}`);
           url.searchParams.set("fields", "paperId,externalIds,references.paperId,citations.paperId");
-          const headers = config.semanticScholarApiKey ? { "x-api-key": config.semanticScholarApiKey } : {};
           return normalizeGraphRecord("semantic_scholar", await request(url, headers, input.signal));
         }))).filter(Boolean);
       }

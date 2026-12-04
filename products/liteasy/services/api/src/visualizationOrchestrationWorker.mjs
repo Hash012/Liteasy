@@ -155,14 +155,12 @@ export class VisualizationOrchestrationWorker {
     const reservationIds = [generation.reservation.reservationId];
     let submissionStarted = false;
     try {
-      const proposal = modality === "raster_illustration"
-        ? this.compilerRegistry.prepareProposal({
-            modality,
-            nodeId: source.nodeId,
-            proposal: generation.result.text,
-            source
-          })
-        : generation.result.text;
+      const proposalInput = { modality, nodeId: source.nodeId, proposal: generation.result.text, source };
+      const proposal = this.compilerRegistry.prepareProviderProposal
+        ? this.compilerRegistry.prepareProviderProposal(proposalInput)
+        : modality === "raster_illustration"
+          ? this.compilerRegistry.prepareProposal(proposalInput)
+          : generation.result.text;
       let primaryGeneration = generation;
       let rasterAsset;
       if (modality === "raster_illustration") {
