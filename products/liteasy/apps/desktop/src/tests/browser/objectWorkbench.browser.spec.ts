@@ -58,6 +58,9 @@ test("offline board persists references, relations, keyboard movement and contex
   });
   await page.reload();
   await expect(page.locator("section.object-workbench")).toBeVisible();
+  await page.getByRole("button", { name: "切换或新建白板", exact: true }).click();
+  await page.getByRole("combobox", { name: "选择白板", exact: true }).click();
+  await page.getByRole("option", { name: "方法与证据", exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(page.locator(".object-board-edges text")).toHaveText("引用");
   await cards.first().click({ button: "right" });
