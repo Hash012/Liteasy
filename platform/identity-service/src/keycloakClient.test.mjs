@@ -87,3 +87,23 @@ test("queries Keycloak email pagination and returns only directory attributes", 
     first: "5", max: "25", briefRepresentation: "false", email: "reader@example.test", exact: "true"
   });
 });
+
+test("reads registration and email verification events using bounded Keycloak pagination", async () => {
+  const calls = [];
+  const client = new KeycloakClient(config, { fetchImpl: mockFetch([
+    Response.json({ access_token: "admin-token" }),
+    Response.json([{ type: "REGISTER", userId: "member-a" }, { type: "VERIFY_EMAIL", userId: "member-a" }]),
+    Response.json({ access_token: "admin-token" }),
+    Response.json({ verifyEmail: true })
+  ], calls) });
+  assert.deepEqual(await client.defaultNoticeRegistrationEvents({ from: 1000, to: 2000, first: 10, max: 50 }),
+    ["member-a", "member-a"]);
+  const url = new URL(calls[1].url);
+  assert.equal(url.pathname, "/admin/realms/liteasy/events");
+  assert.deepEqual(url.searchParams.getAll("type"), ["REGISTER", "VERIFY_EMAIL"]);
+  assert.equal(url.searchParams.get("dateFrom"), "1000");
+  assert.equal(url.searchParams.get("dateTo"), "2000");
+  assert.equal(url.searchParams.get("first"), "10");
+  assert.equal(url.searchParams.get("max"), "50");
+  assert.equal(await client.defaultNoticeEmailVerification(), true);
+});

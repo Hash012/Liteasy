@@ -107,6 +107,27 @@ export class KeycloakClient {
     return users.map(directoryAccount);
   }
 
+  async defaultNoticeRegistrationEvents({ from, to, first, max }) {
+    const token = await this.#adminToken();
+    const params = new URLSearchParams({ dateFrom: String(from), dateTo: String(to), first: String(first), max: String(max) });
+    params.append("type", "REGISTER");
+    params.append("type", "VERIFY_EMAIL");
+    const rows = await json(await this.#request(`/events?${params}`, { token }), "keycloak_admin_invalid_response");
+    if (!Array.isArray(rows) || rows.length > max || rows.some((row) =>
+      !["REGISTER", "VERIFY_EMAIL"].includes(row?.type) || row.error ||
+      typeof row.userId !== "string" || !/^[A-Za-z0-9._:-]{1,300}$/.test(row.userId))) {
+      throw new IdentityManagementError("keycloak_admin_invalid_response");
+    }
+    return rows.map((row) => row.userId);
+  }
+
+  async defaultNoticeEmailVerification() {
+    const token = await this.#adminToken();
+    const realm = await json(await this.#request("", { token }), "keycloak_admin_invalid_response");
+    if (typeof realm.verifyEmail !== "boolean") throw new IdentityManagementError("keycloak_admin_invalid_response");
+    return realm.verifyEmail;
+  }
+
   async getAccount(subjectId) {
     const token = await this.#adminToken();
     const result = await this.#request(`/users/${encodeURIComponent(subjectId)}`, { expected: [200, 404], token });

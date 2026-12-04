@@ -2,6 +2,9 @@
   "realm": "liteasy",
   "enabled": true,
   "displayName": "Liteasy staging",
+  "eventsEnabled": true,
+  "eventsExpiration": 604800,
+  "enabledEventTypes": ["REGISTER", "VERIFY_EMAIL"],
   "registrationAllowed": true,
   "registrationEmailAsUsername": true,
   "loginWithEmailAllowed": true,
@@ -337,7 +340,7 @@
       "enabled": true,
       "serviceAccountClientId": "liteasy-keycloak-admin",
       "clientRoles": {
-        "realm-management": ["manage-users", "query-users", "view-users"]
+        "realm-management": ["manage-users", "query-users", "view-users", "view-events", "view-realm"]
       }
     }
   ]

@@ -48,6 +48,21 @@ export function createIdentityManagementHandler(config, keycloak, dependencies =
         send(response, 200, { dependencies: { keycloakAdminApi: true }, status: "ready" });
         return;
       }
+      if (request.method === "GET" && url.pathname === "/v1/default-notice/eligibility") {
+        await authorize(request.headers.authorization, config.authorization, dependencies.fetchImpl, ["accounts:read"]);
+        send(response, 200, { requireVerified: await keycloak.defaultNoticeEmailVerification() });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/v1/default-notice/events") {
+        await authorize(request.headers.authorization, config.authorization, dependencies.fetchImpl, ["accounts:read"]);
+        const params = Object.fromEntries(["from", "to", "first", "max"].map((name) => [name, Number(url.searchParams.get(name) ?? NaN)]));
+        if (!Object.values(params).every(Number.isSafeInteger) || params.from < 0 || params.to < params.from ||
+            params.first < 0 || params.max < 1 || params.max > 100) {
+          throw new IdentityManagementError("account_event_query_invalid", 400);
+        }
+        send(response, 200, { subjects: await keycloak.defaultNoticeRegistrationEvents(params) });
+        return;
+      }
       const accountMatch = /^\/v1\/accounts\/((?:[A-Za-z0-9._:-]|%3A){1,300})$/i.exec(url.pathname);
       if (request.method === "GET" && (url.pathname === "/v1/accounts" || accountMatch)) {
         await authorize(request.headers.authorization, config.authorization, dependencies.fetchImpl, ["accounts:read"]);

@@ -245,7 +245,7 @@ if [[ ! "$service_account_id" =~ $uuid_pattern || ! "$realm_management_id" =~ $u
 fi
 echo "Keycloak service-account role targets resolved."
 
-for role in manage-users query-users view-users; do
+for role in manage-users query-users view-users view-events view-realm; do
   "$kcadm" add-roles \
     --config "$config_file" \
     -r liteasy \
