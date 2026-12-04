@@ -49,6 +49,8 @@ test("loads identity, policy, retrieval, audit, and forum data into task views",
       authentication: { fresh: true, methods: ["pwd", "mfa"] },
       principal: { grants: [], roles: ["platform_admin"], subjectId: "admin-1" }
     })),
+    providerConfiguration: vi.fn(async () => ({ available: false, connections: [], chatModels: [], retrieval: { configured: false, revision: 0 } })),
+    listVisualizationProviderRoutes: vi.fn(async () => ({ routes: [] })),
     modelPolicy: vi.fn(async () => ({
       cloudProxyEndpoint: "https://models.liteasy.example",
       defaultProvider: "openai",
@@ -83,9 +85,10 @@ test("loads identity, policy, retrieval, audit, and forum data into task views",
   expect(api.audit).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "组织治理" }));
   expect(await screen.findByText("Research Team")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "模型与检索" }));
+  fireEvent.click(screen.getByRole("button", { name: "AI 服务商与模型" }));
   expect(await screen.findByDisplayValue("https://models.liteasy.example")).toBeInTheDocument();
-  expect(screen.getByText("Public Search")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "文献检索" }));
+  expect(await screen.findByText("Public Search")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "审计" }));
   expect(await screen.findByText("model_policy_updated")).toBeInTheDocument();
   expect(screen.getByText("trace-1")).toBeInTheDocument();
@@ -228,7 +231,7 @@ test("retrieval picker values preserve the existing named form payload", async (
   api.saveRetrievalSource = vi.fn(async (input) => ({ source: { ...input, sourceId: "new-source", revision: 1, updatedAt: "2026-10-13", updatedBy: "admin" } }));
   const user = userEvent.setup(); renderStatusWorkspace(api);
   await waitFor(() => expect(api.identity).toHaveBeenCalled());
-  await user.click(screen.getByRole("button", { name: "模型与检索" }));
+  await user.click(screen.getByRole("button", { name: "文献检索" }));
   const form = screen.getByRole("combobox", { name: "连接器" }).closest("form")!;
   await user.type(within(form).getByRole("textbox", { name: /^名称/ }), "Synthetic source");
   await user.type(within(form).getByRole("textbox", { name: /原因/ }), "Approved synthetic source");

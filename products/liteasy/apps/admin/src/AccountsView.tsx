@@ -2,7 +2,7 @@ import { AdminPageActions } from "./AdminPage";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle,
-  Dropdown, Field, Input, Link, Option, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Textarea
+  Dropdown, Field, Input, Link, Option, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow
 } from "@fluentui/react-components";
 import { accountLabel, accountStatusLabels } from "./AccountPicker";
 import { AdminApiError, type AdminApiClient } from "./api";
@@ -226,7 +226,7 @@ function AccountDetails({ api, subjectId, actor, restored, onRefresh, onReauthen
               {draft.change.kind === "status" && draft.change.status === "disabled" && <p>禁用会阻止用户登录并撤销现有会话。</p>}
               {draft.change.kind === "status" && draft.change.status === "deleted" && <p>此操作会撤销会话并清理 Liteasy 与 Intuecho 的账号数据。</p>}
               <Field label="变更原因" required hint="文本规范化并去除首尾空格后须为 8–1,000 个字符。">
-                <Textarea autoFocus value={draft.reason} disabled={busy} required
+                <Input autoFocus value={draft.reason} disabled={busy} required
                   onChange={(_, data) => {
                     setDraft({ ...draft, reason: data.value, idempotencyKey: crypto.randomUUID() });
                     setError("");

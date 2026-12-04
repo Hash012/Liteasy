@@ -22,16 +22,13 @@ import {
 import {
   ArrowSyncRegular,
   DataUsageSettingsRegular,
-  SaveRegular,
-  SendRegular
+  SaveRegular
 } from "@fluentui/react-icons";
 import { AdminApiError, type AdminApiClient } from "./api";
 import type {
   AdminPrincipal,
   VisualizationEntitlement,
   VisualizationModality,
-  VisualizationProviderRoute,
-  VisualizationProviderRouteMutation,
   VisualizationQuotaPolicy,
   VisualizationUsageRow,
   VisualizationAuditRow
@@ -56,48 +53,14 @@ function integer(value: string, fallback = 0) {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
-function emptyRoute(): VisualizationProviderRouteMutation {
-  return {
-    circuitFailures: 0,
-    circuitOpenUntil: null,
-    circuitState: "closed",
-    dataClasses: ["paper"],
-    enabled: false,
-    endpoint: "https://",
-    maxConcurrency: 1,
-    modalities: ["semantic_graph"],
-    model: "",
-    operations: ["structured_generation", "validation"],
-    priority: 100,
-    providerId: "",
-    region: "global",
-    revision: 1,
-    routeId: "",
-    secretRef: "viz-secret:",
-    timeoutMs: 30000,
-  };
-}
-
-function routeMutation(route: VisualizationProviderRoute, enabled = route.enabled): VisualizationProviderRouteMutation {
-  const {
-    updatedAt: _updatedAt,
-    updatedBy: _updatedBy,
-    ...mutation
-  } = route;
-  return { ...mutation, enabled };
-}
-
 export function VisualizationGovernanceView({ api, principal }: {
   api: AdminApiClient;
   principal: (AdminPrincipal & { authenticationFresh?: boolean }) | null;
 }) {
-  const [routes, setRoutes] = useState<VisualizationProviderRoute[]>([]);
   const [policies, setPolicies] = useState<VisualizationQuotaPolicy[]>([]);
   const [usage, setUsage] = useState<VisualizationUsageRow[]>([]);
   const [audit, setAudit] = useState<VisualizationAuditRow[]>([]);
   const labels = useAccountLabels(api, [...policies.map((policy) => policy.subjectId), ...usage.map((row) => row.subjectId)]);
-  const [routeDraft, setRouteDraft] = useState<VisualizationProviderRouteMutation | null>(null);
-  const [routeExpectedRevision, setRouteExpectedRevision] = useState(0);
   const [subjectIdAccount, setSubjectIdAccount] = useState<DirectoryAccount>();
   const subjectId = subjectIdAccount?.subjectId ?? "";
   const [entitlement, setEntitlement] = useState<VisualizationEntitlement | null>(null);
@@ -124,8 +87,7 @@ export function VisualizationGovernanceView({ api, principal }: {
     setLoading(true);
     setNotice(null);
     try {
-      const [routeResult, policyResult, usageResult, auditResult] = await Promise.all([
-        api.listVisualizationProviderRoutes(),
+      const [policyResult, usageResult, auditResult] = await Promise.all([
         api.listVisualizationQuotaPolicies({ limit: 200 }),
         api.listVisualizationUsage({ limit: 50, ...(usageSubjectFilter.trim() ? { subjectId: usageSubjectFilter.trim() } : {}) }),
         api.listVisualizationAudit({
@@ -136,7 +98,6 @@ export function VisualizationGovernanceView({ api, principal }: {
           ...(auditToFilter ? { to: auditToFilter } : {})
         })
       ]);
-      setRoutes(routeResult.routes);
       setPolicies(policyResult.policies);
       setUsage(usageResult.rows);
       setAudit(auditResult.rows);
@@ -148,43 +109,6 @@ export function VisualizationGovernanceView({ api, principal }: {
   }
 
   useEffect(() => { void load(); }, [authorized, api]);
-
-  async function toggleRoute(route: VisualizationProviderRoute, enabled: boolean) {
-    if (!mutationAuthorized) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      const result = await api.saveVisualizationProviderRoute({
-        expectedRevision: route.revision,
-        reason: "管理员控制面板更新路由状态",
-        route: routeMutation(route, enabled)
-      });
-      setRoutes((current) => current.map((item) => item.routeId === result.route.routeId ? result.route : item));
-      setNotice({ intent: "success", message: "Provider 路由状态已保存。" });
-    } catch (error) {
-      setNotice({ intent: "error", message: errorMessage(error) });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function testRoute(route: VisualizationProviderRoute) {
-    if (!mutationAuthorized) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      await api.testVisualizationProviderRoute({
-        expectedRevision: route.revision,
-        routeId: route.routeId,
-        reason: "管理员路由连通性测试"
-      });
-      setNotice({ intent: "success", message: "Provider 路由测试完成。" });
-    } catch (error) {
-      setNotice({ intent: "error", message: errorMessage(error) });
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function queryEntitlement(event: FormEvent) {
     event.preventDefault();
@@ -219,43 +143,6 @@ export function VisualizationGovernanceView({ api, principal }: {
       });
       setEntitlement(result.entitlement);
       setNotice({ intent: "success", message: "可视化授权已保存。" });
-    } catch (error) {
-      setNotice({ intent: "error", message: errorMessage(error) });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function saveRoute(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!routeDraft || !mutationAuthorized) return;
-    setBusy(true);
-    try {
-      const data = new FormData(event.currentTarget);
-      const route: VisualizationProviderRouteMutation = {
-        ...routeDraft,
-        endpoint: String(data.get("endpoint") || routeDraft.endpoint).trim(),
-        model: String(data.get("model") || routeDraft.model).trim(),
-        providerId: String(data.get("providerId") || routeDraft.providerId).trim(),
-        routeId: String(data.get("routeId") || routeDraft.routeId).trim(),
-        secretRef: String(data.get("secretRef") || routeDraft.secretRef).trim(),
-        maxConcurrency: integer(String(data.get("maxConcurrency")), routeDraft.maxConcurrency),
-        timeoutMs: integer(String(data.get("timeoutMs")), routeDraft.timeoutMs),
-        operations: String(data.get("operations") || routeDraft.operations.join(",")).split(",").map((value) => value.trim()).filter(Boolean) as VisualizationProviderRouteMutation["operations"],
-        modalities: String(data.get("modalities") || routeDraft.modalities.join(",")).split(",").map((value) => value.trim()).filter(Boolean) as VisualizationModality[],
-        dataClasses: String(data.get("dataClasses") || routeDraft.dataClasses.join(",")).split(",").map((value) => value.trim()).filter(Boolean),
-        priority: integer(String(data.get("priority")), routeDraft.priority),
-        region: String(data.get("region") || routeDraft.region).trim()
-      };
-      const result = await api.saveVisualizationProviderRoute({
-        expectedRevision: routeExpectedRevision,
-        reason: String(data.get("reason") || "管理员控制面板更新"),
-        route
-      });
-      setRoutes((current) => [...current.filter((item) => item.routeId !== result.route.routeId), result.route]);
-      setRouteDraft(null);
-      setRouteExpectedRevision(0);
-      setNotice({ intent: "success", message: "Provider 路由已保存。" });
     } catch (error) {
       setNotice({ intent: "error", message: errorMessage(error) });
     } finally {
@@ -322,45 +209,20 @@ export function VisualizationGovernanceView({ api, principal }: {
   }
 
   if (!authorized) {
-    return <div className="admin-empty" role="status">需要平台管理员角色。可视化治理不可用。</div>;
+    return <div className="admin-empty" role="status">需要平台管理员角色。可视化管理不可用。</div>;
   }
 
   return (
     <div className="admin-view visualization-governance">
       <div className="admin-control-heading">
         <DataUsageSettingsRegular aria-hidden />
-        <Tooltip content="刷新可视化治理数据" relationship="label">
-          <Button aria-label="刷新可视化治理" disabled={loading || busy} icon={<ArrowSyncRegular />} onClick={() => void load()} />
+        <Tooltip content="刷新可视化管理数据" relationship="label">
+          <Button aria-label="刷新可视化管理" disabled={loading || busy} icon={<ArrowSyncRegular />} onClick={() => void load()} />
         </Tooltip>
       </div>
       {notice ? <div className={`admin-notice admin-notice-${notice.intent}`} role="status">{notice.message}</div> : null}
       {loading ? <div className="admin-progress"><Spinner label="正在加载" /></div> : null}
       {!loading ? <>
-        <section className="admin-section">
-          <h2>Provider 路由</h2>
-          <div className="admin-table-wrap"><Table size="small"><TableHeader><TableRow>
-            <TableHeaderCell>路由</TableHeaderCell><TableHeaderCell>Provider</TableHeaderCell><TableHeaderCell>状态</TableHeaderCell><TableHeaderCell>修订</TableHeaderCell><TableHeaderCell>操作</TableHeaderCell>
-          </TableRow></TableHeader><TableBody>
-            {routes.map((route) => <TableRow key={route.routeId}>
-              <TableCell>{route.routeId}<br /><small>{route.region}</small></TableCell><TableCell>{route.providerId}</TableCell>
-              <TableCell><Switch aria-label={`${route.routeId} 路由状态`} checked={route.enabled} disabled={busy || !mutationAuthorized} label={route.enabled ? "启用" : "停用"} onChange={(_, data) => void toggleRoute(route, data.checked)} /></TableCell>
-              <TableCell>{route.revision}</TableCell><TableCell><div className="admin-row-actions"><Button appearance="subtle" disabled={busy || !mutationAuthorized} onClick={() => { setRouteDraft(routeMutation(route)); setRouteExpectedRevision(route.revision); }}>编辑</Button><Tooltip content="测试 Provider 路由" relationship="label"><Button aria-label={`测试 ${route.routeId}`} disabled={busy || !mutationAuthorized} icon={<SendRegular />} onClick={() => void testRoute(route)} /></Tooltip></div></TableCell>
-            </TableRow>)}
-          </TableBody></Table></div>
-          <Button appearance="secondary" disabled={!mutationAuthorized} onClick={() => { setRouteDraft(emptyRoute()); setRouteExpectedRevision(0); }}>新增路由</Button>
-        </section>
-
-        {routeDraft ? <section className="admin-section visualization-advanced"><h2>高级管理员 Provider 配置</h2><form className="admin-form admin-form-horizontal visualization-editor" onSubmit={saveRoute}>
-          <Field label="路由 ID" required><Input aria-label="路由 ID" name="routeId" defaultValue={routeDraft.routeId} required /></Field><Field label="Provider ID" required><Input aria-label="Provider ID" name="providerId" defaultValue={routeDraft.providerId} required /></Field>
-          <Field label="Endpoint" required><Input aria-label="Endpoint" name="endpoint" defaultValue={routeDraft.endpoint} required /></Field><Field label="Model" required><Input aria-label="Model" name="model" defaultValue={routeDraft.model} required /></Field>
-          <Field label="Secret Ref" required><Input aria-label="Secret Ref" name="secretRef" defaultValue={routeDraft.secretRef} required /></Field><Field label="最大并发" required><Input aria-label="最大并发" name="maxConcurrency" defaultValue={String(routeDraft.maxConcurrency)} min={1} type="number" /></Field>
-          <Field label="超时（毫秒）" required><Input aria-label="超时（毫秒）" name="timeoutMs" defaultValue={String(routeDraft.timeoutMs)} min={100} type="number" /></Field><Field label="优先级"><Input aria-label="优先级" name="priority" defaultValue={String(routeDraft.priority)} min={0} type="number" /></Field>
-          <Field label="区域" required><Input aria-label="区域" name="region" defaultValue={routeDraft.region} required /></Field><Field label="操作（逗号分隔）" required><Input aria-label="操作（逗号分隔）" name="operations" defaultValue={routeDraft.operations.join(",")} required /></Field>
-          <Field label="模态（逗号分隔）" required><Input aria-label="模态（逗号分隔）" name="modalities" defaultValue={routeDraft.modalities.join(",")} required /></Field><Field label="数据类别（逗号分隔）" required><Input aria-label="数据类别（逗号分隔）" name="dataClasses" defaultValue={routeDraft.dataClasses.join(",")} required /></Field>
-          <Field label="原因"><Input aria-label="原因" name="reason" defaultValue="管理员控制面板更新" /></Field>
-          <div className="admin-form-actions"><Button appearance="primary" disabled={busy || !mutationAuthorized} icon={<SaveRegular />} type="submit">保存</Button><Button appearance="subtle" onClick={() => { setRouteDraft(null); setRouteExpectedRevision(0); }} type="button">取消</Button></div>
-        </form></section> : null}
-
         <section className="admin-section"><h2>用户授权</h2><form className="admin-filter" onSubmit={queryEntitlement}><AccountPicker label="搜索授权用户" api={api} selected={subjectIdAccount} disabled={busy}
           onSelect={(account) => { setSubjectIdAccount(account); setEntitlement(null); setEntitlementSubject(null); }}
           onClear={() => { setSubjectIdAccount(undefined); setEntitlement(null); setEntitlementSubject(null); }} />

@@ -1,3 +1,4 @@
+import type { DefaultInboxNoticeChange, DefaultInboxNoticeConfiguration } from "./types";
 import type {
   AccountIdentity, AdminPageResult, AuditQuery, ForumQuery, ForumAudit,
   AiErrorDetails,
@@ -21,6 +22,8 @@ import type {
   InboxPage,
   ModelPolicy,
   PlatformRole,
+  ProviderConfiguration,
+  ProviderMutation,
   RetrievalSource,
   StorageQuota,
   LibraryScope,
@@ -110,6 +113,12 @@ export function createAdminApiClient({
   }
 
   return {
+    providerConfiguration(signal?: AbortSignal) {
+      return cloudGet<ProviderConfiguration>("/v1/admin/provider-connections", signal);
+    },
+    mutateProvider(input: ProviderMutation & { reason: string; idempotencyKey: string }) {
+      return cloudPost<{ saved?: true; passed?: boolean }>("/v1/admin/provider-connections/mutate", input);
+    },
     aiErrorSummary(input: AiErrorQuery, signal: AbortSignal) {
       return cloudPost<AiErrorSummary>("/v1/admin/diagnostics/ai/query", { ...input, view: "summary" }, signal);
     },
@@ -222,6 +231,12 @@ export function createAdminApiClient({
     },
     identity() {
       return cloudGet<AdminIdentity>("/v1/admin/me");
+    },
+    defaultInboxNotice(signal?: AbortSignal) {
+      return cloudGet<DefaultInboxNoticeConfiguration>("/v1/admin/inbox/default-notice", signal);
+    },
+    changeDefaultInboxNotice(input: DefaultInboxNoticeChange) {
+      return cloudPost<DefaultInboxNoticeConfiguration>("/v1/admin/inbox/default-notice", input);
     },
     inboxNotices(after: string | null, signal: AbortSignal) {
       return cloudGet<InboxPage<AdminInboxNotice>>(`/v1/admin/inbox/notices${after ? `?after=${encodeURIComponent(after)}` : ""}`, signal);
@@ -452,15 +467,20 @@ export function createAdminApiClient({
         { ...input, idempotencyKey: idempotencyKey("set-visualization-quota-policy") }
       );
     },
-    testVisualizationProviderRoute(input: {
+    async testVisualizationProviderRoute(input: {
       expectedRevision: number;
       routeId: string;
       reason: string;
     }) {
-      return cloudPost<Record<string, unknown>>("/v1/admin/visualization/providers/test", {
+      const result = await cloudPost<{
+        error?: { code: string; status: number };
+        probe?: { checks?: { modality: string; version: number; passed: boolean; code?: string }[] };
+      }>("/v1/admin/visualization/providers/test", {
         ...input,
         idempotencyKey: idempotencyKey("test-visualization-provider")
       });
+      if (result.error) throw new AdminApiError(result.error.status, { code: result.error.code });
+      return result;
     }
   };
 }

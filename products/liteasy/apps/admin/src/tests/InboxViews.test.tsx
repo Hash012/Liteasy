@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { expect, test, vi } from "vitest";
 import type { AdminApiClient } from "../api";
 import { InboxFeedbackView, InboxNoticesView } from "../InboxViews";
-import type { AdminInboxNotice, InboxNoticeDraft } from "../types";
+import type { DefaultInboxNoticeChange, DefaultInboxNoticeConfiguration, AdminInboxNotice, InboxNoticeDraft } from "../types";
 
 test("saves a custom tag and multiple recipients and confirms publish separately", async () => {
   let saved: AdminInboxNotice | undefined;
@@ -19,6 +19,7 @@ test("saves a custom tag and multiple recipients and confirms publish separately
     next: null
   }));
   const api = {
+    defaultInboxNotice: async () => ({ active: null, draft: null, revision: 0 }),
     notificationRecipients, inboxNotices: vi.fn(async () => ({ items: saved ? [saved] : [], next: null })), saveInboxDraft, changeInboxNotice
   } as unknown as AdminApiClient;
   render(<InboxNoticesView api={api} onReauthenticate={vi.fn()} />);
@@ -88,4 +89,34 @@ test("processes user feedback with an internal note and switches status filters"
   expect(resolveInboxFeedback).toHaveBeenCalledWith({ id: item.id, note: "已确认" });
   fireEvent.click(screen.getByRole("tab", { name: "已处理" }));
   await waitFor(() => expect(inboxFeedback).toHaveBeenLastCalledWith("resolved", null, expect.any(AbortSignal)));
+});
+
+test("saves a default notice draft and confirms the first delivery separately", async () => {
+  const saved: DefaultInboxNoticeConfiguration = {
+    active: null, draft: null, revision: 0, delivered: 0, scannedAt: null, scanResult: null, scanQueued: false
+  };
+  const changeDefaultInboxNotice = vi.fn(async (change: DefaultInboxNoticeChange) => {
+    if (change.action === "draft") return { ...saved, revision: 1, draft: change.draft };
+    return { ...saved, revision: 2, scanQueued: true,
+      active: { title: "欢迎", tag: "入门", body: "欢迎加入 Liteasy", id: "new", publishedAt: "2026-12-04T00:00:00Z" } };
+  });
+  const api = {
+    defaultInboxNotice: async () => saved, changeDefaultInboxNotice,
+    inboxNotices: async () => ({ items: [], next: null })
+  } as unknown as AdminApiClient;
+
+  render(<InboxNoticesView api={api} onReauthenticate={vi.fn()} />);
+  const settings = within(screen.getByRole("region", { name: "默认通知管理" }));
+  fireEvent.click(await settings.findByRole("button", { name: "编辑草稿" }));
+  fireEvent.change(settings.getByRole("textbox", { name: /默认通知标题/ }), { target: { value: "欢迎" } });
+  fireEvent.change(settings.getByRole("textbox", { name: /默认通知标签/ }), { target: { value: "入门" } });
+  fireEvent.change(settings.getByRole("textbox", { name: /默认通知正文/ }), { target: { value: "欢迎加入 Liteasy" } });
+  fireEvent.click(settings.getByRole("button", { name: "保存默认通知草稿" }));
+  fireEvent.click(await settings.findByRole("button", { name: "预览草稿" }));
+  const preview = within(screen.getByRole("dialog", { name: "确认默认通知生效" }));
+  expect(preview.getByText("将向所有已完成注册的账号发送一次。")).toBeVisible();
+  expect(changeDefaultInboxNotice).toHaveBeenCalledTimes(1);
+  fireEvent.click(preview.getByRole("button", { name: "确认生效" }));
+  expect(await settings.findByText("默认通知已生效。")).toBeVisible();
+  expect(changeDefaultInboxNotice).toHaveBeenLastCalledWith({ action: "publish", expectedRevision: 1 });
 });

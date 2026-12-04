@@ -1,7 +1,7 @@
 import { AdminPageActions } from "./AdminPage";
 import { AccountLabel } from "./AccountLabel";
 import { useEffect, useState } from "react";
-import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Option, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Textarea } from "@fluentui/react-components";
+import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Option, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@fluentui/react-components";
 import { accountLabel, AccountPicker } from "./AccountPicker";
 import type { AdminApiClient } from "./api";
 import { LibraryTargetPicker } from "./LibraryTargetPicker";
@@ -202,7 +202,7 @@ function CreateGrant({ api, onReauthenticate, onBack, onCreated }: Omit<Props, "
           <Input inputMode="numeric" maxLength={2} value={minutes} disabled={busy} onChange={(_, data) => setMinutes(data.value)} />
         </Field>
         <Field label="授权原因" required hint="规范化并去除首尾空格后须为 12–1,000 个字符。">
-          <Textarea value={reason} maxLength={1000} disabled={busy} onChange={(_, data) => setReason(data.value)} />
+          <Input value={reason} maxLength={1000} disabled={busy} onChange={(_, data) => setReason(data.value)} />
         </Field>
         <Button appearance="primary" disabled={busy || !grantee || !validReason || !validDuration}
           onClick={() => { setError(undefined); setKey(crypto.randomUUID()); }}>核对授权</Button>
@@ -334,7 +334,7 @@ function GrantDetail({ api, actor, grant, onReauthenticate, onBack, onRevoked }:
           <p>{grant.granteeEmail ?? grant.granteeSubject} · {grant.documentName ?? grant.documentId}</p>
           <p>撤销后无法发起新的下载。已保存到本地的文件无法收回。</p>
           <Field label="撤销原因" required hint="规范化并去除首尾空格后须为 8–1,000 个字符。">
-            <Textarea value={reason} maxLength={1000} disabled={busy} onChange={(_, data) => setReason(data.value)} />
+            <Input value={reason} maxLength={1000} disabled={busy} onChange={(_, data) => setReason(data.value)} />
           </Field>
           {errorNotice}
         </DialogContent>

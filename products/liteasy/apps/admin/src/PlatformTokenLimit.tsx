@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Textarea } from "@fluentui/react-components";
+import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input } from "@fluentui/react-components";
 import { AdminApiError, type AdminApiClient } from "./api";
 import { normalizedReason, requiresAuthentication } from "./libraryAdmin";
 import type { CloudModelUsageToday } from "./types";
@@ -70,7 +70,7 @@ export function PlatformTokenLimit({ api, today, onRefresh, onSaved, onReauthent
             {validLimit && limit < today.totalTokens + today.reservedTokens &&
               <p>新上限低于今日已用和预留总量，新的请求可能被拒绝。已接收的请求会继续结算。</p>}
             <Field label="平台额度调整原因" required hint="规范化并去除首尾空格后须为 8–1,000 个字符。">
-              <Textarea value={draft.reason} maxLength={1000} disabled={busy}
+              <Input value={draft.reason} maxLength={1000} disabled={busy}
                 onChange={(_, data) => setDraft({ ...draft, reason: data.value, key: crypto.randomUUID() })} />
             </Field>
             {message && <p role="alert">{message}</p>}

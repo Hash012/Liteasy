@@ -26,12 +26,12 @@ import {
   TableHeader,
   TableHeaderCell,
   TableRow,
-  Textarea,
   Tooltip
 } from "@fluentui/react-components";
 import { ArrowSyncRegular, DeleteRegular, SaveRegular, ShieldLockRegular, SignOutRegular } from "@fluentui/react-icons";
 import { AdminApiError, type AdminApiClient } from "./api";
 import { VisualizationDashboardView } from "./VisualizationDashboardView";
+import { ProviderConnectionsView } from "./ProviderConnectionsView";
 import { AccountsView, clearAccountDraft, readAccountDraft } from "./AccountsView";
 import { QuotasView } from "./QuotasView";
 import { SupportAccessView } from "./SupportAccessView";
@@ -101,7 +101,7 @@ function AdminFormPicker({ name, label, defaultValue, disabled, options }: {
 function ReasonField({ minimum = 8 }: { minimum?: number }) {
   return (
     <Field label="原因" required hint={`去除首尾空白并规范化后须有 ${minimum}–1,000 个字符。`}>
-      <Textarea maxLength={1000} minLength={minimum} name="reason" required resize="vertical" />
+      <Input maxLength={1000} minLength={minimum} name="reason" required />
     </Field>
   );
 }
@@ -110,23 +110,29 @@ export function AdminWorkspace({
   api,
   onLogout,
   onReauthenticate,
-  session
+  session,
+  availableViews
 }: {
   api: AdminApiClient;
   onLogout: () => Promise<void>;
   onReauthenticate: () => Promise<void>;
   session: AdminSession;
+  availableViews?: readonly [AdminView, ...AdminView[]];
 }) {
   const [diagnosticFilters, setDiagnosticFilters] = useState<AiErrorFilters>({});
   const [auditVisited, setAuditVisited] = useState(window.location.hash === "#audit");
   const [forumTrace, setForumTrace] = useState("");
   const [forumSubject, setForumSubject] = useState<string>();
   const [quotaSubject, setQuotaSubject] = useState<string>();
-  const [view, setView] = useState<AdminView>(() => routeFromHash(window.location.hash) ??
-    (readAccountDraft(session.subjectId) ? "accounts" : readStorageQuotaDraft(session.subjectId) ? "quotas" : "overview"));
+  const [view, setView] = useState<AdminView>(() => {
+    const route = routeFromHash(window.location.hash);
+    if (availableViews) return route && availableViews.includes(route) ? route : availableViews[0];
+    return route ?? (readAccountDraft(session.subjectId) ? "accounts" : readStorageQuotaDraft(session.subjectId) ? "quotas" : "overview");
+  });
   const [forumVisited, setForumVisited] = useState(view === "forum");
   const positions = useRef<Partial<Record<AdminView, number>>>({});
   function open(target: AdminView, subject?: string) {
+    if (availableViews && !availableViews.includes(target)) return;
     positions.current[view] = window.scrollY;
     if (target === "forum") setForumVisited(true);
     if (target === "audit") setAuditVisited(true);
@@ -143,14 +149,15 @@ export function AdminWorkspace({
   }
   useEffect(() => {
     const sync = () => {
-      const page = routeFromHash(window.location.hash) ?? "overview";
+      const route = routeFromHash(window.location.hash);
+      const page = availableViews && (!route || !availableViews.includes(route)) ? availableViews[0] : route ?? "overview";
       if (page === "forum") setForumVisited(true);
       if (page === "audit") setAuditVisited(true);
       setView(page);
     };
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
-  }, []);
+  }, [availableViews]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       if (positions.current[view]) window.scrollTo(0, positions.current[view]!);
@@ -204,7 +211,7 @@ export function AdminWorkspace({
     setPageError(undefined);
     setPageUpdated(undefined);
     setPageLoading(false);
-    if (!allowed || (view !== "models" && view !== "organizations")) return;
+    if (!allowed || (view !== "models" && view !== "retrieval" && view !== "organizations")) return;
     let active = true;
     setPageLoading(true);
     const ignoreMissingPolicy = (error: unknown) => {
@@ -213,9 +220,9 @@ export function AdminWorkspace({
     };
     const request = view === "organizations"
       ? api.governance().then((result) => { if (active) setGovernance(result); })
-      : Promise.all([api.modelPolicy().catch(ignoreMissingPolicy), api.retrievalSources()]).then(([model, result]) => {
-        if (active) { setPolicy(model); setSources(result.sources); }
-      });
+      : view === "models"
+        ? api.modelPolicy().catch(ignoreMissingPolicy).then((model) => { if (active) setPolicy(model); })
+        : api.retrievalSources().then((result) => { if (active) setSources(result.sources); });
     void request.then(() => { if (active) setPageUpdated(Date.now()); })
       .catch((error) => { if (active) setPageError(error); })
       .finally(() => { if (active) setPageLoading(false); });
@@ -333,15 +340,15 @@ export function AdminWorkspace({
           <Tooltip content="刷新" relationship="label">
             <Button aria-label="刷新" icon={<ArrowSyncRegular />} onClick={() => { void reloadPage(); void refresh(); }} />
           </Tooltip>
-          <Tooltip content="退出" relationship="label">
+          {!availableViews && <Tooltip content="退出" relationship="label">
             <Button aria-label="退出" icon={<SignOutRegular />} onClick={() => { clearAccountDraft(); clearStorageQuotaDraft(); clearForumDraft(); void onLogout(); }} />
-          </Tooltip>
+          </Tooltip>}
         </div>
       </header>
 
       <aside className="admin-navigation" aria-label="管理功能">
         {([undefined, "账号与资源", "内容与运营", "运行与审计"] as const).map((group) => {
-          const items = navigation.filter((item) => item.group === group && canOpenView(item.id, identity?.principal.roles ?? []));
+          const items = navigation.filter((item) => item.group === group && (!availableViews || availableViews.includes(item.id)) && canOpenView(item.id, identity?.principal.roles ?? []));
           return items.length ? <div className="admin-nav-group" key={group ?? "home"}>
             {group && <div className="admin-nav-label">{group}</div>}
             {items.map((item) => <Button appearance={view === item.id ? "primary" : "subtle"}
@@ -370,7 +377,7 @@ export function AdminWorkspace({
         ) : null}
 
         {loading ? <div className="admin-progress"><Spinner label="正在加载" /></div> : null}
-        {(view === "models" || view === "organizations") && <AdminPageStatus loading={pageLoading}
+        {(view === "models" || view === "retrieval" || view === "organizations") && <AdminPageStatus loading={pageLoading}
           error={pageError} updatedAt={pageUpdated} retry={() => void reloadPage()} />}
         {view === "overview" && identity && <OverviewView api={api} identity={identity} refreshKey={refreshKey} open={open} />}
         {allowed && view === "accounts" ? (
@@ -392,8 +399,11 @@ export function AdminWorkspace({
         {allowed && view === "notices" && canOpenView(view, identity?.principal.roles) ? <InboxNoticesView api={api} onReauthenticate={onReauthenticate} /> : null}
         {allowed && view === "feedback" && canOpenView(view, identity?.principal.roles) ? <InboxFeedbackView onOpenAccount={identity?.principal.roles.includes("platform_admin") ? (subject) => open("accounts", subject) : undefined} api={api} onReauthenticate={onReauthenticate} /> : null}
         {allowed && view === "support" ? <SupportAccessView onOpenAccount={(subject) => open("accounts", subject)} api={api} actor={session.subjectId} onReauthenticate={onReauthenticate} /> : null}
-        {allowed && view === "models" ? (
+        {allowed && (view === "models" || view === "retrieval") ? <>
+          <ProviderConnectionsView key={view} api={api} mode={view}
+            writable={identity?.authentication.fresh === true} refreshKey={refreshKey} />
           <ModelsView
+            view={view}
             busy={busy}
             onCancelSource={() => setSourceDraft(null)}
             onEditSource={setSourceDraft}
@@ -404,12 +414,13 @@ export function AdminWorkspace({
             sourceDraft={sourceDraft}
             sources={sources}
           />
-        ) : null}
+        </> : null}
         {allowed && view === "diagnostics" && canOpenView(view, identity?.principal.roles) && <AiErrorsView onOpenAccount={(subject) => open("accounts", subject)} api={api} initial={diagnosticFilters} />}
         {allowed && view === "visualization" ? (
           <VisualizationDashboardView
             api={api}
-            onOpenAiErrors={canOpenView("diagnostics", identity?.principal.roles) ? () => openAiErrors({ feature: "visualization" }) : undefined}
+            onOpenAiErrors={(!availableViews || availableViews.includes("diagnostics")) && canOpenView("diagnostics", identity?.principal.roles) ? () => openAiErrors({ feature: "visualization" }) : undefined}
+            onOpenProviders={() => open("models")}
             principal={identity ? { ...identity.principal, authenticationFresh: identity.authentication.fresh } : null}
           />
         ) : null}
@@ -457,6 +468,7 @@ function OrganizationsView({ busy, onStatusChange, organizations, labels, onOpen
 }
 
 function ModelsView({
+  view,
   busy,
   onCancelSource,
   onEditSource,
@@ -467,6 +479,7 @@ function ModelsView({
   sourceDraft,
   sources
 }: {
+  view: "models" | "retrieval";
   busy: boolean;
   onCancelSource: () => void;
   onEditSource: (source: RetrievalSource) => void;
@@ -479,16 +492,18 @@ function ModelsView({
 }) {
   return (
     <div className="admin-view">
-      <Section title="模型代理策略">
-        <form className="admin-form admin-form-horizontal" key={policy?.revision ?? 0} onSubmit={onSavePolicy}>
-          <Field label="代理端点" required><Input defaultValue={policy?.cloudProxyEndpoint ?? ""} name="cloudProxyEndpoint" required type="url" /></Field>
-          <Field label="云端服务商"><Input name="defaultProvider" value="openai" readOnly /></Field>
+      {view === "models" && <Section title="Liteasy 云代理地址">
+        <form className="admin-form admin-form-horizontal admin-form-inline-actions" key={policy?.revision ?? 0} onSubmit={onSavePolicy}>
+          <Field label="桌面端连接地址" hint="使用 Liteasy 账号服务的 HTTPS 地址。" required>
+            <Input defaultValue={policy?.cloudProxyEndpoint ?? ""} name="cloudProxyEndpoint" required type="url" />
+          </Field>
+          <input type="hidden" name="defaultProvider" value="openai" />
           <ReasonField />
           <Button appearance="primary" disabled={busy} icon={<SaveRegular />} type="submit">保存策略</Button>
         </form>
-      </Section>
-      <Section title={sourceDraft ? "编辑检索源" : "新增检索源"}>
-        <form className="admin-form admin-form-horizontal" key={sourceDraft?.sourceId ?? "new"} onSubmit={onSaveSource}>
+      </Section>}
+      {view === "retrieval" && <><Section title={sourceDraft ? "编辑检索源" : "新增检索源"}>
+        <form className="admin-form admin-form-horizontal admin-form-inline-actions" key={sourceDraft?.sourceId ?? "new"} onSubmit={onSaveSource}>
           <Field label="名称" required><Input defaultValue={sourceDraft?.name ?? ""} maxLength={120} name="name" required /></Field>
           <Field label="类型" required><AdminFormPicker defaultValue={sourceDraft?.sourceKind ?? "database"} name="sourceKind" label="类型" disabled={busy} options={[{ value: "website", label: "网站" }, { value: "database", label: "数据库" }]} /></Field>
           <Field label="连接器" required><AdminFormPicker defaultValue={sourceDraft?.connectorType ?? "crossref"} name="connectorType" label="连接器" disabled={busy} options={[{ value: "crossref", label: "Crossref" }, { value: "openalex", label: "OpenAlex" }, { value: "semantic_scholar", label: "Semantic Scholar" }]} /></Field>
@@ -512,7 +527,7 @@ function ModelsView({
             ))}
           </TableBody></Table></div>
         ) : <Empty>没有检索源</Empty>}
-      </Section>
+      </Section></>}
     </div>
   );
 }

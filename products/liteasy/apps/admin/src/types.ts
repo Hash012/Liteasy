@@ -109,6 +109,19 @@ export type AdminIdentity = {
   principal: AdminPrincipal;
 };
 
+export type DefaultInboxNoticeDraft = { title: string; tag: string; body: string };
+export type DefaultInboxNoticeConfiguration = {
+  revision: number;
+  draft: DefaultInboxNoticeDraft | null;
+  active: (DefaultInboxNoticeDraft & { id: string; publishedAt: string }) | null;
+  delivered: number;
+  scanQueued: boolean;
+  scannedAt: string | null;
+  scanResult: { eligible: number; sent: number; failed: boolean } | null;
+};
+export type DefaultInboxNoticeChange = { expectedRevision: number } &
+  ({ action: "draft"; draft: DefaultInboxNoticeDraft } | { action: "publish" | "scan" });
+
 export type InboxNoticeDraft = {
   audience: "all" | "selected";
   body: string;
@@ -164,6 +177,36 @@ export type ModelPolicy = {
   syncedAt: string;
   updatedBy: string;
 };
+
+export type ProviderConnection = {
+  reference: string;
+  origin: string;
+  baseUrl: string;
+  name: string;
+  configured: boolean;
+  revision: number;
+};
+
+export type ProviderConfiguration = {
+  available: boolean;
+  connections: ProviderConnection[];
+  chatModels: {
+    id: string;
+    reference: string;
+    origin: string;
+    model: string;
+    revision: number;
+    enabled: boolean;
+    tested: boolean;
+  }[];
+  retrieval: { configured: boolean; revision: number };
+};
+
+export type ProviderMutation =
+  | { action: "connection_create"; name: string; baseUrl: string; apiKey: string }
+  | { action: "credential_set"; reference: string; apiKey: string | null; expectedRevision: number }
+  | { action: "chat_create"; reference: string; origin: string; model: string }
+  | { action: "chat_test" | "chat_enable" | "chat_disable"; id: string; expectedRevision: number };
 
 export type RetrievalSource = {
   baseUrl: string;
@@ -329,6 +372,7 @@ export type VisualizationDashboardDay = {
   day: string; total: number; succeeded: number; failed: number; cancelled: number; omitted: number; unfinished: number;
 };
 export type VisualizationDashboardRoute = {
+  model?: string | null;
   routeId: string; providerId: string | null; enabled: boolean | null; circuit: string | null; circuitUntil: string | null;
   operation: string | null; total: number; failed: number; timedOut: number; samples: number; p50Ms: number | null; p95Ms: number | null;
 };

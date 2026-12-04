@@ -1,3 +1,4 @@
+import { DefaultInboxNoticeView } from "./DefaultInboxNoticeView";
 import { AccountLabel, useAccountLabels } from "./AccountLabel";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Badge, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Radio, RadioGroup, Spinner, Tab, TabList, Textarea } from "@fluentui/react-components";
@@ -137,7 +138,9 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
     setPreview({ record: { ...notice, expectedRevision: notice.revision }, action });
   }
 
-  return <section className="admin-section" aria-label="通知管理">
+  return <>
+    <DefaultInboxNoticeView api={api} onReauthenticate={onReauthenticate} />
+    <section className="admin-section" aria-label="通知管理">
     <div className="admin-action-row"><h2>通知记录</h2>
       {!editing && <Button appearance="primary" onClick={() => { setDraft(createDraft()); setEditing(true); }}>新建通知</Button>}
     </div>
@@ -221,7 +224,8 @@ export function InboxNoticesView({ api, onReauthenticate }: { api: AdminApiClien
         </DialogActions>
       </DialogBody></DialogSurface>
     </Dialog>}
-  </section>;
+    </section>
+  </>;
 }
 
 export function InboxFeedbackView({ api, onReauthenticate, onOpenAccount }: {

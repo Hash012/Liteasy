@@ -85,11 +85,11 @@ function Overview({ data, open }: { data: VisualizationDashboardData; open: (fil
       <h2>生成概况</h2>
       <div className="admin-metrics">
         <div className="admin-metric"><span>生成请求</span><strong>{counts.format(total)}</strong>
-          <Button appearance="subtle" onClick={() => open({ kind: "requests" })}>查看请求</Button></div>
+          <Button appearance="subtle" className="admin-metric-action" onClick={() => open({ kind: "requests" })}>查看请求</Button></div>
         <div className="admin-metric"><span>成功率</span><strong>{ended ? new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 }).format(succeeded / ended) : "—"}</strong>
           <small>成功 {counts.format(succeeded)} / 成功及失败 {counts.format(ended)}</small></div>
         <div className="admin-metric"><span>失败请求</span><strong>{counts.format(failed)}</strong>
-          <Button appearance="subtle" onClick={() => open({ kind: "requests", state: "failed" })}>查看失败明细</Button></div>
+          <Button appearance="subtle" className="admin-metric-action" onClick={() => open({ kind: "requests", state: "failed" })}>查看失败明细</Button></div>
       </div>
       <p>当前队列 · 排队 {data.queue.queued} · 运行中 {data.queue.running} · 取消处理中 {data.queue.cancelRequested}</p>
     </section>
@@ -97,11 +97,11 @@ function Overview({ data, open }: { data: VisualizationDashboardData; open: (fil
     <section className="admin-section">
       <h2>供应商与路由健康</h2>
       {data.routes.length === 0 ? <p>暂无路由或供应商调用记录。</p> : <div className="admin-table-wrap"><Table size="small">
-        <TableHeader><TableRow>{["路由", "供应商", "操作", "调用", "失败", "超时", "P50 / P95", "当前状态"].map((label) =>
+        <TableHeader><TableRow>{["路由", "模型", "操作", "调用", "失败", "超时", "P50 / P95", "当前状态"].map((label) =>
           <TableHeaderCell key={label}>{label}</TableHeaderCell>)}</TableRow></TableHeader>
         <TableBody>{data.routes.map((row) => <TableRow key={`${row.routeId}:${row.operation ?? ""}`}>
           <TableCell><Button appearance="subtle" onClick={() => open({ kind: "calls", routeId: row.routeId, operation: row.operation ?? undefined })}>{row.routeId}</Button></TableCell>
-          <TableCell>{row.providerId ?? "—"}</TableCell><TableCell>{display(row.operation)}</TableCell>
+          <TableCell>{row.model ?? row.providerId ?? "—"}</TableCell><TableCell>{display(row.operation)}</TableCell>
           <TableCell>{row.total}</TableCell><TableCell>{row.failed}</TableCell><TableCell>{row.timedOut}</TableCell>
           <TableCell>{row.p95Ms === null ? "—" : `${row.p50Ms} / ${row.p95Ms} ms · ${row.samples} 次`}</TableCell>
           <TableCell>{row.enabled === false ? "已停用" : row.enabled === null ? "路由配置缺失" : display(row.circuit)}
@@ -256,7 +256,8 @@ function AccountQuota({ api }: { api: AdminApiClient }) {
   </section>;
 }
 
-export function VisualizationDashboardView({ api, principal, onOpenAiErrors }: Parameters<typeof VisualizationGovernanceView>[0] & { onOpenAiErrors?: () => void }) {
+export function VisualizationDashboardView({ api, principal, onOpenAiErrors, onOpenProviders }:
+  Parameters<typeof VisualizationGovernanceView>[0] & { onOpenAiErrors?: () => void; onOpenProviders?: () => void }) {
   const [pane, setPane] = useState<Pane>("overview");
   const [range, setRange] = useState(() => calendarRange(7));
   const [dateInput, setDateInput] = useState(range);
@@ -285,15 +286,18 @@ export function VisualizationDashboardView({ api, principal, onOpenAiErrors }: P
     setFilters(undefined);
   }
 
-  if (!authorized) return <p role="status">可视化治理需要平台管理员权限。</p>;
+  if (!authorized) return <p role="status">可视化管理需要平台管理员权限。</p>;
   return <div className="admin-view">
-    {onOpenAiErrors && <AdminPageActions><Button onClick={onOpenAiErrors}>查看可视化错误</Button></AdminPageActions>}
+    {(onOpenAiErrors || onOpenProviders) && <AdminPageActions>
+      {onOpenAiErrors && <Button onClick={onOpenAiErrors}>查看可视化错误</Button>}
+      {onOpenProviders && <Button onClick={onOpenProviders}>配置可视化模型</Button>}
+    </AdminPageActions>}
     <TabList selectedValue={pane} onTabSelect={(_, option) => {
       setPane(option.value as Pane);
       setFilters(undefined);
     }}>
       <Tab value="overview">运行总览</Tab><Tab value="artifacts">产物与验证</Tab>
-      <Tab value="usage">用量与成本</Tab><Tab value="settings">配置与审计</Tab>
+      <Tab value="usage">用量与成本</Tab><Tab value="settings">授权、额度与审计</Tab>
     </TabList>
     {pane === "settings" ? <VisualizationGovernanceView api={api} principal={principal} /> : <>
       <form className="admin-filter" onSubmit={(event) => { event.preventDefault(); if (!rangeError) changeRange(dateInput); }}>

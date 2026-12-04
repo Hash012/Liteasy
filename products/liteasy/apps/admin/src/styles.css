@@ -221,12 +221,21 @@ textarea {
 
 .admin-form-horizontal {
   grid-template-columns: repeat(3, minmax(180px, 1fr));
-  align-items: end;
+  align-items: start;
 }
 
-.admin-form-horizontal > button,
-.admin-form-horizontal > .admin-form-actions {
-  align-self: end;
+.admin-form-horizontal > button {
+  justify-self: start;
+}
+
+.admin-form-horizontal:not(.admin-form-inline-actions) > :is(button, .admin-form-actions) {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 901px) {
+  .admin-form-inline-actions > :is(button, .admin-form-actions) {
+    margin-block-start: calc(var(--lineHeightBase300) + 3 * var(--spacingVerticalXXS));
+  }
 }
 
 .admin-form-spaced {
@@ -261,6 +270,12 @@ textarea {
 .admin-metric span {
   color: #616161;
   font-size: 12px;
+}
+
+.admin-metric > .admin-metric-action {
+  justify-content: flex-start;
+  padding-inline: 0;
+  min-width: 0;
 }
 
 .admin-metric strong {
@@ -478,6 +493,7 @@ textarea {
 }
 
 .admin-form .fui-Dropdown { min-width: 0; max-width: 20rem; width: 100%; border-radius: 6px; }
+.admin-form-horizontal .fui-Dropdown { max-width: none; }
 @media (pointer: coarse), (hover: none) {
   .admin-form .fui-Dropdown { min-height: 44px; }
 }

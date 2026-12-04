@@ -1,6 +1,6 @@
 import { AdminPageActions } from "./AdminPage";
 import { useEffect, useState, type FormEvent } from "react";
-import { Button, Field, Input, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Textarea } from "@fluentui/react-components";
+import { Button, Field, Input, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@fluentui/react-components";
 import { ArrowSyncRegular, SaveRegular } from "@fluentui/react-icons";
 import { AdminApiError, type AdminApiClient } from "./api";
 import { PlatformTokenLimit } from "./PlatformTokenLimit";
@@ -146,7 +146,7 @@ export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, onB
       <p>{selected ? accountLabel(selected) : user.subject} · {user.usage.today.day} · 已用 {number.format(user.usage.today.totalTokens)} / {number.format(user.usage.today.limitTokens)} tokens。</p>
       <p>新上限只对当天生效；低于已用量时停止接受新请求，不删改用量。</p>
       <Field label="当日新上限（tokens）" required><Input name="limitTokens" type="number" min={0} max={50_000_000} step={1} required defaultValue={String(user.usage.today.limitTokens)} /></Field>
-      <Field label="调整原因" required hint="文本规范化并去除首尾空格后须为 8–1,000 个字符。"><Textarea name="reason" required /></Field>
+      <Field label="调整原因" required hint="文本规范化并去除首尾空格后须为 8–1,000 个字符。"><Input name="reason" required /></Field>
       <Button appearance="primary" icon={<SaveRegular />} type="submit" disabled={busy}>保存当日额度</Button>
     </form> : null}
   </section>;

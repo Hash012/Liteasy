@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { VisualizationGovernanceView } from "../VisualizationGovernanceView";
+import { VisualizationRoutesView } from "../VisualizationRoutesView";
 import type { AdminApiClient } from "../api";
 
 const findAccounts = async ({ q }: { q: string }) => ({
@@ -37,7 +38,7 @@ test("saves a user entitlement with revision, reason, and idempotency", async ()
   } as unknown as AdminApiClient;
 
   render(<VisualizationGovernanceView api={api} principal={{ grants: [], roles: ["platform_admin"], subjectId: "admin-1" }} />);
-  await waitFor(() => expect(api.listVisualizationProviderRoutes).toHaveBeenCalled());
+  await waitFor(() => expect(api.listVisualizationQuotaPolicies).toHaveBeenCalled());
   await selectAccount(user, "搜索授权用户", "user-1");
   await user.click(screen.getByRole("button", { name: "查询" }));
   await user.click(await screen.findByRole("switch", { name: "允许生成" }));
@@ -51,7 +52,7 @@ test("saves a user entitlement with revision, reason, and idempotency", async ()
 test("fails closed for non platform administrators", () => {
   const api = {} as AdminApiClient;
   render(<VisualizationGovernanceView api={api} principal={{ grants: [], roles: [], subjectId: "reader-1" }} />);
-  expect(screen.getByText("需要平台管理员角色。可视化治理不可用。")).toBeInTheDocument();
+  expect(screen.getByText("需要平台管理员角色。可视化管理不可用。")).toBeInTheDocument();
 });
 
 test("filters advanced usage and audit data through the administrator API", async () => {
@@ -115,7 +116,7 @@ test("saves a provider enabled toggle and keeps sensitive route fields advanced"
     saveVisualizationProviderRoute: vi.fn(async (input: { route: typeof route }) => ({ route: { ...input.route, revision: 4 } }))
   } as unknown as AdminApiClient;
 
-  render(<VisualizationGovernanceView api={api} principal={{ grants: [], roles: ["platform_admin"], subjectId: "admin-1" }} />);
+  render(<VisualizationRoutesView api={api} connections={[]} managed={false} writable refreshKey={0} />);
   expect(await screen.findByText("route-1")).toBeInTheDocument();
   expect(screen.queryByText("https://provider.example/v1")).not.toBeInTheDocument();
   expect(screen.queryByText("sensitive-model")).not.toBeInTheDocument();
@@ -139,20 +140,19 @@ test("creates a usable route with mutation-only fields and a valid initial revis
       route: { ...input.route, revision: 1, updatedAt: null, updatedBy: "admin-1" }
     }))
   } as unknown as AdminApiClient;
-  render(<VisualizationGovernanceView api={api} principal={{ grants: [], roles: ["platform_admin"], subjectId: "admin-1" }} />);
+  render(<VisualizationRoutesView api={api} connections={[]} managed={false} writable refreshKey={0} />);
   await waitFor(() => expect(api.listVisualizationProviderRoutes).toHaveBeenCalled());
   await user.click(screen.getByRole("button", { name: "新增路由" }));
   await user.clear(screen.getByLabelText("路由 ID"));
   await user.type(screen.getByLabelText("路由 ID"), "route-new");
-  await user.clear(screen.getByLabelText("Provider ID"));
-  await user.type(screen.getByLabelText("Provider ID"), "provider-new");
-  await user.clear(screen.getByLabelText("Endpoint"));
-  await user.type(screen.getByLabelText("Endpoint"), "https://provider.example/v1");
-  await user.clear(screen.getByLabelText("Model"));
-  await user.type(screen.getByLabelText("Model"), "visual-1");
-  await user.clear(screen.getByLabelText("Secret Ref"));
-  await user.type(screen.getByLabelText("Secret Ref"), "viz-secret:new");
-  await user.click(screen.getByRole("button", { name: "保存" }));
+  await user.clear(screen.getByLabelText("完整接口地址"));
+  await user.type(screen.getByLabelText("完整接口地址"), "https://provider.example/v1");
+  await user.clear(screen.getByLabelText("模型 ID"));
+  await user.type(screen.getByLabelText("模型 ID"), "visual-1");
+  await user.clear(screen.getByLabelText("密钥引用"));
+  await user.type(screen.getByLabelText("密钥引用"), "viz-secret:new");
+  await user.type(screen.getByLabelText("操作原因"), "配置测试使用的可视化路由");
+  await user.click(screen.getByRole("button", { name: "保存路由" }));
   await waitFor(() => expect(api.saveVisualizationProviderRoute).toHaveBeenCalled());
   const payload = (api.saveVisualizationProviderRoute as any).mock.calls[0][0];
   expect(payload.expectedRevision).toBe(0);
@@ -181,7 +181,7 @@ test("does not save entitlement flags under a different subject after switching 
     } }))
   } as unknown as AdminApiClient;
   render(<VisualizationGovernanceView api={api} principal={{ grants: [], roles: ["platform_admin"], subjectId: "admin-1" }} />);
-  await waitFor(() => expect(api.listVisualizationProviderRoutes).toHaveBeenCalled());
+  await waitFor(() => expect(api.listVisualizationQuotaPolicies).toHaveBeenCalled());
   await selectAccount(user, "搜索授权用户", "user-a");
   await user.click(screen.getByRole("button", { name: "查询" }));
   await screen.findByRole("switch", { name: "允许生成" });
@@ -202,7 +202,7 @@ test("looks up and creates a quota policy with an explicit timezone", async () =
     setVisualizationQuotaPolicy: vi.fn(async (input: any) => ({ policy: { ...input, revision: 1, updatedAt: null, updatedBy: "admin-1", reason: input.reason } }))
   } as unknown as AdminApiClient;
   render(<VisualizationGovernanceView api={api} principal={{ grants: [], roles: ["platform_admin"], subjectId: "admin-1" }} />);
-  await waitFor(() => expect(api.listVisualizationProviderRoutes).toHaveBeenCalled());
+  await waitFor(() => expect(api.listVisualizationQuotaPolicies).toHaveBeenCalled());
   await selectAccount(user, "搜索配额用户", "user-outside-page");
   await user.click(screen.getByRole("button", { name: "查询配额" }));
   await screen.findByLabelText("user-outside-page 每日配额");

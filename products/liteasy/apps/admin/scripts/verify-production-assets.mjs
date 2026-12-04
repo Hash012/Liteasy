@@ -18,6 +18,7 @@ while (stack.length) {
 const forbidden = [
   /demo-session-/i,
   /mockProvider/,
+  /preview\.example\.test/i,
   /fixture.*\.pdf/i,
   /VITE_LITEASY_IDENTITY_URL\s*=/
 ];

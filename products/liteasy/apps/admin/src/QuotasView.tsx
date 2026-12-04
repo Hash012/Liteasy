@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Option, Spinner, Textarea } from "@fluentui/react-components";
+import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Option, Spinner } from "@fluentui/react-components";
 import { AdminApiError, type AdminApiClient } from "./api";
 import { AdminPageActions } from "./AdminPage";
 import { CloudModelQuotaView } from "./CloudModelQuotaView";
@@ -155,7 +155,7 @@ function StorageQuotaView({ api, actor, onReauthenticate, onBack }: Props & { on
             </Dropdown>
           </Field>
           <Field label="调整原因" required hint="规范化并去除首尾空格后须为 8–1,000 个字符。">
-            <Textarea value={reason} maxLength={1000} onChange={(_, data) => setReason(data.value)} />
+            <Input value={reason} maxLength={1000} onChange={(_, data) => setReason(data.value)} />
           </Field>
           <Button appearance="primary" type="submit" disabled={loading || saving || limit === null || !validReason}>核对变更</Button>
         </form>
