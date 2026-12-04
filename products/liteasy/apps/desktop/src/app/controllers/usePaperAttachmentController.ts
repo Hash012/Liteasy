@@ -1,4 +1,3 @@
-import { useMarkdownAutosave } from "../features/markdown/useMarkdownAutosave";
 import { useEffect, useRef, useState } from "react";
 import { refOf, type ObjectEnvelope } from "../features/objects/object.types";
 import type { ObjectRepository } from "../features/objects/objectRepository";
@@ -9,7 +8,7 @@ import { subscribeObjectStorage } from "../features/objects/objectStorage";
 
 type NoteSession = { object: ObjectEnvelope; draft: string; saved: string; projectId: string; assetId: string };
 export function usePaperAttachmentController(input: { repository: ObjectRepository; projects: PaperProjectRepository;
-  autosave?: boolean; openEditor(): void; openBoard(object: ObjectEnvelope): Promise<void> }) {
+  openEditor(): void; openBoard(object: ObjectEnvelope): Promise<void> }) {
   const latest = useRef(input); latest.current = input;
   const [sessions, setSessions] = useState<Record<string, NoteSession>>({});
   const [selected, setSelected] = useState("");
@@ -62,13 +61,13 @@ export function usePaperAttachmentController(input: { repository: ObjectReposito
   }
   async function create(paper: Paper, kind: "note" | "board", title: string) {
     const project = await input.projects.ensurePaperProject({ paperId: paper.id, title: paper.title });
-    const asset = kind === "note" ? await input.projects.createNote(project.projectId, `# ${title}\n\n`, title)
+    const asset = kind === "note" ? await input.projects.createNote(project.projectId, "", title)
       : await input.projects.createBoard(project.projectId, title);
     if (active()) await open({ id: asset.assetId, kind, label: asset.title, objectId: asset.ref!.objectId }, paper);
   }
   const session = sessions[selected];
   async function save() {
-    if (!session || busyRef.current) return;
+    if (!session || busyRef.current || session.draft === session.saved) return;
     setBusy(true); setError("");
     try {
       const note = await input.repository.editNote(refOf(session.object), session.draft);
@@ -90,8 +89,6 @@ export function usePaperAttachmentController(input: { repository: ObjectReposito
     } catch (failure) { if (active()) setError(String(failure)); }
     finally { if (active()) setBusy(false); }
   }
-  useMarkdownAutosave({ identity: session ? `${scope}:${session.object.objectId}` : undefined,
-    value: session?.draft, saved: session?.saved, enabled: Boolean(input.autosave), busy, blocked: Boolean(error), save });
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (Object.values(sessionsRef.current).some((note) => note.draft !== note.saved)) { event.preventDefault(); event.returnValue = ""; } };
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);

@@ -50,6 +50,7 @@ import {
   DEFAULT_NOTES_FOLDERS,
   NOTES_ROOT,
   NOTES_EXTERN,
+  NOTES_EXTERN_LABEL,
   notesTargetKey,
   type NotesFolder,
   type NotesItem,
@@ -79,9 +80,14 @@ export function useNotesController(input: {
   listArtifacts?(): Promise<AgentArtifactResult[]>;
   openArtifact?(artifactId: string, nodeId?: string): void;
   receiveContextDrop?: ObjectWorkbenchPort["receiveContextDrop"];
+  resolveBoardFile?(file: NoteFileSnapshot): Promise<ObjectRef>;
   openExternalFile?(file: NoteFileSnapshot): void | Promise<void>;
+  externalFileRenamed?(from: { mountId: string; path: string }, next: NoteFileSnapshot): void;
+  externalFileRemoved?(file: { mountId: string; path: string }): void;
+  fileOperationAllowed?(file: { mountId: string; path: string }): boolean;
   dragExternalFile?(file: { mountId: string; path: string }, data: DataTransfer): void;
   exportBoardFile?(ref: ObjectRef): Promise<string>;
+  boardTrash?: import("../features/boards/BoardTrashDialog").BoardTrashActions;
 }) {
   const latest = useRef(input);
   latest.current = input;
@@ -258,7 +264,7 @@ export function useNotesController(input: {
           } else if (/\.(md|markdown|canvas)$/i.test(entry.name)) {
             const target: NotesTarget = { kind: "external-file", mountId: mount.id, path: entry.path };
             nextItems.push({
-              key: notesTargetKey(target), target, title: entry.name, text: "", source: `extern/${mount.kind === "directory" ? `${mount.name}/` : ""}${entry.path}`,
+              key: notesTargetKey(target), target, title: entry.name, text: "", source: `${NOTES_EXTERN_LABEL}/${mount.kind === "directory" ? `${mount.name}/` : ""}${entry.path}`,
               defaultFolderId: mount.kind === "file" ? NOTES_EXTERN : externalFolderId(mount.id, entry.path.split("/").slice(0, -1).join("/")),
               updatedAt: "", editable: /\.(md|markdown)$/i.test(entry.name), automaticallyListed: true,
             });
@@ -444,7 +450,7 @@ export function useNotesController(input: {
           await notes.collect(
             { kind: "object", ref: refOf(object), followLatest: true },
             parent,
-            true,
+            true, true,
           );
       }
       await refreshFiles();
@@ -486,6 +492,8 @@ export function useNotesController(input: {
           if (asset.ref) paperMembership.set(asset.ref.objectId, { id: project.paperId, title: project.title });
         }
       }
+      const noteHomes = new Map(nextReferences.flatMap((entry) =>
+        entry.home && entry.target.kind === "object" ? [[entry.target.ref.objectId, entry.folderId] as const] : []));
       const sourceOf = (object: ObjectEnvelope) => {
         const pending = [...object.provenance.sourceRefs];
         const seen = new Set<string>();
@@ -529,8 +537,9 @@ export function useNotesController(input: {
           if (importedObjects.has(object.objectId)) {
             item.defaultFolderId = NOTES_EXTERN;
             item.automaticallyListed = !nextReferences.some((entry) => entry.target.kind === "object" && entry.target.ref.objectId === object.objectId);
-            item.source = "extern · 导入笔记";
+            item.source = `${NOTES_EXTERN_LABEL} · 导入笔记`;
           }
+          item.defaultFolderId = noteHomes.get(object.objectId) ?? item.defaultFolderId;
           return item;
         });
       // Board roots own the automatic projection. Pinned placement identities remain available for search and explicit folders.
@@ -563,7 +572,8 @@ export function useNotesController(input: {
             const object = entry.target.followLatest
               ? await repository.resolveLatest(entry.target.ref.objectId)
               : await repository.get(entry.target.ref);
-            if (object.lifecycle !== "active")
+            if (object.lifecycle !== "active" ||
+              ((object.kind === "workspace.board" || object.kind === "content.note") && (await repository.resolveLatest(object.objectId)).lifecycle !== "active"))
               throw new Error("原内容已删除。");
             const item = fromObject(
               object,
@@ -806,11 +816,61 @@ export function useNotesController(input: {
     .map(item => ({ ...item, memberHits: query.trim() ? item.boardMembers?.filter(member => searchQuery.matches(`${member.title}\n${member.text}`, noteSearchMetadata(item))).map(member => ({ placementId: member.placementId, title: member.title })) : undefined }))
     .filter(item => searchQuery.matches(`${item.title}\n${item.text}\n${item.source}`, noteSearchMetadata(item)) || Boolean(item.memberHits?.length))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const availableItems = useMemo(() => new Map(sources.map((item) => [item.key, item])), [sources]);
+  const treeItems = useMemo(() => {
+    const entries = sources.filter((item) => item.automaticallyListed)
+      .map((item) => ({ folderId: item.defaultFolderId, item }));
+    for (const reference of references) {
+      const item = availableItems.get(notesTargetKey(reference.target));
+      if (item && (!item.automaticallyListed || item.defaultFolderId !== reference.folderId)) {
+        entries.push({ folderId: reference.folderId, item: { ...item, entryId: reference.entryId } });
+      }
+    }
+    const search = compileSearchQuery(query);
+    return entries.filter(({ item }) => search.matches(`${item.title}\n${item.text}\n${item.source}`, noteSearchMetadata(item)));
+  }, [sources, references, query, availableItems]);
   const model: NotesViewModel = {
     scopeId: input.scopeId,
+    boardTrash: input.boardTrash,
     folders,
     folderId,
     items,
+    treeItems,
+    availableItems,
+    fileTrash: Boolean(files.setCanvasTrashed),
+    resolveBoardFile: input.resolveBoardFile ? async (item) => {
+      if (item.object?.kind === "workspace.board") return item.object;
+      if (item.target.kind !== "external-file" || !/\.canvas$/i.test(item.target.path)) throw new Error("白板文件不可用。");
+      const file = await files.readFile(item.target.mountId, item.target.path);
+      const ref = await latest.current.resolveBoardFile!(file);
+      if (!active()) throw new Error("账号已切换。");
+      return repository.get(ref);
+    } : undefined,
+    renameNote: (item, title) => perform(async () => {
+      if (item.editable && item.target.kind === "external-file") {
+        const { mountId, path } = item.target;
+        if (latest.current.fileOperationAllowed?.(item.target) === false) throw new Error("请先保存或放弃已打开文件中的修改。");
+        if (!files.renameNoteFile) throw new Error("请在桌面端连接文件所在目录后重命名。");
+        const snapshot = await files.readFile(mountId, path);
+        if (!snapshot.version) throw new Error("文件已变化，请重新打开。");
+        const name = validateNoteTitle(title.trim().replace(/\.(md|markdown)$/i, ""));
+        if (/[\\/]/.test(name)) throw new Error("文件名不能包含斜线。");
+        const next = path.slice(0, path.lastIndexOf("/") + 1) + name + path.match(/\.(md|markdown)$/i)?.[0];
+        if (path === next) return;
+        const renamed = await files.renameNoteFile(mountId, path, next, snapshot.version);
+        await repository.renameNoteFileProjection(mountId, path, next);
+        await notes.renameFileReferences(mountId, path, next);
+        latest.current.externalFileRenamed?.({ mountId, path }, renamed);
+        await refreshFiles();
+        return;
+      }
+      if (!item.editable || item.target.kind !== "object" || item.object?.kind !== "content.note")
+        throw new Error("请在来源页面重命名此内容。");
+      const current = await repository.resolveLatest(item.object.objectId);
+      if (current.revision !== item.object.revision || current.kind !== "content.note")
+        throw new Error("笔记已变化，请刷新后重试。");
+      await repository.editNote(refOf(current), current.content.payload.text, validateNoteTitle(title));
+    }),
     query,
     busy,
     error,
@@ -835,10 +895,10 @@ export function useNotesController(input: {
         }
       }),
     importFiles,
-    createFolder: (name) =>
+    createFolder: (name, parentId = folderId) =>
       perform(async () => {
         const external = folders.find(
-          (folder) => folder.folderId === folderId,
+          (folder) => folder.folderId === parentId,
         )?.external;
         if (external) {
           if (
@@ -854,7 +914,7 @@ export function useNotesController(input: {
           await refreshFiles();
           setFolderId(externalFolderId(external.mountId, path));
         } else {
-          const folder = await notes.createFolder(folderId, name);
+          const folder = await notes.createFolder(parentId, name);
           setFolderId(folder.folderId);
         }
       }),
@@ -866,15 +926,22 @@ export function useNotesController(input: {
         await notes.removeFolder(folderId);
         setFolderId(parent);
       }),
-    createNote: (text) =>
+    trashFolder: (id, checkOpenNote) => perform(async () => {
+      const result = await notes.trashFolder(id, repository.archiveFolderNotes, checkOpenNote);
+      setFolderId((current) => result.folderIds.has(current) ? result.parentId : current);
+      setSelectedKey("");
+      return result;
+    }),
+    updateFolder: (id, parentId, name) => perform(() => notes.updateFolder(id, parentId, name)),
+    createNote: (text, title = text.trim().split("\n")[0].slice(0, 100), destination = folderId) =>
       perform(async () => {
-        if (!text.trim()) throw new Error("请输入笔记内容。");
+        title = validateNoteTitle(title);
         const external = folders.find(
-          (folder) => folder.folderId === folderId,
+          (folder) => folder.folderId === destination,
         )?.external;
         if (external) {
           const file = await writeExternal(
-            { title: text.trim().split("\n")[0], text },
+            { title, text },
             external,
           );
           await refreshFiles();
@@ -882,17 +949,13 @@ export function useNotesController(input: {
         }
         const object = await repository.create({
           kind: "content.note",
-          title: text.trim().split("\n")[0].slice(0, 100),
+          title,
           content: {
             schema: "liteasy.note/v1",
             payload: { text, origin: "user" },
           },
-        });
-        if (folderId !== NOTES_ROOT && folderId !== "default/note")
-          await notes.collect(
-            { kind: "object", ref: refOf(object), followLatest: true },
-            folderId,
-          );
+        }, undefined, destination === NOTES_ROOT || destination === "default/note" ? undefined : (created) =>
+          notes.newHomeChanges({ kind: "object", ref: refOf(created), followLatest: true }, destination));
         setSelectedKey(
           notesTargetKey({
             kind: "object",
@@ -902,7 +965,7 @@ export function useNotesController(input: {
         );
         return fromObject(object);
       }),
-    editNote: (item, text) =>
+    editNote: (item, text, title = item.title) =>
       perform(async () => {
         if (!item.editable) throw new Error("请在来源页面编辑此内容。");
         if (item.file) {
@@ -920,11 +983,96 @@ export function useNotesController(input: {
         const object = await repository.editNote(
           refOf(item.object),
           text,
-          /\.(md|markdown)$/i.test(item.object.title)
-            ? item.object.title
-            : text.trim().split("\n")[0].slice(0, 100) || "笔记",
+          title === item.title ? item.object.title : validateNoteTitle(title),
         );
         return { ...item, ...fromObject(object, item.defaultFolderId) };
+      }),
+    async readSavedNote(item) {
+      if (!active()) throw new Error("账号已切换。");
+      if (item.object?.kind === "content.note") {
+        const object = await repository.resolveLatest(item.object.objectId);
+        if (object.kind !== "content.note" || object.lifecycle !== "active") throw new Error("笔记已不可用。");
+        return { ...item, ...fromObject(object, item.defaultFolderId) };
+      }
+      if (item.target.kind === "external-file")
+        return fromFile(await files.readFile(item.target.mountId, item.target.path));
+      return item;
+    },
+    pasteNote: (item) => perform(async () => {
+      if (item.object?.kind !== "content.note" || item.file || item.target.kind !== "object")
+        throw new Error("请选择 Liteasy 笔记。");
+      const source = await repository.resolveLatest(item.object.objectId);
+      if (source.lifecycle !== "active" || source.kind !== "content.note")
+        throw new Error("原笔记已不可用。");
+      const destination = folders.find((folder) => folder.folderId === folderId);
+      if (destination?.external) {
+        await writeExternal({ title: item.title, text: objectText(source) }, destination.external);
+        await refreshFiles();
+        return;
+      }
+      const object = await repository.copy(refOf(source));
+      const target = { kind: "object" as const, ref: refOf(object), followLatest: true };
+      if (folderId !== NOTES_ROOT && folderId !== "default/note") await notes.collect(target, folderId, false, true);
+      setSelectedKey(notesTargetKey(target));
+    }),
+    async listTrash() {
+      if (!active()) throw new Error("账号已切换。");
+      const items: NotesItem[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await repository.search("", cursor, undefined, "archived");
+        for (const object of page.objects) {
+          if (object.kind === "content.note") items.push(fromObject(object));
+        }
+        cursor = page.cursor;
+      } while (cursor);
+      if (!active()) throw new Error("账号已切换。");
+      return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    },
+    setTrashed: (item, trashed, destination) =>
+      perform(async () => {
+        let object = item.object;
+        if (item.target.kind === "external-file") {
+          const { mountId, path } = item.target;
+          if (latest.current.fileOperationAllowed?.(item.target) === false) throw new Error("请先保存或放弃已打开文件中的修改。");
+          if (!files.setCanvasTrashed || !/\.(md|markdown)$/i.test(path) ||
+            !(await files.listMounts()).some((mount) => mount.id === mountId && mount.kind === "directory"))
+            throw new Error("请先连接文件所在目录并取得写入授权。");
+          const snapshot = await files.readFile(mountId, path);
+          if (!snapshot.version) throw new Error("文件已变化，请重新打开。");
+          object = (await fromFile(snapshot)).object;
+        }
+        if (object?.kind !== "content.note") throw new Error("此条目由来源管理。");
+        const current = await repository.resolveLatest(object.objectId);
+        if (current.revision !== object.revision || current.lifecycle !== (trashed ? "active" : "archived"))
+          throw new Error("笔记已变化，请刷新后重试。");
+        const restore = !trashed ? await repository.planTrashFileRestore(current, destination) : undefined;
+        const archivedFile = restore?.file;
+        if (!trashed && archivedFile) {
+          if (!files.setCanvasTrashed) throw new Error("请在拥有目录授权的桌面端恢复笔记。");
+          await files.setCanvasTrashed(archivedFile, false, restore.restorePath);
+          if (restore.restorePath && restore.restorePath !== archivedFile.path) {
+            await repository.renameNoteFileProjection(archivedFile.mountId, archivedFile.path, restore.restorePath);
+            await notes.renameFileReferences(archivedFile.mountId, archivedFile.path, restore.restorePath);
+            await repository.setObjectFileBinding(current.objectId,
+              { ...archivedFile, path: restore.restorePath, version: archivedFile.expectedVersion, objectRevision: current.revision });
+          }
+        }
+        const externalTarget = item.target.kind === "external-file" ? item.target : undefined;
+        const file = trashed && externalTarget ? await (async () => {
+          const { mountId, path } = externalTarget;
+          const binding = await repository.getObjectFileBinding(current.objectId);
+          if (!binding?.version || binding.mountId !== mountId || binding.path !== path)
+            throw new Error("文件已变化，请重新打开。");
+          return { mountId, path, expectedVersion: binding.version, operation: `${current.objectId}/${current.revision}` };
+        })() : undefined;
+        await repository.setLifecycle(refOf(current), trashed ? "archived" : "active", file);
+        if (file) {
+          await files.setCanvasTrashed!(file, true);
+          latest.current.externalFileRemoved?.(file);
+          await refreshFiles();
+        }
+        setSelectedKey("");
       }),
     collect: (item, destination) => collect(item.target, destination),
     removeReference: (item) =>
@@ -1007,5 +1155,13 @@ export function useNotesController(input: {
             await collect({ kind: "object", ref }, destination);
       }),
   };
-  return { model, port, refresh };
+  return { model, port, refresh, restore: (object: ObjectEnvelope, destination?: string) => model.setTrashed!(fromObject(object), false, destination) };
+}
+
+function validateNoteTitle(title: string) {
+  const value = title.trim();
+  if (!value || value.length > 100 || /[\r\n]/.test(value)) {
+    throw new Error("请输入 1–100 个字符的单行笔记标题。");
+  }
+  return value;
 }

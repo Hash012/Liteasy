@@ -58,6 +58,24 @@ test("offline board persists references, relations, keyboard movement and contex
   await expect(page.locator(".object-library > div")).toHaveCount(2);
 });
 
+test("the whiteboard context menu opens and closes the shared trash", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  const board = page.getByRole("region", { name: "研究白板", exact: true });
+  await board.locator(".object-workbench-title").click({ button: "right" });
+  const trashItem = page.getByRole("menuitem", { name: "回收站", exact: true });
+  await expect(trashItem.locator("svg")).toHaveCount(1);
+  await trashItem.click();
+  const trash = page.getByRole("dialog", { name: "回收站", exact: true });
+  await trash.getByRole("group", { name: "类型" }).getByRole("button", { name: "白板" }).click();
+  await expect(trash.getByText("没有已删除的白板")).toBeVisible();
+  await trash.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(trash).toHaveCount(0);
+  await expect(board).toBeVisible();
+});
+
 test("PDF drag captures a real document fragment and preserves its source after reload", async ({
   page,
 }) => {

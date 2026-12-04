@@ -81,10 +81,10 @@ test("Notes preserves a nested Vault tree and customized icons across reload", a
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
   const tree = notes.getByRole("tree", { name: "笔记文件夹" });
-  await expect(tree.getByRole("treeitem", { name: "extern/Research Vault/CSLife", exact: true })).toBeVisible();
-  await expect(tree.getByRole("treeitem", { name: "extern/Research Vault/CSLife/Dev-Design", exact: true })).toHaveCount(0);
+  await expect(tree.getByRole("treeitem", { name: "外部笔记/Research Vault/CSLife", exact: true })).toBeVisible();
+  await expect(tree.getByRole("treeitem", { name: "外部笔记/Research Vault/CSLife/Dev-Design", exact: true })).toHaveCount(0);
   await tree.getByRole("button", { name: "展开 CSLife", exact: true }).click();
-  const child = tree.getByRole("treeitem", { name: "extern/Research Vault/CSLife/Dev-Design", exact: true });
+  const child = tree.getByRole("treeitem", { name: "外部笔记/Research Vault/CSLife/Dev-Design", exact: true });
   await child.click();
   const file = notes.getByRole("button", { name: "查看笔记 Research.md", exact: true });
   await expect(file).toBeVisible();

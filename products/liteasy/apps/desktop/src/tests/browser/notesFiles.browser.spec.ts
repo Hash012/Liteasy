@@ -1,6 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
 test("Markdown import uses a real file chooser, lists filenames and persists editable content", async ({
   page,
 }, testInfo) => {
@@ -11,10 +15,9 @@ test("Markdown import uses a real file chooser, lists filenames and persists edi
     .getByRole("button", { name: "笔记", exact: true })
     .click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
+  await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();
   const chooser = page.waitForEvent("filechooser");
-  await notes
-    .getByRole("button", { name: "导入 Markdown 文件", exact: true })
-    .click();
+  await page.getByRole("menuitem", { name: "导入 Markdown 文件", exact: true }).click();
   await (
     await chooser
   ).setFiles({
@@ -24,33 +27,29 @@ test("Markdown import uses a real file chooser, lists filenames and persists edi
       "---\ntags: [research]\n---\n# 文献梳理\n此正文只在打开文件后展示。\n\n## AI review\n注意证据边界。",
     ),
   });
-  const entry = notes.getByRole("button", {
-    name: "查看笔记 Literature.md",
+  const entry = notes.getByRole("treeitem", {
+    name: "Literature.md",
     exact: true,
   });
   await expect(entry).toBeVisible();
-  const list = notes.getByRole("list", { name: "笔记条目" });
+  const list = notes.getByRole("tree", { name: "笔记文件夹" });
   await expect(list).toContainText("Literature.md");
   await expect(list).not.toContainText("此正文只在打开文件后展示。");
-  await entry.click();
-  const preview = notes.getByRole("region", {
-    name: "打开的笔记",
-    exact: true,
-  });
+  await entry.dblclick();
+  const preview = page.locator(".note-editor-workspace");
   await expect(preview).toContainText("注意证据边界。");
-  await notes.getByRole("button", { name: "编辑笔记", exact: true }).click();
-  await notes
-    .getByRole("textbox", { name: "笔记正文", exact: true })
+  await preview
+    .getByRole("textbox", { name: "Markdown 源码", exact: true })
     .fill(
       "# 文献梳理\n修改后的 Markdown 正文。\n\n## AI review\n保留可编辑的 review。",
     );
-  await notes.getByRole("button", { name: "保存", exact: true }).click();
+  await preview.getByRole("button", { name: "保存", exact: true }).click();
   await expect(entry).toBeVisible();
   await expect(preview).toContainText("修改后的 Markdown 正文。");
   await page.reload();
   await expect(entry).toBeVisible();
   await expect(list).not.toContainText("修改后的 Markdown 正文。");
-  await entry.click();
+  await entry.dblclick();
   await expect(preview).toContainText("保留可编辑的 review。");
   await expect(notes.getByRole("alert")).toHaveCount(0);
   await page.screenshot({
@@ -103,20 +102,16 @@ test("a plain PDF highlight drags into Notes as a persisted entry reference", as
     .getByRole("button", { name: "笔记", exact: true })
     .click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
-  await expect(notes.getByRole("listitem")).toHaveCount(0);
-  await summary.dragTo(notes.locator(".notes-content"));
-  await expect(notes.getByRole("listitem")).toHaveCount(1);
-  await notes.getByRole("button", { name: /^查看笔记 / }).click();
-  await expect(notes.getByRole("region", { name: "打开的笔记" })).toContainText(
-    quote,
-  );
+  const paperFolder = notes.getByRole("treeitem", { name: "Liteasy/论文笔记", exact: true });
+  await summary.dragTo(paperFolder);
+  await paperFolder.click();
+  const entry = notes.getByRole("treeitem", { name: quote.trim(), exact: false });
+  await expect(entry).toHaveCount(1);
+  await entry.dblclick();
   await expect(page.locator("section.object-workbench")).toHaveCount(0);
   await page.reload();
-  await expect(notes.getByRole("listitem")).toHaveCount(1);
-  await notes.getByRole("button", { name: /^查看笔记 / }).click();
-  await expect(notes.getByRole("region", { name: "打开的笔记" })).toContainText(
-    quote,
-  );
+  await paperFolder.click();
+  await expect(entry).toHaveCount(1);
   await expect(notes.getByRole("alert")).toHaveCount(0);
   await expect(paper.locator(".pdf-text-layer")).not.toBeEmpty({
     timeout: 30000,

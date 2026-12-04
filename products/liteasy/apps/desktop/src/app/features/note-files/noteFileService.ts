@@ -32,7 +32,12 @@ export type NoteFileChoice = {
 };
 export type ImportedNoteFile = { name: string; path: string; text: string };
 export type NoteImage = { mediaType: string; base64: string; byteLength: number };
+export type CanvasTrashFile = { mountId: string; path: string; operation: string; expectedVersion: string };
 export interface NoteFileService {
+  renameNoteFile?(mountId: string, path: string, next: string, expectedVersion: string): Promise<NoteFileSnapshot>;
+  readTrashFile?(file: CanvasTrashFile): Promise<string>;
+  purgeTrashFile?(file: CanvasTrashFile): Promise<void>;
+  setCanvasTrashed?(file: CanvasTrashFile, trashed: boolean, destination?: string): Promise<void>;
   readImage?(mountId: string, path: string): Promise<NoteImage>;
   managedCanvas?(objectId: string): Promise<NoteFileSnapshot>;
   editingStatus?(mountId: string, path: string): Promise<ExternalEditingStatus>;
@@ -115,6 +120,10 @@ export function createNoteFileService(
   };
   const backend: NoteFileService = isTauri()
     ? {
+        renameNoteFile: (mountId, path, next, expectedVersion) => call("renameNoteFile", { mountId, path, next, expectedVersion }),
+        readTrashFile: (file) => call("readTrashFile", file),
+        purgeTrashFile: (file) => call("purgeTrashFile", file),
+        setCanvasTrashed: (file, trashed, destination) => call("setCanvasTrashed", { ...file, trashed, destination }),
         readImage: (mountId, path) => call("readImage", { mountId, path }),
         managedCanvas: (objectId) => call("managedCanvas", { objectId }),
         editingStatus: async (mountId, path) => {
@@ -140,11 +149,28 @@ export function createNoteFileService(
     return result;
   };
   return {
+    ...(backend.renameNoteFile ? { renameNoteFile: (mountId: string, path: string, next: string, expectedVersion: string) => {
+      validateNotePath(path);
+      validateNotePath(next);
+      return wrap(() => backend.renameNoteFile!(mountId, path, next, expectedVersion)).then((snapshot) => { fileChanged(snapshot); return snapshot; });
+    } } : {}),
     readImage: (mountId, path) => {
       validateNotePath(path, false);
       if (!/\.(png|jpe?g|gif|webp)$/i.test(path)) return Promise.reject(new Error("不支持的图片格式。"));
       return wrap(() => { if (!backend.readImage) throw new Error("此环境无法读取图片。"); return backend.readImage(mountId, path); });
     },
+    ...(backend.readTrashFile && backend.purgeTrashFile ? {
+      readTrashFile: (file: CanvasTrashFile) => wrap(() => backend.readTrashFile!(file)),
+      purgeTrashFile: (file: CanvasTrashFile) => wrap(() => backend.purgeTrashFile!(file)),
+    } : {}),
+    ...(backend.setCanvasTrashed ? { setCanvasTrashed: (file: CanvasTrashFile, trashed: boolean, destination?: string) => {
+      validateNotePath(file.path);
+      if (destination) validateNotePath(destination);
+      const path = destination ?? file.path;
+      return wrap(() => backend.setCanvasTrashed!(file, trashed, destination)).then(() => fileChanged({
+        ...file, path, kind: "file", text: "", version: file.expectedVersion, name: path.split("/").at(-1)!,
+      }));
+    } } : {}),
     ...(backend.managedCanvas ? { managedCanvas: (objectId: string) => wrap(() => backend.managedCanvas!(objectId)) } : {}),
     editingStatus: (id, path) => wrap(() => backend.editingStatus?.(id, path) ?? Promise.resolve({ available: false, open: false, editing: false })),
     listMounts: () => wrap(() => backend.listMounts()),

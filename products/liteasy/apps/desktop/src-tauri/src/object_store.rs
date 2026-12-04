@@ -63,10 +63,28 @@ fn get(connection: &Connection, scope: &str, key: &str) -> Result<Option<ObjectR
     })
     .transpose()
 }
+const RETENTION_GENERATION: &str = "retention-generation";
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedPurge {
+    object_id: String,
+    generation: Option<String>,
+}
+
 fn commit(
     connection: &mut Connection,
     scope: &str,
     changes: &[ObjectChange],
+) -> Result<(), String> {
+    commit_checked(connection, scope, changes, None)
+}
+
+fn commit_checked(
+    connection: &mut Connection,
+    scope: &str,
+    changes: &[ObjectChange],
+    purge: Option<&ArchivedPurge>,
 ) -> Result<(), String> {
     if changes.len() > 1000 {
         return Err("persistence_failed: transaction too large".into());
@@ -75,8 +93,27 @@ fn commit(
     let tx = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
+    let previous_generation = get(&tx, scope, RETENTION_GENERATION)?;
+    if let Some(purge) = purge {
+        if previous_generation.as_ref().map(|row| &row.version) != purge.generation.as_ref() {
+            return Err("revision_conflict".into());
+        }
+        let head =
+            get(&tx, scope, &format!("head/{}", purge.object_id))?.ok_or("revision_conflict")?;
+        if head.value["lifecycle"] != "archived"
+            || !matches!(
+                head.value["kind"].as_str(),
+                Some("content.note" | "workspace.board")
+            )
+        {
+            return Err("revision_conflict".into());
+        }
+    }
     for change in changes {
-        if change.key.len() > 2048 || !keys.insert(&change.key) {
+        if change.key == RETENTION_GENERATION
+            || change.key.len() > 2048
+            || !keys.insert(&change.key)
+        {
             return Err("persistence_failed: invalid key".into());
         }
         let previous = get(&tx, scope, &change.key)?;
@@ -86,6 +123,14 @@ fn commit(
         if (change.key.starts_with("revision/")
             || (change.key.starts_with("visual-block/") && change.key.split('/').count() == 3))
             && previous.is_some()
+            && !purge.is_some_and(|purge| {
+                change.row.is_none()
+                    && ["revision", "visual-block"].iter().any(|prefix| {
+                        change
+                            .key
+                            .starts_with(&format!("{prefix}/{}/", purge.object_id))
+                    })
+            })
         {
             return Err("revision_conflict: immutable revision".into());
         }
@@ -111,6 +156,19 @@ fn commit(
             }
         }
     }
+    let previous = previous_generation
+        .and_then(|row| row.version.parse::<u64>().ok())
+        .unwrap_or(0);
+    tx.execute(
+        "INSERT INTO object_records(scope,key,version,value) VALUES (?1,?2,?3,'null')
+        ON CONFLICT(scope,key) DO UPDATE SET version=excluded.version",
+        params![
+            scope,
+            RETENTION_GENERATION,
+            previous.saturating_add(1).to_string()
+        ],
+    )
+    .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
 }
 #[tauri::command]
@@ -254,6 +312,7 @@ pub fn object_store_commit(
     app: AppHandle,
     scope: String,
     mut changes: Vec<ObjectChange>,
+    purge: Option<ArchivedPurge>,
 ) -> Result<(), String> {
     let _guard = WRITE_LOCK.lock().map_err(|_| "persistence_failed")?;
     let mut connection = open(&app, &scope)?;
@@ -333,7 +392,7 @@ pub fn object_store_commit(
                 }
             }
         }
-        commit(&mut connection, &scope, &changes)
+        commit_checked(&mut connection, &scope, &changes, purge.as_ref())
     })();
     if result.is_err() {
         for (key, path) in staged {

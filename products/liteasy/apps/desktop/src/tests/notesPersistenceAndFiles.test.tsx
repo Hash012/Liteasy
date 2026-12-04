@@ -173,6 +173,38 @@ describe("durable Notes with unavailable optional sources", () => {
     expect(reopened.result.current.model.error).toBe("");
   });
 
+  it("copies a note independently and restores a trashed note with its original identity", async () => {
+    const f = fixture();
+    const { result } = renderHook(() => useNotesController(f.input));
+    await act(async () => { await result.current.model.createNote("", "空白笔记"); });
+    const original = result.current.model.items.find((item) => item.title === "空白笔记")!;
+    await act(async () => { await result.current.model.pasteNote!(original); });
+    await act(async () => { await result.current.model.setTrashed!(original, true); });
+    expect(result.current.model.items.map((item) => item.title)).toContain("空白笔记（副本）");
+    expect(result.current.model.items.map((item) => item.title)).not.toContain("空白笔记");
+    const [trashed] = await result.current.model.listTrash!();
+    expect(trashed.object?.objectId).toBe(original.object?.objectId);
+    await act(async () => { await result.current.model.setTrashed!(trashed, false); });
+    expect(result.current.model.items.find((item) => item.title === "空白笔记")?.object?.objectId).toBe(original.object?.objectId);
+    expect(await result.current.model.listTrash!()).toEqual([]);
+  });
+
+  it("renames and moves an app folder while preserving contents and rejecting cycles", async () => {
+    const f = fixture();
+    const { result } = renderHook(() => useNotesController(f.input));
+    await act(async () => { await result.current.model.createFolder("父目录"); });
+    const parentId = result.current.model.folderId;
+    await act(async () => { await result.current.model.createFolder("子目录"); });
+    const childId = result.current.model.folderId;
+    await act(async () => { await result.current.model.createNote("正文", "标题"); });
+    await act(async () => {
+      await expect(result.current.model.updateFolder!(parentId, childId, "父目录")).rejects.toThrow("不能把目录移入自身或子目录");
+    });
+    await act(async () => { await result.current.model.updateFolder!(childId, "root", "新名称"); });
+    expect(result.current.model.folders.find((folder) => folder.folderId === childId)).toMatchObject({ parentId: "root", name: "新名称" });
+    expect(result.current.model.items.find((item) => item.title === "标题")?.text).toBe("正文");
+  });
+
   it("does not await a hanging remote source when a local note is saved", async () => {
     const f = fixture();
     const { result } = renderHook(() =>

@@ -54,6 +54,7 @@ function getDockItemIcon(itemId: DockItemId) {
     case "board":
       return <WhiteboardRegular />;
     case "paper-note":
+    case "note-editor":
     case "note-file-reader":
     case "notes":
       return <NoteRegular />;
@@ -455,7 +456,7 @@ export function DockRegion({
                         draggable={descriptor.allowedRegions.length > 1}
                         id={`dock-tab-${regionId}-${itemId}`}
                         onClick={() => onActivateItem(itemId)}
-                        data-reading-entry={["reader", "paper-note", "note-file-reader", "document-reader", "recommendation-reader", "board"].includes(itemId) ? "true" : undefined}
+                        data-reading-entry={["reader", "paper-note", "note-editor", "note-file-reader", "document-reader", "recommendation-reader", "board"].includes(itemId) ? "true" : undefined}
                         onDragEnd={() => setDropActive(false)}
                         onDragStart={(event) => {
                           event.dataTransfer.effectAllowed = "move";

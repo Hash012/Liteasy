@@ -26,7 +26,21 @@ export function formatMarkdown(value: string, range: MarkdownSelection, command:
     return replace(start, end, marker + text + marker, marker.length, marker.length + text.length);
   };
   switch (command) {
-    case "bold": return wrap("**", "加粗文字");
+    case "bold": {
+      if (!selected) return wrap("**", "加粗文字");
+      const paragraphs = selected.split(/(\r?\n[ \t]*\r?\n)/);
+      const formatted = paragraphs.map((paragraph) => {
+        const text = paragraph.trim();
+        if (!text) return paragraph;
+        const from = paragraph.indexOf(text);
+        const emphasized = text.startsWith("**") && text.endsWith("**") && text.length > 4
+          ? text.slice(2, -2)
+          : `**${text}**`;
+        return paragraph.slice(0, from) + emphasized + paragraph.slice(from + text.length);
+      });
+      if (selected === selected.trim() && paragraphs.length === 1) return wrap("**", "加粗文字");
+      return replace(start, end, formatted.join(""));
+    }
     case "italic": return wrap("*", "斜体文字");
     case "strike": return wrap("~~", "删除线文字");
     case "code": {

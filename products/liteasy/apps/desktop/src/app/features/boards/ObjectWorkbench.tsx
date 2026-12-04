@@ -1,3 +1,4 @@
+import { BoardTrashDialog, type BoardTrashActions } from "./BoardTrashDialog";
 import { boardFileDisplayName, boardFileLocationLabel } from "./boardFilePresentation";
 import { DisclosureSection } from "../../shared/ui/productPrimitives";
 import { OptionPicker } from "../../shared/ui/productPrimitives";
@@ -43,6 +44,7 @@ import {
   SaveRegular,
   SaveCopyRegular,
   DeleteRegular,
+  MoreHorizontalRegular,
 } from "@fluentui/react-icons";
 import {
   connectionPath,
@@ -73,7 +75,7 @@ import type { ContextRef, ContextSnapshot } from "../context/objectContext";
 import { AssistantMarkdown } from "../assistant/AssistantMarkdown";
 import { useObjectWorkbench } from "../objects/objectWorkbenchPort";
 import "./objectWorkbench.css";
-export type WorkbenchViewModel = {
+export type WorkbenchViewModel = Partial<BoardTrashActions> & {
   extensions?: ExtensionPackagesModel;
   opened?: ResolvedObject;
   openLink(link: string): Promise<void>;
@@ -131,9 +133,15 @@ export type WorkbenchViewModel = {
   ): Promise<unknown>;
   removeConnection?(edgeId: string): Promise<unknown>;
 };
-export function ObjectWorkbench({ model }: { model: WorkbenchViewModel }) {
+export function ObjectWorkbench({ model, openTrash }: { model: WorkbenchViewModel; openTrash?(): void }) {
   const exportPort = useDocumentExportPort();
   const [exportReport, setExportReport] = useState(false);
+  const [trash, setTrash] = useState<ObjectEnvelope | "trash">();
+  const [boardMenuTarget, setBoardMenuTarget] = useState<{ getBoundingClientRect(): DOMRect }>();
+  const [boardMenu, setBoardMenu] = useState(false);
+  const trashActions = model.describeBoardTrash && model.trashBoard && model.restoreBoard && model.listTrashedBoards
+    ? { describeBoardTrash: model.describeBoardTrash, trashBoard: model.trashBoard, restoreBoard: model.restoreBoard, listTrashedBoards: model.listTrashedBoards }
+    : undefined;
   const boardAppearance = useBlockPresentation(model.repository, model.board?.objectId);
   useEffect(() => {
     if (!model.visible) return;
@@ -413,11 +421,30 @@ export function ObjectWorkbench({ model }: { model: WorkbenchViewModel }) {
 
   return (
     <section className="object-workbench" aria-label="研究白板">
-      <header className="object-workbench-header">
+      {trash && trashActions ? <BoardTrashDialog target={trash} actions={trashActions} close={() => setTrash(undefined)} /> : null}
+      <header className="object-workbench-header" onContextMenu={(event) => {
+        if (trashActions && !event.defaultPrevented) {
+          event.preventDefault();
+          const point = new DOMRect(event.clientX, event.clientY, 0, 0);
+          setBoardMenuTarget({ getBoundingClientRect: () => point });
+          setBoardMenu(true);
+        }
+      }}>
         <span className="object-workbench-title">
           {model.board?.title ?? "研究白板"}
         </span>
         <span className="object-board-file-actions">
+          {trashActions ? <Menu open={boardMenu} positioning={boardMenuTarget && { target: boardMenuTarget }} onOpenChange={(_, data) => { setBoardMenu(data.open); if (!data.open) setBoardMenuTarget(undefined); }}>
+            <MenuTrigger disableButtonEnhancement><Button size="small" appearance="subtle"
+              aria-label="白板更多操作" title="白板更多操作" icon={<MoreHorizontalRegular />}
+              onKeyDown={(event) => {
+                if (event.shiftKey && event.key === "F10") { event.preventDefault(); setBoardMenu(true); }
+              }} /></MenuTrigger>
+            <MenuPopover><MenuList>
+              {model.board ? <MenuItem icon={<DeleteRegular />} onClick={() => setTrash(model.board)}>删除白板…</MenuItem> : null}
+              <MenuItem icon={<DeleteRegular />} onClick={() => openTrash ? openTrash() : setTrash("trash")}>{openTrash ? "回收站" : "白板回收站"}</MenuItem>
+            </MenuList></MenuPopover>
+          </Menu> : null}
           {model.chooseBoardFile ? (
             <Tooltip content="打开白板文件" relationship="description">
               <Button
@@ -486,6 +513,15 @@ export function ObjectWorkbench({ model }: { model: WorkbenchViewModel }) {
         onPointerUpCapture={navigation.onPointerUpCapture}
         onPointerCancelCapture={navigation.onPointerUpCapture}
         onDoubleClick={navigation.onDoubleClick}
+        onContextMenu={(event) => {
+          if (!trashActions || event.defaultPrevented ||
+            !(event.target instanceof Element) ||
+            !event.target.matches(".object-board, .object-board-world, .object-board-canvas")) return;
+          event.preventDefault();
+          const point = new DOMRect(event.clientX, event.clientY, 0, 0);
+          setBoardMenuTarget({ getBoundingClientRect: () => point });
+          setBoardMenu(true);
+        }}
         onKeyDown={(event) => {
           navigation.onKeyDown(event);
           if ((event.target as Element).closest("input,textarea,select,[contenteditable=true]")) return;
@@ -829,6 +865,19 @@ export function ObjectWorkbench({ model }: { model: WorkbenchViewModel }) {
             <Button appearance="subtle" onClick={() => void navigator.clipboard.writeText(model.boardFile!.path).catch(() => model.setStatus("复制位置失败，请手动选择路径复制。"))}>复制文件位置</Button>
           </DisclosureSection> : null}
           <div className="object-toolbar">
+            <div onContextMenu={(event) => {
+              if (trashActions && !event.defaultPrevented) {
+          event.preventDefault();
+          const point = new DOMRect(event.clientX, event.clientY, 0, 0);
+          setBoardMenuTarget({ getBoundingClientRect: () => point });
+          setBoardMenu(true);
+        }
+            }} onKeyDown={(event) => {
+              if (trashActions && event.shiftKey && event.key === "F10") {
+                event.preventDefault();
+                setBoardMenu(true);
+              }
+            }}>
             <OptionPicker aria-label="选择白板" scopeKey={model.repository.scopeId} selectedDisplay={model.board ? { value: model.board.objectId, scopeKey: model.repository.scopeId, state: "ready", label: model.board.title } : undefined} value={String(model.board?.objectId ?? "")} onValueChange={nextValue => {
                 const object = model.objects.find(
                   (o) => o.objectId === nextValue,
@@ -837,6 +886,7 @@ export function ObjectWorkbench({ model }: { model: WorkbenchViewModel }) {
               }} options={[{ value: String(""), label: String("\u9009\u62E9\u767D\u677F"), disabled: true }, ...(model.objects
     .filter((o) => o.kind === "workspace.board")
     .map((o) => ({ value: String(o.objectId), label: String(o.title) })))]} />
+            </div>
             <Input
               aria-label="新白板名称"
               value={boardTitle}

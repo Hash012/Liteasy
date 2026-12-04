@@ -347,19 +347,6 @@
       "coverage": "Chromium 触控模拟 412×915；4 个 accessible combobox / 44px / 长名称 / 离线状态 / 选择后发送可用；没有在 Android/iOS 真机或原生屏幕阅读器中手工验收。"
     },
     {
-      "fingerprint": "dbc3476b9b038ad3137da5ee",
-      "file": "products/marketing/index.html",
-      "rule": "template-select",
-      "control": "waitlist role",
-      "reviewedGitBlob": "07e12618775acc384388df51564f92ab973b515a",
-      "decision": "platform-exception",
-      "owner": "marketing",
-      "renderedSurface": "waitlist role",
-      "reason": "静态营销表单保留 native required/name 和浏览器约束校验、移动系统 popup；没有引入 React。样式与页面匹配，44px 触控高度。",
-      "acceptanceTest": "products/marketing/tests/verifyMarketingBrowser.mjs: role validity.valueMissing, requestSubmit blocked before choice, actual POST role/email, 390px height",
-      "coverage": "真实 Chromium 1440/390，拦截合成 API 请求断言 payload；没有向真实体验申请 API 提交。"
-    },
-    {
       "fingerprint": "9b7930bcc0dc38799620e284",
       "file": "products/liteasy/apps/desktop/src/app/features/pdf/QuickAskSurface.tsx",
       "rule": "source-disclosure-wrapper",

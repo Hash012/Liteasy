@@ -81,6 +81,12 @@
   gap: 6px;
   margin-bottom: 12px;
 }
+.notes-editor > label,
+.notes-inline-editor > label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
 .notes-editor textarea {
   min-height: 110px;
 }
@@ -286,3 +292,10 @@
 .notes-item-excerpt .content-excerpt { max-height: none; color: var(--text-primary); line-height: 1.6; }
 .notes-item-excerpt :is(.markdown-content, .content-view__source) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: var(--fontSizeBase300); line-height: 1.6; }
 .notes-item-excerpt .markdown-content :is(p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, li, pre) { margin-block: 0; font-size: inherit; line-height: inherit; }
+
+.notes-panel.is-tree-only .notes-folders { flex: 1 1 0; min-width: 0; min-height: 0; max-height: none; border: 0; }
+.notes-panel.is-tree-only .notes-content { flex: 0 0 0; padding: 0; overflow: visible; }
+.notes-panel.is-tree-only :is(.notes-breadcrumb, .notes-child-folders) { display: none; }
+.note-editor-workspace { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; padding: 12px; }
+.note-editor-workspace > :is(.notes-editor, .notes-inline-editor) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.note-editor-workspace .markdown-live-editor { flex: 1; min-height: 0; }

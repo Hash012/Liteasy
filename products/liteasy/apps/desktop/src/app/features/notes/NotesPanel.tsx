@@ -1,3 +1,7 @@
+import { createPortal } from "react-dom";
+import { MarkdownLiveEditor } from "../markdown/MarkdownLiveEditor";
+import { BoardTrashDialog } from "../boards/BoardTrashDialog";
+import type { ObjectEnvelope } from "../objects/object.types";
 import { useUiTranslation } from "../../shared/i18n/useUiTranslation";
 import { DisclosureSection } from "../../shared/ui/productPrimitives";
 import { OptionPicker, ControlToolbar } from "../../shared/ui/productPrimitives";
@@ -8,15 +12,16 @@ import { SearchHighlight } from "../search/SearchOptions";
 import { NoteLabelFilter, emptyNoteFilter, matchesNoteFilter } from "./NoteLabelFilter";
 import { noteLabelEntries, noteLabels, resolvedNoteLabels, type NoteLabel } from "./noteLabels";
 import { useMarkdownEditing } from "../markdown/MarkdownEditingContext";
-import { NotesInlineEditor } from "./NotesInlineEditor";
+import { NotesInlineEditor, type OpenNoteActions } from "./NotesInlineEditor";
 import { PaperAnchorReferences } from "../paper-anchors/PaperAnchorReferences";
 import { ResourceLocationButton } from "../resource-filesystem/ResourceLocationButton";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MenuItemCheckbox, Input, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip,  } from "@fluentui/react-components";
+import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, MenuItemCheckbox, Input, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip,  } from "@fluentui/react-components";
 import {
   AddRegular,
   ArrowClockwiseRegular,
   ArrowImportRegular,
+  ClipboardPasteRegular,
   FolderOpenRegular,
   ArrowUpRightRegular,
   CopyRegular,
@@ -51,7 +56,7 @@ import { legacyContent } from "../markdown/contentFragment";
 import { PdfAnnotationMarkdown } from "../pdf/PdfAnnotationMarkdown";
 import { LibraryIconProvider, LibraryIconMenuItem, LibraryItemIcon } from "../library/LibraryItemIcon";
 import { NotesFolderTree } from "./NotesFolderTree";
-import { notesFolderChildren, notesFolderPath } from "./notesHierarchy";
+import { notesAncestors, notesFolderChildren, notesFolderPath } from "./notesHierarchy";
 import "./notes.css";
 
 function IconButton({
@@ -78,14 +83,15 @@ function IconButton({
     </Tooltip>
   );
 }
-export function NotesPanel({ model }: { model: NotesViewModel }) {
+type NoteWorkspace = { host: HTMLDivElement | null; open(): void; openTrash(): void };
+export function NotesPanel({ model, workspace }: { model: NotesViewModel; workspace?: NoteWorkspace }) {
   const scope = model.scopeId ?? "local";
-  return <LibraryIconProvider key={scope} scope={scope}><NotesPanelContent model={model} /></LibraryIconProvider>;
+  return <LibraryIconProvider key={scope} scope={scope}><NotesPanelContent model={model} workspace={workspace} /></LibraryIconProvider>;
 }
 function noteIconKey(item: NotesItem) {
   return item.object ? `object:${item.object.objectId}` : item.key;
 }
-function NotesPanelContent({ model }: { model: NotesViewModel }) {
+function NotesPanelContent({ model, workspace }: { model: NotesViewModel; workspace?: NoteWorkspace }) {
   const { tChinese } = useUiTranslation();
   const groupTitle = (group: { title: string; label?: string }) => {
     switch (group.label) {
@@ -108,31 +114,103 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
   const filteredItems = sortNotes(labeledItems.filter((item) => matchesNoteFilter(item.labels, filter)), sort);
   const groups = groupNotes(filteredItems);
   const [itemMenu, setItemMenu] = useState<string>();
+  const [locationMenu, setLocationMenu] = useState<string>();
+  const [toolbarMenu, setToolbarMenu] = useState(false);
+  const [copiedNote, setCopiedNote] = useState<NotesItem>();
   const filterCount = Number(Boolean(filter.label)) + Number(filter.hideTranslations) + Number(filter.hideLookup) + Number(filter.hideAiOnly);
   const selected = filteredItems.find((item) => item.key === model.selected?.key);
   const [visibleCount, setVisibleCount] = useState(100);
   useEffect(() => setVisibleCount(100), [model.folderId, model.query, filter]);
-  const [folderName, setFolderName] = useState<string>();
-  const [drafts, setDrafts] = useState<Record<string, { id: number; revision: number; text: string; item?: NotesItem } | undefined>>({});
+  const [boardTrash, setBoardTrash] = useState<ObjectEnvelope | "trash">();
+  const [trash, setTrash] = useState<NotesItem[]>();
+  const [trashTarget, setTrashTarget] = useState<NotesItem>();
+  const [folderTrashTarget, setFolderTrashTarget] = useState<NotesFolder>();
+  const [trashError, setTrashError] = useState("");
+  const [trashBusy, setTrashBusy] = useState(false);
+  const openNoteActions = useRef<OpenNoteActions>();
+  const openTrash = workspace?.openTrash ?? (model.listTrash ? () => void manageTrash()
+    : model.boardTrash ? () => setBoardTrash("trash") : undefined);
+  async function manageTrash(item?: NotesItem, trashed = false, save = false) {
+    if (trashBusy) return;
+    setTrashBusy(true);
+    setTrashError("");
+    try {
+      const actions = trashed && item?.key === opened?.key ? openNoteActions.current : undefined;
+      if (actions?.busy) throw new Error("笔记正在保存，请稍后重试。");
+      if (item) {
+        const target = save && actions?.dirty ? await actions.save() ?? item : item;
+        await model.setTrashed?.(target, trashed);
+        actions?.discard();
+      }
+      if (trashed) { setTrashTarget(undefined); if (item?.key === opened?.key) setOpened(undefined); }
+      else setTrash(await model.listTrash?.());
+    } catch (error) {
+      setTrashError(String(error));
+    } finally {
+      setTrashBusy(false);
+    }
+  }
+  const [newFolder, setNewFolder] = useState<{ name: string; parentId: string }>();
+  const [drafts, setDrafts] = useState<Record<string, { id: number; revision: number; text: string; title: string; item?: NotesItem } | undefined>>({});
   const nextDraftId = useRef(0);
   const savePending = useRef(false);
   const [saving, setSaving] = useState(false);
-  const currentDraft = drafts[model.folderId];
+  const [confirmDraft, setConfirmDraft] = useState<number>();
+  const draftForm = useRef<HTMLFormElement>(null);
+  const confirmedDraft = useRef<number>();
+  const [draftFolder, setDraftFolder] = useState<string>();
+  const draftFolderId = workspace ? draftFolder ?? model.folderId : model.folderId;
+  const currentDraft = drafts[draftFolderId];
   const draft = currentDraft?.text;
   const editingItem = currentDraft?.item;
-  const beginDraft = (text: string, item?: NotesItem) => {
-    const next = { id: ++nextDraftId.current, revision: 0, text, item };
-    setDrafts(previous => ({ ...previous, [model.folderId]: next }));
+  const [opened, setOpened] = useState<NotesItem>();
+  const openedItem = opened && (model.availableItems?.get(opened.key) ?? opened);
+  const [toolbarTarget, setToolbarTarget] = useState<{ getBoundingClientRect(): DOMRect }>();
+  const [rename, setRename] = useState<{ item: NotesItem; title: string }>();
+  const beginDraft = (text: string, item?: NotesItem, targetFolder = model.folderId) => {
+    if (workspace) { setOpened(undefined); setDraftFolder(targetFolder); workspace.open(); }
+    const next = { id: ++nextDraftId.current, revision: 0, text, title: item?.title ?? "", item };
+    setDrafts(previous => previous[targetFolder] && !item ? previous : { ...previous, [targetFolder]: next });
   };
+  const startFolder = (parentId = model.folderId) => setNewFolder({ name: "", parentId });
+  async function trashFolder() {
+    if (!folderTrashTarget || !model.trashFolder || trashBusy) return;
+    setTrashBusy(true);
+    setTrashError("");
+    try {
+      const inFolder = (id: string) => notesAncestors(id, model.folders).some((folder) => folder.folderId === folderTrashTarget.folderId);
+      if (Object.entries(drafts).some(([id, draft]) => draft && inFolder(id)))
+        throw new Error("该目录有未保存的草稿，请先保存或关闭草稿。");
+      const openedObjectId = opened?.object?.objectId;
+      const result = await model.trashFolder(folderTrashTarget.folderId, (ids) => {
+        if (openedObjectId && ids.includes(openedObjectId) && (openNoteActions.current?.dirty || openNoteActions.current?.busy))
+          throw new Error("该目录有未保存的笔记，请先保存或放弃修改。");
+      });
+      if (openedObjectId && result.archivedIds.includes(openedObjectId)) {
+        openNoteActions.current?.discard();
+        setOpened(undefined);
+      }
+      if (draftFolder && result.folderIds.has(draftFolder)) setDraftFolder(undefined);
+      setFolderTrashTarget(undefined);
+    } catch (error) {
+      setTrashError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setTrashBusy(false);
+    }
+  }
   const setDraft = (text: string | undefined) => setDrafts(previous => {
-    const current = previous[model.folderId];
-    return { ...previous, [model.folderId]: current && text !== undefined ? { ...current, revision: current.revision + 1, text } : undefined };
+    const current = previous[draftFolderId];
+    return { ...previous, [draftFolderId]: current && text !== undefined ? { ...current, revision: current.revision + 1, text } : undefined };
   });
   const [destination, setDestination] = useState(NOTES_ROOT);
   const [collecting, setCollecting] = useState<NotesItem>();
   const [inlineEditing, setInlineEditing] = useState<string>();
   const startEditing = (item: NotesItem) => {
-    if (item.target.kind === "external-file") model.openSource(item);
+    if (workspace && item.editable && item.target.kind === "object" && item.object?.kind === "content.note") {
+      setDraftFolder(undefined);
+      setOpened(item);
+      workspace.open();
+    } else if (item.target.kind === "external-file") model.openSource(item);
     else if (preference.mode === "live" && item.object?.kind === "content.note") { model.selectItem(item); setInlineEditing(item.key); }
     else beginDraft(item.text, item);
   };
@@ -226,25 +304,105 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
 
   };
   return (
-    <section className="notes-panel" aria-label="笔记" aria-busy={model.busy}>
+    <section className={workspace ? "notes-panel is-tree-only" : "notes-panel"} aria-label="笔记" aria-busy={model.busy}>
       {exportPort && exportItem ? <DocumentExportDialog open jobScope={exportPort.jobScope} sourceIdentity={JSON.stringify([model.scopeId, exportItem.key, exportItem.updatedAt, exportItem.target, exportItem.title, exportItem.text])} title={exportItem.title} initialFormat="markdown"
-        compile={(options, signal) => exportPort.compileNote(exportItem, options, signal)} publish={exportPort.publish}
+        compile={async (options, signal, format) => {
+          const item = format === "docx" && model.readSavedNote ? await model.readSavedNote(exportItem) : exportItem;
+          signal?.throwIfAborted();
+          return exportPort.compileNote(item, options, signal);
+        }} publish={exportPort.publish}
         onClose={() => setExportItem(undefined)} onOutcome={outcome => { if (outcome.status !== "cancelled") setExportMessage(outcome.record.location === "desktop" ? `已导出到 ${outcome.record.path}` : "已交给浏览器下载，保存位置由浏览器管理。"); }} /> : null}
       {exportMessage ? <p aria-live="polite">{exportMessage}</p> : null}
+      {boardTrash && model.boardTrash ? <BoardTrashDialog target={boardTrash} actions={model.boardTrash} close={() => setBoardTrash(undefined)} /> : null}
+      {trashError && !trash && !trashTarget && !folderTrashTarget ? <p role="alert">{trashError}</p> : null}
+      <Dialog open={Boolean(folderTrashTarget)} onOpenChange={(_, data) => {
+        if (!data.open && !trashBusy) { setFolderTrashTarget(undefined); setTrashError(""); }
+      }}>
+        <DialogSurface><DialogBody>
+          <DialogTitle>删除目录「{folderTrashTarget?.name}」</DialogTitle>
+          <DialogContent>
+            <p>是否确认删除该目录下所有文件，确认后将移入回收站，保存期限为30天</p>
+            <p>同时删除子目录。目录中的引用会移除，原件仍保存在来源位置。</p>
+            {trashError ? <p role="alert">{trashError}</p> : null}
+          </DialogContent>
+          <DialogActions>
+            <Button disabled={trashBusy} onClick={() => { setFolderTrashTarget(undefined); setTrashError(""); }}>取消</Button>
+            <Button appearance="primary" disabled={trashBusy} onClick={() => void trashFolder()}>确认删除</Button>
+          </DialogActions>
+        </DialogBody></DialogSurface>
+      </Dialog>
+      <Dialog open={Boolean(trash || trashTarget)} onOpenChange={(_, data) => {
+        if (!data.open && !trashBusy) {
+          setTrash(undefined);
+          setTrashTarget(undefined);
+          setTrashError("");
+        }
+      }}>
+        <DialogSurface>
+          <DialogBody>
+            <DialogTitle>{trashTarget ? "删除笔记" : "笔记回收站"}</DialogTitle>
+            <DialogContent>
+              {trashError ? <p role="alert">{trashError}</p> : null}
+              {trashTarget ? <p>将「{trashTarget.title}」移入回收站？
+                {trashTarget.key === opened?.key && openNoteActions.current?.dirty ? " 笔记有未保存的修改。" : ""}</p>
+                : trash?.length ? <ul>{trash.map((item) => <li key={item.key}>
+                  {item.title} <Button size="small" disabled={trashBusy} onClick={() => void manageTrash(item)}>恢复</Button>
+                </li>)}</ul> : <p>回收站为空</p>}
+            </DialogContent>
+            <DialogActions>
+              <Button disabled={trashBusy} onClick={() => {
+                setTrash(undefined);
+                setTrashTarget(undefined);
+                setTrashError("");
+              }}>{trashTarget ? "取消" : "关闭"}</Button>
+              {trashTarget ? (trashTarget.key === opened?.key && openNoteActions.current?.dirty ? <>
+                <Button disabled={trashBusy} onClick={() => void manageTrash(trashTarget, true)}>放弃并移入回收站</Button>
+                <Button appearance="primary" disabled={trashBusy} onClick={() => void manageTrash(trashTarget, true, true)}>保存后移入回收站</Button>
+              </> : <Button appearance="primary" disabled={trashBusy} onClick={() => void manageTrash(trashTarget, true)}>
+                移入回收站
+              </Button>) : null}
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
+      <Dialog open={Boolean(rename)} onOpenChange={(_, data) => { if (!data.open) setRename(undefined); }}>
+        <DialogSurface><form onSubmit={(event) => {
+          event.preventDefault();
+          if (rename && model.renameNote) void model.renameNote(rename.item, rename.title).then(() => setRename(undefined)).catch(() => undefined);
+        }}><DialogBody><DialogTitle>重命名笔记</DialogTitle>
+          <DialogContent><Input aria-label="笔记标题" required maxLength={100} value={rename?.title ?? ""}
+            onChange={(_, data) => setRename((current) => current && { ...current, title: data.value })} />
+            {model.error ? <p role="alert">{model.error}</p> : null}</DialogContent>
+          <DialogActions><Button onClick={() => setRename(undefined)}>取消</Button><Button type="submit" appearance="primary">确认</Button></DialogActions>
+        </DialogBody></form></DialogSurface>
+      </Dialog>
       <header className="notes-toolbar">
         <NoteRegular aria-hidden="true" />
         <strong>笔记</strong>
-        <IconButton
-          label="新建笔记"
-          icon={<AddRegular />}
-          onClick={() => beginDraft("")}
-        />
-        <Menu><MenuTrigger disableButtonEnhancement><IconAction density="compact" label="更多笔记操作" icon={<MoreHorizontalRegular />} /></MenuTrigger><MenuPopover><MenuList>
-          <MenuItem icon={<FolderAddRegular />} onClick={() => setFolderName("")}>新建目录</MenuItem>
+        <Menu positioning="below-end">
+          <MenuTrigger disableButtonEnhancement>
+            <IconAction density="compact" label="新建" icon={<AddRegular />} appearance="subtle" />
+          </MenuTrigger>
+          <MenuPopover><MenuList>
+            <MenuItem icon={<AddRegular />} onClick={() => beginDraft("")}>新建笔记</MenuItem>
+            <MenuItem icon={<FolderAddRegular />} onClick={() => startFolder()}>新建目录</MenuItem>
+          </MenuList></MenuPopover>
+        </Menu>
+        <Menu open={toolbarMenu} positioning={toolbarTarget && { target: toolbarTarget }} onOpenChange={(_, data) => { setToolbarMenu(data.open); if (!data.open) setToolbarTarget(undefined); }}><MenuTrigger disableButtonEnhancement><IconAction density="compact" label="更多笔记操作" icon={<MoreHorizontalRegular />} /></MenuTrigger><MenuPopover><MenuList>
+          <MenuItem icon={<AddRegular />} onClick={() => beginDraft("")}>新建笔记</MenuItem>
+          {model.pasteNote ? <MenuItem icon={<ClipboardPasteRegular />} disabled={!copiedNote} onClick={() => {
+            if (copiedNote) run(model.pasteNote!(copiedNote));
+          }}>粘贴笔记</MenuItem> : null}
+          <MenuItem icon={<FolderAddRegular />} onClick={() => startFolder()}>新建目录</MenuItem>
           <MenuItem icon={<ArrowImportRegular />} onClick={() => run(model.importFiles())}>导入 Markdown 文件</MenuItem>
           <MenuItem icon={<FolderOpenRegular />} onClick={() => run(model.connectFolder())}>连接文件夹 / Obsidian Vault</MenuItem>
+          {workspace ? <MenuItem icon={<DeleteRegular />} onClick={workspace.openTrash}>回收站</MenuItem> : model.boardTrash ? <MenuItem icon={<DeleteRegular />} onClick={() => setBoardTrash("trash")}>白板回收站</MenuItem> : null}
+          {!workspace && model.listTrash ? <MenuItem icon={<DeleteRegular />} onClick={() => void manageTrash()}>笔记回收站</MenuItem> : null}
           <MenuItem icon={<ArrowClockwiseRegular />} onClick={() => run(model.refresh())}>刷新笔记</MenuItem>
-          {folder && !folder.system ? <MenuItem icon={<DeleteRegular />} onClick={() => run(model.removeFolder())}>删除空目录</MenuItem> : null}
+          {folder && !folder.system && !folder.external ? <MenuItem icon={<DeleteRegular />} onClick={() => {
+            if (model.trashFolder) setFolderTrashTarget(folder);
+            else run(model.removeFolder());
+          }}>删除目录</MenuItem> : null}
         </MenuList></MenuPopover></Menu>
       </header>
       <ControlToolbar className="notes-filter-toolbar" label="笔记筛选与排序"><Input size="small"
@@ -267,22 +425,22 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
           {model.sourceWarning}
         </p>
       )}
-      {folderName !== undefined && (
+      {newFolder && (
         <form
           className="notes-create-folder"
           onSubmit={(event) => {
             event.preventDefault();
             void model
-              .createFolder(folderName)
-              .then(() => setFolderName(undefined))
+              .createFolder(newFolder.name, newFolder.parentId)
+              .then(() => setNewFolder((current) => current === newFolder ? undefined : current))
               .catch(() => undefined);
           }}
         >
           <Input
             autoFocus
             aria-label="目录名称"
-            value={folderName}
-            onChange={(_, data) => setFolderName(data.value)}
+            value={newFolder.name}
+            onChange={(_, data) => setNewFolder({ ...newFolder, name: data.value })}
           />
           <Button
             size="small"
@@ -293,14 +451,66 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
           <IconButton
             label="取消创建目录"
             icon={<DismissRegular />}
-            onClick={() => setFolderName(undefined)}
+            onClick={() => setNewFolder(undefined)}
           />
         </form>
       )}
-      <div className="notes-body">
-        <NotesFolderTree model={model} onDragOver={onDragOver} />
+      <div className="notes-body" onDragOver={workspace ? onDragOver : undefined} onDrop={workspace ? (event) => {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        run(model.drop(event.dataTransfer, model.folderId));
+      } : undefined} onContextMenu={(event) => {
+        if (!workspace || event.defaultPrevented || (event.target as Element).closest('[role="treeitem"]')) return;
+        event.preventDefault();
+        const point = new DOMRect(event.clientX, event.clientY, 0, 0);
+        setToolbarTarget({ getBoundingClientRect: () => point });
+        setToolbarMenu(true);
+      }}>
+        <NotesFolderTree model={model} onDragOver={onDragOver} entries={workspace ? model.treeItems?.filter(({ item }) => matchesNoteFilter(item.labels ?? resolvedNoteLabels(item), filter))
+            .sort((a, b) => sort === "title" ? a.item.title.localeCompare(b.item.title) : b.item.updatedAt.localeCompare(a.item.updatedAt)) : undefined}
+          createFolder={startFolder}
+          createNote={(id) => beginDraft("", undefined, id)}
+          deleteFolder={model.trashFolder ? setFolderTrashTarget : undefined}
+          openTrash={openTrash}
+          openItem={(item) => item.editable && item.target.kind === "object" ? startEditing(item) : model.openSource(item)}
+          itemActions={(item) => <>
+            <MenuItem disabled={item.unavailable} onClick={() => item.editable && item.target.kind === "object" ? startEditing(item) : model.openSource(item)}>打开</MenuItem>
+            {item.editable && (item.object?.kind === "content.note" || item.target.kind === "external-file" && model.fileTrash) && model.renameNote ? <MenuItem onClick={() => setRename({ item, title: item.title })}>重命名</MenuItem> : null}
+            {item.editable && (item.object?.kind === "content.note" || item.target.kind === "external-file" && model.fileTrash) && model.setTrashed ? <MenuItem onClick={() => setTrashTarget(item)}>{item.entryId ? "删除原笔记…" : "移入回收站"}</MenuItem> : null}
+            {model.boardTrash && (item.object?.kind === "workspace.board" || item.target.kind === "external-file" && /\.canvas$/i.test(item.target.path)) ?
+              <MenuItem onClick={() => {
+                setTrashError("");
+                if (item.object?.kind === "workspace.board") setBoardTrash(item.object);
+                else void model.resolveBoardFile?.(item).then(setBoardTrash).catch((failure) => setTrashError(String(failure)));
+              }}>删除白板…</MenuItem> : null}
+            <MenuItem onClick={() => { setCollecting(item); setDestination(model.folderId); }}>复制引用到…</MenuItem>
+            {model.pasteNote && item.editable && item.target.kind === "object" ? <MenuItem onClick={() => setCopiedNote(item)}>复制笔记</MenuItem> : null}
+            {item.entryId ? <MenuItem onClick={() => run(model.removeReference(item))}>移除目录引用</MenuItem> : null}
+            {exportPort && item.editable ? <MenuItem onClick={() => setExportItem(item)}>导出笔记</MenuItem> : null}
+          </>} />
+        {workspace?.host && openedItem && createPortal(
+          <ReferenceSourceContext.Provider value={liteasyPath(model.scopeId ?? "local", openedItem.target)}>
+            <NotesInlineEditor key={openedItem.key} item={openedItem}
+              model={model} onActions={(actions) => { openNoteActions.current = actions; }} path={liteasyPath(model.scopeId ?? "local", openedItem.target)} />
+          </ReferenceSourceContext.Provider>, workspace.host)}
         <div
           className="notes-content"
+          tabIndex={0}
+          role="region"
+          aria-label="当前笔记目录"
+          onContextMenu={(event) => {
+            if (event.target === event.currentTarget ||
+              (event.target instanceof Element && event.target.matches(".notes-list, .notes-empty"))) {
+              event.preventDefault();
+              setToolbarMenu(true);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.target === event.currentTarget && event.shiftKey && event.key === "F10") {
+              event.preventDefault();
+              setToolbarMenu(true);
+            }
+          }}
           onDragOver={onDragOver}
           onDrop={(event) => {
             event.preventDefault();
@@ -318,7 +528,7 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
                 onClick={() => model.selectFolder(child.folderId)}>{child.name}</Button>)}
             </div>
           )}
-          {collecting && (
+          {collecting && ((form => workspace ? <Dialog open onOpenChange={(_, data) => { if (!data.open) setCollecting(undefined); }}><DialogSurface><DialogBody><DialogTitle>复制引用到目录</DialogTitle><DialogContent>{form}</DialogContent></DialogBody></DialogSurface></Dialog> : form)(
             <form
               className="notes-collect"
               onSubmit={(event) => {
@@ -339,22 +549,34 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
                 onClick={() => setCollecting(undefined)}
               />
             </form>
-          )}
-          {draft !== undefined && (
+          ))}
+          {draft !== undefined && (!workspace || (workspace.host && !opened)) && ((form => workspace?.host ? createPortal(form, workspace.host) : form)(
             <form
               className="notes-editor"
+              ref={draftForm}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+                  event.preventDefault();
+                  event.currentTarget.requestSubmit();
+                }
+              }}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (savePending.current || !currentDraft) return;
+                if (!currentDraft.item && confirmedDraft.current !== currentDraft.id) {
+                  setConfirmDraft(currentDraft.id);
+                  return;
+                }
                 savePending.current = true;
                 setSaving(true);
-                const folderId = model.folderId;
+                const folderId = draftFolderId;
                 const snapshot = currentDraft;
                 const save = snapshot.item
-                  ? model.editNote(snapshot.item, snapshot.text)
-                  : model.createNote(snapshot.text);
+                  ? model.editNote(snapshot.item, snapshot.text, snapshot.title)
+                  : model.createNote(snapshot.text, snapshot.title, folderId === NOTES_ROOT ? "default/note" : folderId);
                 void save
-                  .then((saved) => setDrafts(previous => {
+                  .then((saved) => {
+                    setDrafts(previous => {
                     const current = previous[folderId];
                     if (current?.id !== snapshot.id) return previous;
                     // A completed save owns only its snapshot. Keep later typing,
@@ -362,13 +584,25 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
                     return { ...previous, [folderId]: current.revision === snapshot.revision
                       ? undefined
                       : { ...current, item: saved ?? current.item } };
-                  }))
+                    });
+                  })
                   .catch(() => undefined)
                   .finally(() => { savePending.current = false; setSaving(false); });
               }}
             >
+              <label>
+                笔记标题
+                <Input required maxLength={Math.max(100, editingItem?.title.length ?? 0)} value={currentDraft?.title ?? ""}
+                  onChange={(_, data) => {
+                    setDrafts(previous => {
+                      const current = previous[draftFolderId];
+                      return current ? { ...previous, [draftFolderId]: { ...current, title: data.value, revision: current.revision + 1 } } : previous;
+                    });
+                  }} />
+              </label>
               <ReferenceSourceContext.Provider value={editingItem ? liteasyPath(model.scopeId ?? "local", editingItem.target) : undefined}>
-                <MarkdownEditor documentKey={`draft:${model.folderId}:${currentDraft?.id}`} label="笔记正文" value={draft} onChange={setDraft} />
+                {workspace ? <MarkdownLiveEditor splitSource documentKey={`draft:${draftFolderId}:${currentDraft?.id}`} label="笔记正文" value={draft} onChange={setDraft} />
+                  : <MarkdownEditor documentKey={`draft:${draftFolderId}:${currentDraft?.id}`} label="笔记正文" value={draft} onChange={setDraft} />}
               </ReferenceSourceContext.Provider>
               <div>
                 <Button size="small" type="submit" icon={<SaveRegular />} disabled={saving}>
@@ -381,13 +615,31 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
                 />
               </div>
             </form>
-          )}
-          {!model.busy && !filteredItems.length && draft === undefined && (
+          ))}
+          <Dialog open={confirmDraft !== undefined && confirmDraft === currentDraft?.id}
+            onOpenChange={(_, data) => { if (!data.open) setConfirmDraft(undefined); }}>
+            <DialogSurface>
+              <DialogBody>
+                <DialogTitle>保存笔记</DialogTitle>
+                <DialogContent>笔记将以 Markdown 格式保存，之后可导出为 Word（.docx）。</DialogContent>
+                <DialogActions>
+                  <Button onClick={() => setConfirmDraft(undefined)}>取消</Button>
+                  <Button appearance="primary" onClick={() => {
+                    confirmedDraft.current = confirmDraft;
+                    draftForm.current?.requestSubmit();
+                    confirmedDraft.current = undefined;
+                    setConfirmDraft(undefined);
+                  }}>确认保存</Button>
+                </DialogActions>
+              </DialogBody>
+            </DialogSurface>
+          </Dialog>
+          {!workspace && !model.busy && !filteredItems.length && draft === undefined && (
             <p className="notes-empty">
               {filterCount ? tChinese("notes.empty.filtered", "没有符合筛选条件的笔记") : tChinese("notes.empty.folder", "暂无笔记")}
             </p>
           )}
-          <div className="notes-list" role="list" aria-label="笔记条目">
+          {!workspace && <div className="notes-list" role="list" aria-label="笔记条目">
             {groups.filter(group => group.items.some(item => filteredItems.indexOf(item) < visibleCount)).map((group) => <section key={group.id} className="notes-paper-group" aria-label={groupTitle(group)} data-paper-group={group.id}>
               <h3>{groupTitle(group)}<span>{group.items.length}</span></h3>
               {group.items.filter(item => filteredItems.indexOf(item) < visibleCount).map((item) => (
@@ -397,6 +649,16 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
                 className={`notes-item product-contextual-owner${model.selected?.key === item.key ? " is-selected" : ""}`}
                 draggable={!item.unavailable}
                 onDragStart={(event) => model.drag(item, event.dataTransfer)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setItemMenu(item.key);
+                }}
+                onKeyDown={(event) => {
+                  if (event.shiftKey && event.key === "F10") {
+                    event.preventDefault();
+                    setItemMenu(item.key);
+                  }
+                }}
               >
                 <button
                   className="notes-item-content"
@@ -420,7 +682,7 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
                 {item.boardMembers ? <span className="notes-item-source">{item.boardMembers.length} 个元素{item.memberHits?.length ? ` · 命中 ${item.memberHits.length} 个元素` : ""}</span> : <div className="notes-item-source" title={item.source}>{item.unavailable ? "来源不可用" : <ResourceLink locator={liteasyPath(model.scopeId ?? "local", item.target)} previewOnClick intent={item.annotation ? "origin" : "asset"}>{item.source || "来源不明"}</ResourceLink>}</div>}
                 {model.selected?.key !== item.key && item.text.trim() ? <div className="notes-item-excerpt"><ContentExcerpt content={legacyContent(item.text)} paperAnchors={item.paperAnchors ?? item.object?.paperAnchors} /></div> : null}
                 {item.memberHits?.length ? <DisclosureSection title="查看命中元素">{item.memberHits.map(hit => <Button key={hit.placementId} size="small" appearance="subtle" onClick={() => model.openBoardMember?.(item, hit.placementId)}>{hit.title}</Button>)}</DisclosureSection> : null}
-                <ContextualActions selected={model.selected?.key === item.key} menuOpen={itemMenu === item.key}><Menu onOpenChange={(_, data) => setItemMenu(data.open ? item.key : undefined)}>
+                <ContextualActions selected={model.selected?.key === item.key} menuOpen={itemMenu === item.key || locationMenu === item.key}><Menu open={itemMenu === item.key} onOpenChange={(_, data) => setItemMenu(data.open ? item.key : undefined)}>
                   <MenuTrigger disableButtonEnhancement>
                     <Button
                       className="notes-item-menu"
@@ -459,6 +721,9 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
                       >
                         复制引用到…
                       </MenuItem>
+                      {model.pasteNote && item.object?.kind === "content.note" && item.target.kind === "object" && !item.file ? (
+                        <MenuItem icon={<CopyRegular />} onClick={() => setCopiedNote(item)}>复制笔记</MenuItem>
+                      ) : null}
                       {item.editable && (
                         <MenuItem
                           icon={<EditRegular />}
@@ -469,6 +734,12 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
                           编辑笔记
                         </MenuItem>
                       )}
+                      {model.boardTrash && item.object?.kind === "workspace.board" ? (
+                        <MenuItem icon={<DeleteRegular />} onClick={() => setBoardTrash(item.object)}>删除白板…</MenuItem>
+                      ) : null}
+                      {model.setTrashed && item.editable && item.object?.kind === "content.note" && inlineEditing !== item.key && editingItem?.key !== item.key ? (
+                        <MenuItem icon={<DeleteRegular />} onClick={() => setTrashTarget(item)}>删除笔记</MenuItem>
+                      ) : null}
                       {item.entryId && (
                         <MenuItem
                           icon={<DeleteRegular />}
@@ -480,12 +751,12 @@ function NotesPanelContent({ model }: { model: NotesViewModel }) {
                     </MenuList>
                   </MenuPopover>
                 </Menu>
-                <ResourceLocationButton className="notes-item-location" target={item.target} onOpenChange={open => setItemMenu(open ? item.key : undefined)} /></ContextualActions>
+                <ResourceLocationButton className="notes-item-location" target={item.target} onOpenChange={open => setLocationMenu(open ? item.key : undefined)} /></ContextualActions>
                 {selected?.key === item.key && draft === undefined ? renderDetail(item) : null}
               </article>
             ))}</section>)}
-          </div>
-          {visibleCount < filteredItems.length ? <Button onClick={() => setVisibleCount((count) => count + 100)}>显示更多（已显示 {visibleCount} / {filteredItems.length}）</Button> : null}
+          </div>}
+          {!workspace && visibleCount < filteredItems.length ? <Button onClick={() => setVisibleCount((count) => count + 100)}>显示更多（已显示 {visibleCount} / {filteredItems.length}）</Button> : null}
 
         </div>
       </div>

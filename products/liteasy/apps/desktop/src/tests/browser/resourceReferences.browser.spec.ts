@@ -18,9 +18,10 @@ test("wiki authoring shares the AI picker, persists source syntax, previews frag
   await page.goto("/");
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
-  await notes.getByRole("button", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
-  await notes.getByRole("treeitem", { name: "extern/Reference Vault", exact: true }).click();
-  await notes.getByRole("button", { name: "查看笔记 index.md", exact: true }).dblclick();
+  await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
+  await notes.getByRole("treeitem", { name: "外部笔记/Reference Vault", exact: true }).click();
+  await notes.getByRole("treeitem", { name: "index.md", exact: true }).dblclick();
   const workspace = page.getByRole("region", { name: "Markdown 文件阅读与编辑" });
   await workspace.getByRole("button", { name: "编辑", exact: true }).click();
   const editor = workspace.getByRole("textbox", { name: "Markdown 源码" });
@@ -43,6 +44,7 @@ test("wiki authoring shares the AI picker, persists source syntax, previews frag
   await workspace.getByRole("button", { name: "插入文件引用", exact: true }).click();
   await page.getByRole("button", { name: "浏览文件并选择引用内容", exact: true }).click();
   const browser = page.getByRole("dialog", { name: "上下文资产浏览器" });
+  await browser.getByRole("button", { name: "全部资产", exact: true }).click();
   await browser.getByRole("button", { name: "预览 CicN.md", exact: true }).click();
   await browser.getByRole("button", { name: "选择第 4 行", exact: true }).click();
   await browser.getByRole("button", { name: "选择第 6 行", exact: true }).click({ modifiers: ["Shift"] });
@@ -69,9 +71,12 @@ test("wiki authoring shares the AI picker, persists source syntax, previews frag
   await page.screenshot({ path: testInfo.outputPath("wiki-hover-preview.png"), animations: "disabled" });
   await preview.getByRole("button", { name: "关闭引用预览" }).click();
   await page.getByRole("button", { name: "添加上下文", exact: true }).click();
+  await browser.getByRole("button", { name: "全部资产", exact: true }).click();
   await browser.getByRole("button", { name: "预览 CicN.md", exact: true }).click();
   await browser.getByRole("button", { name: "打开内容，选择章节或文字" }).click();
   await browser.getByRole("button", { name: "Title1 L3–6", exact: true }).click();
   await browser.getByRole("button", { name: "将选中片段加入对话", exact: true }).click();
-  await expect(page.getByRole("button", { name: /移除上下文：CicN.md · Title1/ })).toBeVisible();
+  await expect(browser.getByRole("status").filter({ hasText: "已加入当前对话" })).toBeVisible();
+  await browser.getByLabel("返回对话", { exact: true }).click();
+  await expect(page.getByRole("link", { name: "CicN.md（引用时快照） · 第 3–6 行", exact: true })).toBeVisible();
 });

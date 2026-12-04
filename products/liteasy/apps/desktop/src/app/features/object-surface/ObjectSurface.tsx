@@ -10,11 +10,12 @@ import { ResourceLocationButton } from "../resource-filesystem/ResourceLocationB
 import { PaperAnchorReferences } from "../paper-anchors/PaperAnchorReferences";
 import { ObjectAssetImage } from "./ObjectAssetImage";
 import { useEffect, useState, type ReactNode } from "react";
-import { Button, Tooltip } from "@fluentui/react-components";
+import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from "@fluentui/react-components";
 import {
   ChatAddRegular,
   CopyRegular,
   LinkRegular,
+  MoreHorizontalRegular,
 } from "@fluentui/react-icons";
 import {
   objectLink,
@@ -218,6 +219,11 @@ export function ObjectDetails({
     question: string;
   }>();
   const [history, setHistory] = useState<ObjectEnvelope[]>([]);
+  const [names, setNames] = useState(new Map<string, string>());
+  const [versionMenu, setVersionMenu] = useState<string>();
+  const [rename, setRename] = useState<{ version: ObjectEnvelope; name: string }>();
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameError, setRenameError] = useState("");
   const [relations, setRelations] = useState<
     Awaited<ReturnType<ObjectRepository["listRelations"]>>
   >([]);
@@ -226,11 +232,13 @@ export function ObjectDetails({
     void Promise.all([
       repository.history(object.objectId),
       repository.listRelations(refOf(object)),
+      object.kind === "content.note" ? repository.noteVersionNames(object.objectId) : new Map<string, string>(),
     ])
-      .then(([h, r]) => {
+      .then(([h, r, versionNames]) => {
         if (alive) {
           setHistory(h);
           setRelations(r);
+          setNames(versionNames);
         }
       })
       .catch((e) => onError(e.message));
@@ -314,11 +322,53 @@ export function ObjectDetails({
         </DisclosureSection>
       ) : null}
       <p>修改记录</p>
-      {history.map((version) => (
-        <Button key={version.revision} onClick={() => onOpen(version)}>
+      {history.map((version, index) => {
+        if (object.kind !== "content.note") return <Button key={version.revision} onClick={() => onOpen(version)}>
           {new Date(version.updatedAt).toLocaleString()}
-        </Button>
-      ))}
+        </Button>;
+        const label = names.get(version.revision) ?? `版本 ${history.length - index}`;
+        return <div key={version.revision} onContextMenu={(event) => {
+          event.preventDefault();
+          setVersionMenu(version.revision);
+        }} onKeyDown={(event) => {
+          if (event.shiftKey && event.key === "F10") { event.preventDefault(); setVersionMenu(version.revision); }
+        }}>
+          <Button title={new Date(version.updatedAt).toLocaleString()} onClick={() => onOpen(version)}>{label}</Button>
+          <Menu open={versionMenu === version.revision} onOpenChange={(_, data) => setVersionMenu(data.open ? version.revision : undefined)}>
+            <MenuTrigger disableButtonEnhancement><Button appearance="subtle" size="small" icon={<MoreHorizontalRegular />}
+              aria-label={`${label}的更多操作`} title="版本操作" /></MenuTrigger>
+            <MenuPopover><MenuList><MenuItem onClick={() => { setRenameError(""); setRename({ version, name: label }); }}>修改显示名称</MenuItem></MenuList></MenuPopover>
+          </Menu>
+        </div>;
+      })}
+      <Dialog open={Boolean(rename)} onOpenChange={(_, data) => { if (!data.open && !renameBusy) setRename(undefined); }}>
+        <DialogSurface>
+          <form onSubmit={(event) => {
+            event.preventDefault();
+            if (!rename || renameBusy || !rename.name.trim()) return;
+            const version = rename.version;
+            setRenameBusy(true);
+            setRenameError("");
+            void repository.setNoteVersionName(refOf(version), rename.name).then((name) => {
+              setNames((previous) => new Map(previous).set(version.revision, name));
+              setRename(undefined);
+            }).catch((failure) => setRenameError(String(failure))).finally(() => setRenameBusy(false));
+          }}>
+            <DialogBody>
+              <DialogTitle>修改版本名称</DialogTitle>
+              <DialogContent>
+                <Field label="版本名称"><Input required maxLength={100} value={rename?.name ?? ""}
+                  onChange={(_, data) => { if (rename) setRename({ ...rename, name: data.value }); }} /></Field>
+                {renameError ? <p role="alert">{renameError}</p> : null}
+              </DialogContent>
+              <DialogActions>
+                <Button type="button" disabled={renameBusy} onClick={() => setRename(undefined)}>取消</Button>
+                <Button type="submit" disabled={renameBusy || !rename?.name.trim()} appearance="primary">保存名称</Button>
+              </DialogActions>
+            </DialogBody>
+          </form>
+        </DialogSurface>
+      </Dialog>
       <Button disabled={!exportPort} onClick={() => setExportOpen(true)}>导出 Markdown</Button>
       {exportOpen && exportPort ? <DocumentExportDialog title="导出对象" open initialFormat="markdown"
         jobScope={exportPort.jobScope} sourceIdentity={JSON.stringify([repository.scopeId, refOf(object)])}

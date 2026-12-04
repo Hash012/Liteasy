@@ -30,3 +30,17 @@
 .pdf-text-box-live-editor .cm-content { padding: 4px; }
 .pdf-text-box-live-editor .cm-scroller { font-size: var(--pdf-text-size, 12px); }
 .context-asset-note .markdown-live-editor { height: 260px; }
+
+.note-split-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-height: 0; }
+.note-split-columns > section { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.note-split-columns > section + section { border-left: 1px solid var(--colorNeutralStroke2); }
+.note-split-columns header { padding: 8px 12px; border-bottom: 1px solid var(--colorNeutralStroke2); font-weight: 600; }
+.note-split-source, .note-split-rich { flex: 1; min-height: 0; }
+.note-split-source { overflow: hidden; }
+.note-split-rich { overflow: auto; scrollbar-gutter: stable; }
+.note-split-rich .ProseMirror { min-height: 100%; padding: 12px 16px 32px; box-sizing: border-box; outline: none; overflow-wrap: anywhere; }
+.note-split-rich .ProseMirror img { max-width: 100%; }
+.note-split-rich .ProseMirror table { border-collapse: collapse; width: 100%; }
+.note-split-rich .ProseMirror :is(th, td) { border: 1px solid var(--colorNeutralStroke2); padding: 4px; }
+.note-split-rich .ProseMirror blockquote { border-left: 3px solid var(--colorNeutralStroke2); margin-left: 0; padding-left: 12px; }
+.note-rich-task { list-style: none; display: flex; gap: 8px; align-items: baseline; }

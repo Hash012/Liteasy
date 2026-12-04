@@ -7,10 +7,12 @@ export type StorageChange = {
   expected: string | null;
   row: StorageRow | null;
 };
+export const RETENTION_GENERATION = "retention-generation";
+type ArchivedPurge = { objectId: string; generation: string | null };
 export interface ObjectStorage {
   get(key: string): Promise<StorageRow | null>;
   list(prefix: string, after?: string, limit?: number): Promise<StorageRow[]>;
-  commit(changes: StorageChange[]): Promise<void>;
+  commit(changes: StorageChange[], purge?: ArchivedPurge): Promise<void>;
   /** One readonly transaction. Reject over-budget results instead of truncating. */
   snapshot?(prefixes: string[]): Promise<StorageRow[]>;
 }
@@ -68,8 +70,8 @@ export function createObjectStorage(
         wrap(() =>
           invoke("object_store_list", { scope, prefix, after, limit }),
         ),
-      commit: (changes) =>
-        wrap(() => invoke("object_store_commit", { scope, changes }), changes),
+      commit: (changes, purge) =>
+        wrap(() => invoke("object_store_commit", { scope, changes, purge }), changes),
       snapshot: (prefixes) =>
         wrap(() => invoke("object_store_snapshot", { scope, prefixes })),
     };
@@ -145,7 +147,7 @@ export function createObjectStorage(
         tx.onerror = () => reject(tx.error);
       });
     }),
-    commit: (changes) =>
+    commit: (changes, purge) =>
       wrap(async () => {
         if (
           changes.length > 1000 ||
@@ -164,6 +166,19 @@ export function createObjectStorage(
             reject(new Error("Duplicate transaction key"));
             return;
           }
+          const generation = store.get(keyFor(RETENTION_GENERATION));
+          generation.onsuccess = () => {
+            const previous = generation.result as StorageRow | undefined;
+            if (purge && (previous?.version ?? null) !== purge.generation) { tx.abort(); return; }
+            store.put({ key: RETENTION_GENERATION, version: crypto.randomUUID(), value: null }, keyFor(RETENTION_GENERATION));
+          };
+          if (purge) {
+            const head = store.get(keyFor(`head/${purge.objectId}`));
+            head.onsuccess = () => {
+              const object = head.result?.value;
+              if (object?.lifecycle !== "archived" || !["content.note", "workspace.board"].includes(object.kind)) tx.abort();
+            };
+          }
           for (const change of changes) {
             const request = store.get(keyFor(change.key));
             request.onsuccess = () => {
@@ -174,7 +189,9 @@ export function createObjectStorage(
                     "revision_conflict",
                     "内容已被修改，请刷新后重试。",
                   );
-                if ((change.key.startsWith("revision/") || /^visual-block\/[^/]+\/[^/]+$/.test(change.key)) && request.result)
+                if (change.key === RETENTION_GENERATION) throw new Error("Reserved record key");
+                const canPurge = purge && !change.row && ["revision", "visual-block"].some((prefix) => change.key.startsWith(`${prefix}/${purge.objectId}/`));
+                if ((change.key.startsWith("revision/") || /^visual-block\/[^/]+\/[^/]+$/.test(change.key)) && request.result && !canPurge)
                   throw new ObjectStoreError(
                     "revision_conflict",
                     "历史版本不能覆盖。",

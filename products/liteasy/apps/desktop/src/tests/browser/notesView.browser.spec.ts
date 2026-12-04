@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
 test("Notes organizes references, edits the source once and persists after reopening", async ({
   page,
 }, testInfo) => {
@@ -9,14 +13,19 @@ test("Notes organizes references, edits the source once and persists after reope
   await nav.getByRole("button", { name: "笔记", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await expect(notes).toBeVisible();
-  await notes.getByRole("button", { name: "新建笔记", exact: true }).click();
-  await notes
-    .getByRole("textbox", { name: "笔记正文" })
+  await notes.getByRole("button", { name: "新建", exact: true }).click();
+  await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
+  const workspace = page.locator(".note-editor-workspace");
+  await workspace.getByRole("textbox", { name: "笔记标题" }).fill("研究问题：比较不同检索方法的证据覆盖。");
+  await workspace
+    .getByRole("textbox", { name: "Markdown 源码" })
     .fill(
       "研究问题：比较不同检索方法的证据覆盖。\n需要记录实验设置与失败案例。",
     );
-  await notes.getByRole("button", { name: "保存", exact: true }).click();
-  const entry = notes.getByRole("button", { name: /查看笔记 研究问题/ });
+  await workspace.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "确认保存", exact: true }).click();
+  const entry = notes.getByRole("treeitem", { name: /研究问题/ });
+  await notes.getByRole("button", { name: "展开 个人笔记", exact: true }).click();
   await expect(entry).toHaveCount(1);
   await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建目录", exact: true }).click();
@@ -28,29 +37,29 @@ test("Notes organizes references, edits the source once and persists after reope
   await notes
     .getByRole("treeitem", { name: "Liteasy/个人笔记", exact: true })
     .click();
-  await entry.click();
-  await notes
-    .getByRole("button", { name: "复制引用到目录", exact: true })
-    .click();
-  await notes
+  await entry.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "复制引用到…", exact: true }).click();
+  const collect = page.getByRole("dialog", { name: "复制引用到目录" });
+  await collect
     .getByRole("combobox", { name: "复制引用到目录" })
     .click();
   await page.getByRole("option", { name: "Note/ 检索研究", exact: true }).click();
-  await notes.getByRole("button", { name: "复制引用", exact: true }).click();
+  await collect.getByRole("button", { name: "复制引用", exact: true }).click();
   await expect(
     notes.getByRole("combobox", { name: "复制引用到目录" }),
   ).toHaveCount(0);
-  await notes.getByRole("treeitem", { name: "检索研究", exact: true }).click();
-  await expect(entry).toHaveCount(1);
-  await entry.click();
-  await notes.getByRole("button", { name: "编辑笔记", exact: true }).click();
-  await notes
-    .getByRole("textbox", { name: "笔记正文" })
+  const copied = notes.getByRole("group").getByRole("treeitem", { name: /研究问题/ }).last();
+  const expandCopy = notes.getByRole("button", { name: "展开 检索研究", exact: true });
+  if (await expandCopy.count()) await expandCopy.click();
+  await expect(entry).toHaveCount(2);
+  await copied.dblclick();
+  await workspace
+    .getByRole("textbox", { name: "Markdown 源码" })
     .fill(
       "研究问题：比较不同检索方法的证据覆盖。\n补充：保留失败案例以评估边界。",
     );
-  await notes.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(notes).toContainText("补充：保留失败案例以评估边界。");
+  await workspace.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(workspace.getByRole("textbox", { name: "排版笔记正文" })).toContainText("补充：保留失败案例以评估边界。");
   await page.screenshot({
     path: testInfo.outputPath("notes-view.png"),
     fullPage: true,
@@ -58,56 +67,103 @@ test("Notes organizes references, edits the source once and persists after reope
   });
   await page.reload();
   await expect(notes).toBeVisible();
-  await notes.getByRole("treeitem", { name: "检索研究", exact: true }).click();
-  await expect(entry).toHaveCount(1);
-  await entry.click();
-  await expect(notes).toContainText("补充：保留失败案例以评估边界。");
-  await notes.getByRole("button", { name: /笔记操作 研究问题/ }).click();
-  await page
-    .getByRole("menuitem", { name: "移除目录引用", exact: true })
-    .click();
+  await notes.getByRole("button", { name: "展开 检索研究", exact: true }).click();
+  await entry.dblclick();
+  await expect(workspace.getByRole("textbox", { name: "排版笔记正文" })).toContainText("补充：保留失败案例以评估边界。");
+  await entry.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "移除目录引用", exact: true }).click();
   await expect(entry).toHaveCount(0);
-  await notes
-    .getByRole("treeitem", { name: "Liteasy/个人笔记", exact: true })
-    .click();
-  await expect(entry).toHaveCount(1);
-  await entry.click();
-  await expect(notes).toContainText("补充：保留失败案例以评估边界。");
+  await notes.getByRole("button", { name: "展开 个人笔记", exact: true }).click();
+  await entry.dblclick();
+  await expect(workspace.getByRole("textbox", { name: "排版笔记正文" })).toContainText("补充：保留失败案例以评估边界。");
 });
 
-
-test("Notes shows grouped excerpts and expands details at the selected row on narrow screens", async ({ page }, testInfo) => {
+test("the notes tree stays separate from the editor at narrow window widths", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
+  const workspace = page.locator(".note-editor-workspace");
   for (const title of ["论文方法", "实验记录", "待验证问题"]) {
-    await notes.getByRole("button", { name: "新建笔记", exact: true }).click();
-    await notes.getByRole("textbox", { name: "笔记正文" }).fill(`${title}\n\n**关键术语**与来源依据。\n\n- 保留证据\n- 核对实验`);
-    await notes.getByRole("button", { name: "保存", exact: true }).click();
-    await expect(notes.getByRole("button", { name: `查看笔记 ${title}`, exact: true })).toBeVisible();
+    await notes.getByRole("button", { name: "新建", exact: true }).click();
+    await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
+    await workspace.getByRole("textbox", { name: "笔记标题" }).fill(title);
+    await workspace.getByRole("textbox", { name: "Markdown 源码" }).fill(`${title}\n\n**关键术语**与来源依据。`);
+    await workspace.getByRole("button", { name: "保存", exact: true }).click();
+    await page.getByRole("button", { name: "确认保存", exact: true }).click();
+    await expect(workspace.getByRole("textbox", { name: "笔记标题" })).toHaveCount(0);
   }
-  await expect(notes.getByRole("heading", { name: /个人笔记/ })).toBeVisible();
-  await notes.getByRole("combobox", { name: "笔记排序" }).click();
-  await page.getByRole("option", { name: "标题", exact: true }).click();
-  // Markdown summaries end on a complete line, including lists and headings.
-  const excerpt = notes.locator(".notes-item-excerpt .markdown-content").first();
-  const lines = await excerpt.evaluate(element => element.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(element).lineHeight));
-  expect(lines).toBeGreaterThan(0);
-  expect(lines).toBeLessThanOrEqual(3.01);
-  expect(lines).toBeCloseTo(Math.round(lines), 1);
-  const target = notes.getByRole("button", { name: "查看笔记 实验记录", exact: true });
+  await notes.getByRole("button", { name: "展开 个人笔记", exact: true }).click();
+  const target = notes.getByRole("treeitem", { name: "实验记录", exact: true });
   await target.click();
-  const row = target.locator("xpath=ancestor::article");
-  await expect(row.getByRole("region", { name: "打开的笔记" })).toBeVisible();
-  await expect(notes.locator(".notes-item-excerpt strong").first()).toHaveText("关键术语");
-  await notes.locator(".notes-content").evaluate(element => { element.scrollTop = 0; });
-  await page.screenshot({ path: testInfo.outputPath("notes-grouped-detail.png"), animations: "disabled" });
-  await page.setViewportSize({ width: 2048, height: 1718 });
-  await notes.locator(".notes-content").evaluate(element => { element.scrollTop = 0; });
-  await page.screenshot({ path: testInfo.outputPath("notes-review-s1-2048x1718.png"), animations: "disabled" });
+  await expect(workspace.getByRole("textbox", { name: "排版笔记正文" })).toHaveCount(0);
+  await target.dblclick();
+  await expect(workspace.locator("strong")).toHaveText("关键术语");
   await page.setViewportSize({ width: 760, height: 900 });
-  await expect(row.getByRole("region", { name: "打开的笔记" })).toBeVisible();
+  await expect(workspace.getByRole("textbox", { name: "排版笔记正文" })).toBeVisible();
+  await expect(notes.getByRole("textbox", { name: "排版笔记正文" })).toHaveCount(0);
   expect(await notes.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("notes-narrow-detail.png"), animations: "disabled" });
+});
+
+test("folder context actions create notes in the target folder and send its contents to trash", async ({ page }) => {
+  test.setTimeout(60000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  const notes = page.getByRole("region", { name: "笔记", exact: true });
+  const navigation = notes.getByRole("navigation", { name: "笔记目录" });
+  await expect(navigation.getByRole("treeitem", { name: "外部笔记", exact: true })).toBeVisible();
+  const add = notes.getByRole("button", { name: "新建", exact: true });
+  await add.click();
+  const creationMenu = page.getByRole("menu");
+  await expect(creationMenu.getByRole("menuitem")).toHaveText(["新建笔记", "新建目录"]);
+  await creationMenu.getByRole("menuitem", { name: "新建目录", exact: true }).click();
+  await notes.getByRole("textbox", { name: "目录名称" }).fill("待整理");
+  await notes.getByRole("button", { name: "创建目录", exact: true }).click();
+  const folder = navigation.getByRole("treeitem", { name: "待整理", exact: true });
+  await expect(folder).toHaveAttribute("aria-level", "1");
+  await expect(folder).toHaveAttribute("aria-selected", "true");
+  await add.click();
+  await creationMenu.getByRole("menuitem", { name: "新建目录", exact: true }).click();
+  await notes.getByRole("textbox", { name: "目录名称" }).fill("加号子目录");
+  await notes.getByRole("button", { name: "创建目录", exact: true }).click();
+  const plusChild = navigation.getByRole("treeitem", { name: "待整理/加号子目录", exact: true });
+  await expect(plusChild).toHaveAttribute("aria-selected", "true");
+  await folder.click({ button: "right" });
+  for (const name of ["新建笔记", "新建目录", "重命名", "移动到…", "删除"]) {
+    await expect(page.getByRole("menuitem", { name, exact: true }).locator("svg")).toHaveCount(1);
+  }
+  await page.getByRole("menuitem", { name: "新建目录", exact: true }).click();
+  await navigation.getByRole("button", { name: "所有笔记" }).click();
+  await notes.getByRole("textbox", { name: "目录名称" }).fill("右键子目录");
+  await notes.getByRole("button", { name: "创建目录", exact: true }).click();
+  const contextChild = navigation.getByRole("treeitem", { name: "待整理/右键子目录", exact: true });
+  await expect(contextChild).toHaveAttribute("aria-selected", "true");
+  await add.click();
+  await creationMenu.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
+  const editor = page.locator(".note-editor-workspace");
+  await editor.getByRole("textbox", { name: "笔记标题" }).fill("目录笔记");
+  await editor.getByRole("textbox", { name: "Markdown 源码" }).fill("需要保留的笔记内容");
+  await editor.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "确认保存", exact: true }).click();
+  const entry = navigation.getByRole("treeitem", { name: "目录笔记", exact: true });
+  await expect(contextChild.locator("..").getByRole("treeitem", { name: "目录笔记", exact: true })).toBeVisible();
+
+  await folder.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "删除", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: "删除目录「待整理」" });
+  await expect(confirmation.getByText("是否确认删除该目录下所有文件，确认后将移入回收站，保存期限为30天")).toBeVisible();
+  await confirmation.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(entry).toBeVisible();
+  await folder.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "删除", exact: true }).click();
+  await confirmation.getByRole("button", { name: "确认删除", exact: true }).click();
+  await expect(folder).toHaveCount(0);
+  await expect(entry).toHaveCount(0);
+  await navigation.getByRole("button", { name: "回收站", exact: true }).click();
+  const trash = page.getByRole("dialog", { name: "回收站", exact: true });
+  const row = trash.getByRole("listitem").filter({ hasText: "目录笔记" });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "恢复", exact: true }).click();
+  await expect(trash.getByText("回收站为空")).toBeVisible();
 });

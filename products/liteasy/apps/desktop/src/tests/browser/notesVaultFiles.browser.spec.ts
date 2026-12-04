@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
 test("dropping a note into a connected Vault writes Markdown and protects subsequent external edits", async ({ page }, testInfo) => {
   test.setTimeout(90000);
   // Only the OS directory chooser is replaced. Handles, IndexedDB, Markdown
@@ -13,27 +17,37 @@ test("dropping a note into a connected Vault writes Markdown and protects subseq
   await page.goto("/");
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
-  await notes.getByRole("button", { name: "新建笔记", exact: true }).click();
-  await notes.getByRole("textbox", { name: "笔记正文" }).fill("Vault sample\n\n用户的研究记录。\n\n## AI review\n保留对照实验。");
-  await notes.getByRole("button", { name: "保存", exact: true }).click();
-  await notes.getByRole("button", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
-  const vault = notes.getByRole("treeitem", { name: "extern/Research Vault", exact: true });
+  await notes.getByRole("button", { name: "新建", exact: true }).click();
+  await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
+  const draft = page.locator(".note-editor-workspace");
+  await draft.getByRole("textbox", { name: "笔记标题" }).fill("Vault sample");
+  await draft.getByRole("textbox", { name: "Markdown 源码" }).fill("Vault sample\n\n用户的研究记录。\n\n## AI review\n保留对照实验。");
+  await draft.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "确认保存", exact: true }).click();
+  await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
+  const vault = notes.getByRole("treeitem", { name: "外部笔记/Research Vault", exact: true });
   await expect(vault).toBeVisible();
-  await notes.getByRole("treeitem", { name: "Liteasy/个人笔记", exact: true }).click();
-  await notes.getByRole("button", { name: "查看笔记 Vault sample", exact: true }).dragTo(vault);
+  await notes.getByRole("button", { name: "展开 个人笔记", exact: true }).click();
+  await notes.getByRole("treeitem", { name: "Vault sample", exact: true }).dragTo(vault);
   const readFile = () => page.evaluate(async () => {
     const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle("Research Vault");
-    return (await (await directory.getFileHandle("Vault sample.md")).getFile()).text();
+    try {
+      return await (await (await directory.getFileHandle("Vault sample.md")).getFile()).text();
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "NotFoundError") return "";
+      throw error;
+    }
   });
   await expect.poll(readFile).toContain("保留对照实验。");
   await vault.click();
-  const file = notes.getByRole("button", { name: "查看笔记 Vault sample.md", exact: true });
+  const file = notes.getByRole("treeitem", { name: "Vault sample.md", exact: true });
   await expect(file).toBeVisible();
   await file.dblclick();
   const workspace = page.getByRole("region", { name: "Markdown 文件阅读与编辑" });
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置", exact: true }).click();
   const settings = page.getByRole("region", { name: "应用设置" });
-  await settings.getByRole("button", { name: "外观与阅读" }).click();
+  await settings.getByRole("button", { name: "外观与阅读", exact: true }).click();
   const readerFont = settings.getByRole("combobox", { name: "阅读英文字体", exact: true });
   await readerFont.click();
   await readerFont.fill("Georgia");

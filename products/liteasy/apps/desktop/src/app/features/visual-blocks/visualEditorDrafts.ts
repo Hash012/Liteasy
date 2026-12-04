@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const schema = z.strictObject({ text: z.string().max(80000), revision: z.string().min(1).max(512) });
+const schema = z.strictObject({ text: z.string().max(80000), title: z.string().max(1000).optional(), revision: z.string().min(1).max(512) });
 type Draft = z.infer<typeof schema>;
 const pending = new Map<string, Draft>();
 function key(path: string) {

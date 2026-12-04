@@ -12,6 +12,7 @@ const files = vi.hoisted(() => ({
   chooseFile: vi.fn(),
   writeFile: vi.fn(),
   readFile: vi.fn(),
+  setCanvasTrashed: vi.fn(),
   managedCanvas: undefined as undefined | ReturnType<typeof vi.fn>,
 }));
 vi.mock("../app/features/note-files/noteFileService", () => ({
@@ -23,6 +24,50 @@ beforeEach(() => {
   vi.clearAllMocks();
   files.managedCanvas = undefined;
   files.listMounts.mockResolvedValue([{ id: "vault", managed: false }, { id: "managed", managed: true }]);
+});
+
+test("archives a managed board and its file, then restores the same layout and references", async () => {
+  const { repository, board, note } = await fixture();
+  const binding: BoardFileBinding = {
+    mountId: "managed", path: "board.canvas", name: "board.canvas", version: "saved",
+    savedRevision: board.revision, document: { nodes: [], edges: [] },
+  };
+  await repository.setBoardFileBinding(board.objectId, binding);
+  files.listMounts.mockResolvedValue([{ id: "managed", kind: "directory", managed: true, location: "/managed" }]);
+  files.readFile.mockResolvedValue({ ...binding, text: "" });
+  const close = vi.fn();
+  const { result } = renderHook(() => useBoardFileController({
+    repository, board, active: () => true, select: vi.fn(), close, setStatus: vi.fn(),
+  }));
+  const layout = await repository.listPlacements(board.objectId);
+  await act(async () => { await result.current.trashBoard(board, false, false); });
+  expect(files.setCanvasTrashed).toHaveBeenCalledWith(expect.objectContaining({
+    mountId: "managed", path: "board.canvas", expectedVersion: "saved",
+  }), true);
+  expect(close).toHaveBeenCalledWith(board.objectId);
+  expect((await repository.search()).objects.map((item) => item.objectId)).toEqual([note.objectId]);
+  const archived = await repository.resolveLatest(board.objectId);
+  await act(async () => { await result.current.restoreBoard(archived); });
+  expect(await repository.listPlacements(board.objectId)).toEqual(layout);
+  const restored = await repository.resolveLatest(board.objectId);
+  expect(restored).toMatchObject({ objectId: board.objectId, lifecycle: "active" });
+  expect(await repository.getBoardFileBinding(board.objectId)).toMatchObject({ savedRevision: restored.revision });
+  expect(files.setCanvasTrashed).toHaveBeenLastCalledWith(expect.objectContaining({ path: "board.canvas" }), false);
+});
+
+test("removes a file-picked external board without mutating the file", async () => {
+  const { repository, board } = await fixture();
+  await repository.setBoardFileBinding(board.objectId, {
+    mountId: "external", path: "board.canvas", name: "board.canvas", version: "saved",
+    savedRevision: board.revision, document: { nodes: [], edges: [] },
+  });
+  files.listMounts.mockResolvedValue([{ id: "external", kind: "file", location: "/external/board.canvas" }]);
+  const { result } = renderHook(() => useBoardFileController({ repository, active: () => true, select: vi.fn(), setStatus: vi.fn() }));
+  expect(await result.current.describeBoardTrash(board)).toMatchObject({ external: true, canDeleteFile: false });
+  await expect(result.current.trashBoard(board, true, false)).rejects.toThrow("已授权目录");
+  await act(async () => { await result.current.trashBoard(board, false, false); });
+  expect((await repository.resolveLatest(board.objectId)).lifecycle).toBe("archived");
+  expect(files.setCanvasTrashed).not.toHaveBeenCalled();
 });
 
 test("autosave retries a board changed during serialization without reporting a file conflict", async () => {

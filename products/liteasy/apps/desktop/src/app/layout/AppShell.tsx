@@ -1,3 +1,5 @@
+import { useWorkspaceTrash } from "../controllers/useWorkspaceTrash";
+import { WorkspaceTrashDialog } from "../features/notes/WorkspaceTrashDialog";
 import { usePdfProcessingController } from "../controllers/usePdfProcessingController";
 import { useInboxController } from "../controllers/useInboxController";
 import { InboxStartupDialog } from "../features/inbox/InboxStartupDialog";
@@ -1216,6 +1218,7 @@ export function AppShell({
     open: workbenchNavigation.open,
     openNote: externalNote.open
   });
+  const [noteEditorHost, setNoteEditorHost] = useState<HTMLDivElement | null>(null);
   const notes = useNotesController({
     scopeId: objectWorkbench.repository.scopeId,
     repository: objectWorkbench.repository,
@@ -1226,12 +1229,22 @@ export function AppShell({
     openAnnotation: (paper, annotation) => openEvidenceInReader({ evidenceId: annotation.id, paperId: paper.id, page: annotation.page, quote: annotation.excerpt }),
     dragAnnotation: (paper, annotation, data) => objectWorkbench.port.dragAnnotation?.({ paper, annotation }, data),
     receiveContextDrop: (data) => objectWorkbench.port.receiveContextDrop!(data),
-    openExternalFile: (file) => /\.canvas$/i.test(file.path) ? objectWorkbench.port.openBoardFile!(file) : externalNote.open(file),
+    resolveBoardFile: objectWorkbench.port.resolveBoardFile,
+    openExternalFile: (file) => /\.canvas$/i.test(file.path) ? objectWorkbench.port.openBoardFile!(file) : externalNote.open(file, true),
     exportBoardFile: (ref) => objectWorkbench.port.serializeBoardFile!(ref),
+    boardTrash: objectWorkbench,
+    fileOperationAllowed: externalNote.fileOperationAllowed,
+    externalFileRenamed: externalNote.fileRenamed,
+    externalFileRemoved: (file) => {
+      externalNote.fileRemoved(file);
+      if (externalNote.session?.snapshot.mountId === file.mountId && externalNote.session.snapshot.path === file.path)
+        dock.closeItem("note-file-reader");
+    },
     dragExternalFile: (file, data) => objectWorkbench.port.dragNoteFile?.(file, data),
     listArtifacts: () => artifactResultClientRef.current!.list(),
     openArtifact: (id) => { artifactWorkflow.actions.openArtifact(id); activateArtifactSurface(id); }
   });
+  const workspaceTrash = useWorkspaceTrash(objectWorkbench.repository, objectWorkbench, notes);
   const projectExtractionVersion = useMemo(() => ({ imports: importJobsByDocumentId, saved: paperServices.resources }), [importJobsByDocumentId, paperServices.resources]);
   const paperProjects = usePaperProjectsController({
     scopeId: objectWorkbench.repository.scopeId, papers: workspaceState.papers, artifacts: artifactCatalog,
@@ -1241,7 +1254,7 @@ export function AppShell({
     destinations: paperProjects.catalog.filter(entry => workspaceState.papers.some(paper => paper.id === entry.project.paperId)).map(({ project }) => ({ kind: "entry-child", canonicalEntryId: project.projectId, paperId: project.paperId, scopeId: project.scopeId, title: project.title })),
     settings: settingsState, modelTransport: effectiveModelTransport, store: artifactStore,
     client: artifactResultClientRef.current!, sync: artifactWorkflow.actions.syncArtifacts, notice: setAnalysisHint });
-  const paperAttachments = usePaperAttachmentController({ autosave: settingsState["view.markdown_mode"] !== "manual" && settingsState["view.markdown_autosave"] !== false, repository: objectWorkbench.repository, projects: paperProjects.repository,
+  const paperAttachments = usePaperAttachmentController({ repository: objectWorkbench.repository, projects: paperProjects.repository,
     openEditor: () => { setLibraryExpanded(false); workbenchNavigation.open("paper-note"); },
     openBoard: async (object) => { await objectWorkbench.selectBoard(object); setLibraryExpanded(false); objectWorkbench.setVisible(true); workbenchNavigation.open("board"); },
   });
@@ -1256,7 +1269,7 @@ export function AppShell({
     getPapers: () => workspaceStoreRef.current.getState().papers,
     openAttachment: paperAttachments.open,
     openObject: objectWorkbench.openLink,
-    openFile: (file) => /\.canvas$/i.test(file.path) ? objectWorkbench.port.openBoardFile!(file) : externalNote.open(file),
+    openFile: (file) => /\.canvas$/i.test(file.path) ? objectWorkbench.port.openBoardFile!(file) : externalNote.open(file, true),
     openPaper: (paper, page) => page ? openEvidenceInReader({ paperId: paper.id, page, quote: "", pageOnly: true, evidenceId: `source-preview:${paper.id}:${page}` }) : openPaperInReader(paper.id),
     openArtifact: (id) => { artifactWorkflow.actions.openArtifact(id); activateArtifactSurface(id); }
   });
@@ -2254,6 +2267,7 @@ export function AppShell({
       onRefresh={() => { if (recommendationLibrary.preview) void recommendationLibrary.open(recommendationLibrary.preview.item, true); }}
       onDownload={recommendationLibrary.download} locations={localLibrarySnapshot} />
       : <div className="recommendation-page"><p>在关联推荐中双击论文，查看摘要、来源与全文获取方式。</p></div>;
+    if (itemId === "note-editor") return <div className="note-editor-workspace" ref={setNoteEditorHost} />;
     if (itemId === "paper-note") return <PaperNoteEditor model={paperAttachments} />;
     if (itemId === "note-file-reader") return <ExternalNoteEditor model={externalNote} />;
     if (itemId === "document-reader") return <ReadingLibrarySurface
@@ -2268,9 +2282,9 @@ export function AppShell({
       return <LeftPane {...leftPaneProps} leftRailView={itemId} />;
     }
 
-    if (itemId === "notes") return <NotesPanel model={notes.model} />;
+    if (itemId === "notes") return <NotesPanel key={notes.model.scopeId} model={notes.model} workspace={{ host: noteEditorHost, openTrash: () => workspaceTrash.setOpen(true), open: () => { workbenchNavigation.open("note-editor"); workspaceShell.focusRegion("main"); } }} />;
     if (itemId === "research") return <ResearchWorkbench model={researchWorkbench} />;
-    if (itemId === "board") return <ObjectWorkbench key={objectWorkbench.repository.scopeId} model={objectWorkbench} />;
+    if (itemId === "board") return <ObjectWorkbench key={objectWorkbench.repository.scopeId} model={objectWorkbench} openTrash={() => workspaceTrash.setOpen(true)} />;
     if (itemId === "assistant") return <DockSurfaceSlot host={assistantSurfaceHost} />;
 
     return renderArtifactSurface();
@@ -2777,7 +2791,9 @@ export function AppShell({
     <MarkdownEditingContext.Provider value={{ mode: settingsState["view.markdown_mode"] ?? "live", autosave: settingsState["view.markdown_autosave"] !== false }}>
     <WorkflowInvocation model={extensionWorkflows} />
     <div ref={immersive.root} className={appFrameClassName} data-theme-scope={appFrameScope} style={appFrameStyle}
+      onContextMenu={(event) => event.preventDefault()}
       data-list-density={settingsState["view.list_density"] ?? "comfortable"} data-reading-focus={immersive.mode} data-reading-focus-region={immersive.regionId} data-focus-edge={immersive.edge} onClickCapture={immersive.onClickCapture}>
+      {workspaceTrash.open ? <WorkspaceTrashDialog key={`workspace-trash:${objectWorkbench.repository.scopeId}`} actions={workspaceTrash} close={() => workspaceTrash.setOpen(false)} /> : null}
       <ImmersiveReadingControls {...immersive} />
       <OnboardingTour model={onboarding} />
       {workspaceShell.pageSwitcher.mode ? <WorkspacePageSwitcher mode={workspaceShell.pageSwitcher.mode}

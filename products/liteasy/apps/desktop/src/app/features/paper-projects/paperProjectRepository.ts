@@ -84,7 +84,10 @@ export function createPaperProjectRepository(storage: ObjectStorage, scopeId: st
   }
   async function listAssets(projectId: string): Promise<PaperProjectAsset[]> {
     await getProject(projectId);
-    return (await listRows(assetPrefix(projectId))).map((row) => paperProjectAssetSchema.parse(row.value));
+    const assets = (await listRows(assetPrefix(projectId))).map((row) => paperProjectAssetSchema.parse(row.value));
+    const shown = await Promise.all(assets.map(async (asset) => (asset.kind !== "board" && asset.kind !== "note") || !asset.ref ||
+      (await objects.resolveLatest(asset.ref.objectId).catch(() => undefined))?.lifecycle === "active"));
+    return assets.filter((_, index) => shown[index]);
   }
   async function validateAsset(project: PaperProject, input: PaperProjectAsset) {
     const asset = paperProjectAssetSchema.parse(input);

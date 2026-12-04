@@ -7,13 +7,14 @@ import { createNoteFileService, type NoteFileSnapshot } from "../features/note-f
 import type { ExternalEditingStatus } from "../features/note-files/obsidianWorkspace";
 
 type NoteSession = { snapshot: NoteFileSnapshot; draft: string; editing: boolean; changed: boolean };
-const keyOf = (file: NoteFileSnapshot) => `${file.mountId}\0${file.path}`;
+const keyOf = (file: Pick<NoteFileSnapshot, "mountId" | "path">) => `${file.mountId}\0${file.path}`;
 
 /** Keep only the active file and unsaved drafts. Directory browsing never loads bodies. */
 export function useExternalNoteController(input: { scopeId: string; visible: boolean; autosave?: boolean; onOpen(): void }) {
   const latest = useRef(input); latest.current = input;
   const files = useMemo(() => createNoteFileService(input.scopeId, () => latest.current.scopeId), [input.scopeId]);
   const notes = useMemo(() => createNotesRepository(createObjectStorage(input.scopeId, () => latest.current.scopeId)), [input.scopeId]);
+  const [split, setSplit] = useState(false);
   const [session, setSession] = useState<NoteSession>();
   const current = useRef(session); current.current = session;
   const drafts = useRef(new Map<string, NoteSession>());
@@ -108,9 +109,9 @@ export function useExternalNoteController(input: { scopeId: string; visible: boo
     blocked: Boolean(error || session?.changed || status?.editing), save });
 
   return {
-    session, error, notice, busy, status,
+    session, error, notice, busy, status, split,
     drafts: [...drafts.current.values()].filter((entry) => keyOf(entry.snapshot) !== (session && keyOf(session.snapshot))).map((entry) => entry.snapshot),
-    open(file: NoteFileSnapshot) {
+    open(file: NoteFileSnapshot, useSplit = false) {
       if (!valid()) return;
       if (busyRef.current) throw new Error("正在保存，请稍后打开其他文件。");
       const active = current.current;
@@ -119,10 +120,31 @@ export function useExternalNoteController(input: { scopeId: string; visible: boo
       const retained = [...drafts.current.values()].reduce((bytes, entry) => bytes + entry.draft.length * 2, 0);
       if (!drafts.current.has(keyOf(file)) && (drafts.current.size >= 8 || retained > 16 * 1024 * 1024))
         throw new Error("有较多未保存的草稿，请先保存后再打开其他文件。");
+      setSplit(useSplit);
       generation.current++;
       const previous = drafts.current.get(keyOf(file));
       replace(previous ? { ...previous, changed: previous.snapshot.version !== file.version } : { snapshot: file, draft: file.text, editing: false, changed: false });
       setStatus(undefined); setError(""); setNotice(""); input.onOpen();
+    },
+    fileOperationAllowed(file: Pick<NoteFileSnapshot, "mountId" | "path">) {
+      const key = keyOf(file);
+      const active = current.current;
+      return !drafts.current.has(key) && (!active || keyOf(active.snapshot) !== key ||
+        (!busyRef.current && active.draft === active.snapshot.text));
+    },
+    fileRemoved(file: Pick<NoteFileSnapshot, "mountId" | "path">) {
+      const key = keyOf(file);
+      drafts.current.delete(key);
+      if (current.current && keyOf(current.current.snapshot) === key) {
+        generation.current++;
+        replace(undefined);
+      }
+    },
+    fileRenamed(from: Pick<NoteFileSnapshot, "mountId" | "path">, next: NoteFileSnapshot) {
+      const active = current.current;
+      if (!active || keyOf(active.snapshot) !== keyOf(from)) return;
+      generation.current++;
+      replace({ ...active, snapshot: next, draft: next.text, changed: false });
     },
     setDraft(text: string) { if (current.current) replace({ ...current.current, draft: text }); },
     setEditing(editing: boolean) { if (current.current) replace({ ...current.current, editing }); },

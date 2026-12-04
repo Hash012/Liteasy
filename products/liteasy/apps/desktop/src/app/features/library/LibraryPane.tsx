@@ -1562,7 +1562,8 @@ function LibraryPaneContent({
       <Dialog open={Boolean(newChild)} onOpenChange={(_, data) => { if (!data.open && !creatingChild) setNewChild(undefined); }}>
         <DialogSurface><DialogBody><DialogTitle>{newChild?.kind === "board" ? "新建论文白板" : "新建 Markdown 笔记"}</DialogTitle>
           <DialogContent><Field label="名称"><Input aria-label="论文附件名称" value={childTitle} onChange={(_, data) => setChildTitle(data.value)} maxLength={1000} /></Field>
-            <p>保存到「{newChild?.paper.title}」的论文文件中。</p>{message ? <p role="status">{message}</p> : null}</DialogContent>
+            <p>保存到「{newChild?.paper.title}」的论文文件中。</p>
+            {newChild?.kind === "note" ? <p>笔记将以 Markdown 格式保存，之后可导出为 Word（.docx）。</p> : null}{message ? <p role="status">{message}</p> : null}</DialogContent>
           <DialogActions><Button disabled={creatingChild} onClick={() => setNewChild(undefined)}>取消</Button>
             <Button appearance="primary" disabled={creatingChild || !childTitle.trim()} onClick={() => {
               if (!newChild || !onCreatePaperChild) return;

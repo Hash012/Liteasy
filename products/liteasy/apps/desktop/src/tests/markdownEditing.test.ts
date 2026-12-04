@@ -9,6 +9,12 @@ describe("Markdown formatting", () => {
     expect(edit.value.slice(edit.selection.start, edit.selection.end)).toBe("结论");
     expect(formatMarkdown(edit.value, edit.selection, "bold").value).toBe("往这里写入结论。");
   });
+  test("keeps boundary whitespace outside bold markers and formats separate paragraphs", () => {
+    const value = "  Alpha  \r\n \r\n Beta ";
+    const edit = formatMarkdown(value, { start: 0, end: value.length }, "bold");
+    expect(edit.value).toBe("  **Alpha**  \r\n \r\n **Beta** ");
+    expect(formatMarkdown(edit.value, edit.selection, "bold").value).toBe(value);
+  });
   test("selects the link destination for replacement and retains the selected label", () => {
     const edit = formatMarkdown("阅读 CicN", { start: 3, end: 7 }, "link");
     expect(edit.value).toBe("阅读 [CicN](https://)");

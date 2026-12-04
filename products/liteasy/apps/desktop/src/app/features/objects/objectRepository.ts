@@ -1,3 +1,4 @@
+import { purgeObjectTrash, trashKey, TRASH_RETENTION_MS } from "./objectTrash";
 import type { AssetSourceReference } from "../resource-filesystem/assetSourceReferences";
 import { objectSourceLineage, type ObjectSourceLineage } from "./objectSourceLineage";
 import { structuredBlockSchema, type StructuredBlock, blockPresentationSchema, defaultBlockPresentation, type BlockPresentation, type BlockPresentationRecord } from "./visualBlock.types";
@@ -53,11 +54,25 @@ export function createObjectRepository(
     const old = previous?.value as Pick<ObjectDraft, "sourceReferences" | "sourceResolution"> | undefined;
     return [change(key, { sourceReferences: [...new Map([...(old?.sourceReferences ?? []), ...(draft.sourceReferences ?? [])].map((source) => [JSON.stringify(source), source])).values()], sourceResolution: old?.sourceResolution ?? draft.sourceResolution }, previous?.version ?? null)];
   }
+  async function history(objectId: string) {
+    await resolveLatest(objectId);
+    const versions: ObjectEnvelope[] = [];
+    const prefix = `revision/${objectId}/`;
+    let after = "";
+    do {
+      const rows = await storage.list(prefix, after, 1000);
+      versions.push(...rows.map(readObject));
+      after = rows.length === 1000 ? rows.at(-1)!.key : "";
+    } while (after);
+    return versions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.revision.localeCompare(a.revision));
+  }
   const make = (
     draft: ObjectDraft,
     previous?: ObjectEnvelope,
   ): ObjectEnvelope => {
-    const now = new Date().toISOString();
+    const now = new Date(previous?.kind === "content.note"
+      ? Math.max(Date.now(), Date.parse(previous.updatedAt) + 1)
+      : Date.now()).toISOString();
     const object = {
       ...objectContentSchema.parse({
         kind: draft.kind,
@@ -195,7 +210,11 @@ export function createObjectRepository(
     }
     return result;
   }
-  async function create(draft: ObjectDraft, operationId: string = id()) {
+  async function create(
+    draft: ObjectDraft,
+    operationId: string = id(),
+    linkedChanges?: (object: ObjectEnvelope) => Promise<StorageChange[]>,
+  ) {
     const result = await commitOperation(operationId, draft, async () => {
       for (const ref of draft.sourceRefs ?? []) await get(ref);
       const object = make(draft);
@@ -222,6 +241,7 @@ export function createObjectRepository(
           ),
         );
       }
+      if (linkedChanges) changes.push(...await linkedChanges(object));
       return { changes, result: [refOf(object)] };
     });
     return get(result[0]);
@@ -676,7 +696,7 @@ export function createObjectRepository(
     } while (after);
     return results;
   }
-  async function search(query = "", cursor = "", excluded?: ReadonlySet<string>) {
+  async function search(query = "", cursor = "", excluded?: ReadonlySet<string>, lifecycle: "active" | "archived" = "active") {
     const objects: ObjectEnvelope[] = [];
     const normalized = query.toLocaleLowerCase();
     let after = cursor;
@@ -690,13 +710,13 @@ export function createObjectRepository(
         };
         after = row.key;
         if (
-          entry.lifecycle !== "active" || excluded?.has(entry.objectId) ||
+          entry.lifecycle !== lifecycle || excluded?.has(entry.objectId) ||
           !entry.title.toLocaleLowerCase().includes(normalized)
         )
           continue;
         try {
           const object = readObject(await storage.get(headKey(entry.objectId)));
-          if (object.lifecycle === "active") objects.push(object);
+          if (object.lifecycle === lifecycle) objects.push(object);
         } catch (error) {
           if (
             !(error instanceof ObjectStoreError) ||
@@ -711,19 +731,19 @@ export function createObjectRepository(
     } while (after);
     return { objects, cursor: undefined as string | undefined };
   }
-  async function findBoard() {
+  async function findBoard(lifecycle: "active" | "archived" = "active") {
     let after = "";
     do {
       const rows = await storage.list("title/", after, 1000);
       for (const row of rows) {
         after = row.key;
         const entry = row.value as { objectId: string; lifecycle: string; kind?: ObjectEnvelope["kind"] };
-        if (entry.lifecycle !== "active" || (entry.kind && entry.kind !== "workspace.board")) continue;
+        if (entry.lifecycle !== lifecycle || (entry.kind && entry.kind !== "workspace.board")) continue;
         // Older title indexes omitted kind. Preserve those boards without loading
         // the bodies of modern, unrelated notes and imported documents.
         try {
           const object = await resolveLatest(entry.objectId);
-          if (object.kind === "workspace.board" && object.lifecycle === "active") return object;
+          if (object.kind === "workspace.board" && object.lifecycle === lifecycle) return object;
         } catch (error) {
           if (!(error instanceof ObjectStoreError) || error.code !== "unsupported_schema") throw error;
         }
@@ -745,6 +765,9 @@ export function createObjectRepository(
         "capability_denied",
         "论文原文、原图和摘录为只读，请制作独立副本。",
       );
+    if (current.lifecycle !== "active")
+      throw new ObjectStoreError("capability_denied", "请恢复笔记后再编辑。");
+    if (text === current.content.payload.text && (title ?? current.title) === current.title && !sourceRefs.length) return current;
     const next = make(
       {
         ...current,
@@ -1022,6 +1045,29 @@ export function createObjectRepository(
       },
     );
     return get(result[0]);
+  }
+  async function lifecycleChanges(
+    current: ObjectEnvelope,
+    head: StorageRow | null | undefined,
+    lifecycle: ObjectEnvelope["lifecycle"],
+    file?: import("../note-files/noteFileService").CanvasTrashFile,
+  ) {
+    const next = {
+      ...current,
+      lifecycle,
+      revision: id(),
+      updatedAt: new Date().toISOString(),
+    };
+    const changes = objectChanges(next, head);
+    if (current.kind === "content.note") {
+      const key = trashKey(current.objectId), previous = await storage.get(key);
+      if (lifecycle === "archived") {
+        const now = Date.now();
+        changes.push(change(key, { revision: current.revision, file, deletedAt: new Date(now).toISOString(),
+          expiresAt: new Date(now + TRASH_RETENTION_MS).toISOString() }, previous?.version ?? null));
+      } else if (previous) changes.push({ key, expected: previous.version, row: null });
+    }
+    return { next, changes };
   }
   return {
     scopeId,
@@ -1321,6 +1367,26 @@ export function createObjectRepository(
       ]);
       return next;
     },
+    async renameNoteFileProjection(mountId: string, path: string, destination: string) {
+      if (path === destination) return;
+      const oldKey = `legacy/note-file-${mountId}-${path}`;
+      const nextKey = `legacy/note-file-${mountId}-${destination}`;
+      const old = await storage.get(oldKey);
+      if (!old) return;
+      const occupied = await storage.get(nextKey);
+      if (occupied) throw new ObjectStoreError("revision_conflict", "目标路径已有笔记记录，请选择其他名称。");
+      const ref = old.value as ObjectRef;
+      const bindingKey = `object-file/${ref.objectId}`;
+      const binding = await storage.get(bindingKey);
+      const changes: StorageChange[] = [
+        change(nextKey, old.value),
+        { key: oldKey, expected: old.version, row: null },
+      ];
+      const priorOperation = await storage.get(`operation/legacy-note-file-${mountId}-${path}`);
+      if (priorOperation) changes.push({ key: priorOperation.key, expected: priorOperation.version, row: null });
+      if (binding) changes.push(change(bindingKey, { ...(binding.value as object), path: destination }, binding.version));
+      await storage.commit(changes);
+    },
     getObjectFileBinding: async (
       objectId: string,
     ): Promise<
@@ -1535,23 +1601,99 @@ export function createObjectRepository(
       );
       return get(result[0]);
     },
-    setLifecycle: async (
+    async boardTrashRecord(boardId: string) {
+      return (await storage.get(trashKey(boardId)))?.value as
+        { revision: string; deletedAt?: string; expiresAt?: string; restorePath?: string; file?: import("../note-files/noteFileService").CanvasTrashFile } | undefined;
+    },
+    async planTrashFileRestore(object: ObjectEnvelope, destination?: string) {
+      const key = trashKey(object.objectId);
+      const previous = await storage.get(key);
+      const record = previous?.value as { file?: import("../note-files/noteFileService").CanvasTrashFile; restorePath?: string } | undefined;
+      if (!record?.file || !destination || destination === record.restorePath) return record;
+      const head = await storage.get(headKey(object.objectId));
+      if (!head || readObject(head).revision !== object.revision || readObject(head).lifecycle !== "archived")
+        throw new ObjectStoreError("revision_conflict", "回收站条目已变化。");
+      const next = { ...record, restorePath: destination };
+      await storage.commit([change(key, next, previous!.version), { key: head.key, expected: head.version, row: head }]);
+      return next;
+    },
+    async setBoardTrashed(ref: ObjectRef, trashed: boolean, file?: import("../note-files/noteFileService").CanvasTrashFile) {
+      const head = await storage.get(headKey(ref.objectId));
+      const current = readObject(head);
+      if (current.kind !== "workspace.board" || current.revision !== ref.revision ||
+        current.lifecycle !== (trashed ? "active" : "archived"))
+        throw new ObjectStoreError("revision_conflict", "白板已变化，请刷新后重试。");
+      const lifecycle = trashed ? "archived" : "active";
+      const key = trashKey(current.objectId);
+      const previous = await storage.get(key);
+      const revision = id();
+      const changes = objectChanges({ ...current, lifecycle, revision, updatedAt: new Date().toISOString() }, head);
+      if (trashed) {
+        const now = Date.now();
+        changes.push(change(key, { revision: current.revision, file, deletedAt: new Date(now).toISOString(),
+          expiresAt: new Date(now + TRASH_RETENTION_MS).toISOString() }, previous?.version ?? null));
+      }
+      if (!trashed && previous) {
+        changes.push({ key, expected: previous.version, row: null });
+        const bindingKey = `board-file/${current.objectId}`;
+        const row = await storage.get(bindingKey);
+        const binding = row?.value as import("../boards/boardFileFormat").BoardFileBinding | undefined;
+        const record = previous.value as { revision: string; restorePath?: string };
+        if (binding && (binding.savedRevision === record.revision || record.restorePath))
+          changes.push(change(bindingKey, { ...binding,
+            ...(record.restorePath ? { path: record.restorePath, name: record.restorePath.split("/").at(-1) } : {}),
+            savedRevision: binding.savedRevision === record.revision ? revision : binding.savedRevision,
+          }, row!.version));
+      }
+      await storage.commit(changes);
+    },
+    async setLifecycle(
       ref: ObjectRef,
       lifecycle: ObjectEnvelope["lifecycle"],
-    ) => {
+      file?: import("../note-files/noteFileService").CanvasTrashFile,
+    ) {
       const head = await storage.get(headKey(ref.objectId));
       const current = readObject(head);
       if (current.revision !== ref.revision)
         throw new ObjectStoreError("revision_conflict", "内容已变化。");
-      const next = {
-        ...current,
-        lifecycle,
-        revision: id(),
-        updatedAt: new Date().toISOString(),
-      };
-      await storage.commit(objectChanges(next, head));
+      const { next, changes } = await lifecycleChanges(current, head, lifecycle, file);
+      await storage.commit(changes);
       return next;
     },
+    async archiveFolderNotes(ids: string[], folderChanges: StorageChange[], checkOpenNote: (ids: string[]) => void) {
+      const changes = [...folderChanges];
+      const archived: string[] = [];
+      for (const objectId of ids) {
+        const head = await storage.get(headKey(objectId));
+        if (!head) continue;
+        const current = readObject(head);
+        if (current.kind !== "content.note" || current.lifecycle !== "active" || current.content.payload.origin === "external") continue;
+        const planned = await lifecycleChanges(current, head, "archived");
+        changes.push(...planned.changes);
+        archived.push(objectId);
+      }
+      checkOpenNote(archived);
+      if (changes.length > 1000 || JSON.stringify(changes).length > 32 * 1024 * 1024)
+        throw new Error("目录内容超过一次操作的大小限制，请先分批移入回收站。");
+      await storage.commit(changes);
+      return archived;
+    },
+    async trashDates(object: ObjectEnvelope) {
+      const key = trashKey(object.objectId), previous = await storage.get(key);
+      const record = previous?.value as { revision?: string; deletedAt?: string; expiresAt?: string } | undefined;
+      if (record?.deletedAt && record.expiresAt) return { deletedAt: record.deletedAt, expiresAt: record.expiresAt };
+      const head = await storage.get(headKey(object.objectId));
+      if (!head || readObject(head).revision !== object.revision || readObject(head).lifecycle !== "archived")
+        throw new ObjectStoreError("revision_conflict", "回收站条目已变化。");
+      const now = Date.now(), deletedAt = new Date(now).toISOString(), expiresAt = new Date(now + TRASH_RETENTION_MS).toISOString();
+      await storage.commit([change(key, { revision: object.revision, ...record, deletedAt, expiresAt }, previous?.version ?? null),
+        { key: head.key, expected: head.version, row: head }]);
+      return { deletedAt, expiresAt };
+    },
+    purgeTrash: (object: ObjectEnvelope) => purgeObjectTrash(storage, object.objectId, object.revision),
+    pendingTrashFile: (id: string) => storage.get(`trash-file-purge/${id}`),
+    listPendingTrashFiles: (cursor = "") => storage.list("trash-file-purge/", cursor, 200),
+    finishTrashFile: (row: StorageRow) => storage.commit([{ key: row.key, expected: row.version, row: null }]),
     get,
     resolveLatest,
     create,
@@ -1569,11 +1711,27 @@ export function createObjectRepository(
     editNote,
     editPlacement,
     copy,
-    history: async (objectId: string) => {
-      await resolveLatest(objectId);
-      return (await storage.list(`revision/${objectId}/`, "", 1000))
-        .map(readObject)
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    history,
+    async noteVersionNames(objectId: string) {
+      const names = new Map<string, string>();
+      const prefix = `note-version-name/${objectId}/`;
+      let after = "";
+      do {
+        const rows = await storage.list(prefix, after, 1000);
+        for (const row of rows) if (typeof row.value === "string") names.set(row.key.slice(prefix.length), row.value);
+        after = rows.length === 1000 ? rows.at(-1)!.key : "";
+      } while (after);
+      return names;
+    },
+    async setNoteVersionName(ref: ObjectRef, raw: string) {
+      const object = await get(ref);
+      if (object.kind !== "content.note") throw new Error("请选择笔记版本。");
+      const name = raw.trim();
+      if (!name || name.length > 100 || /[\r\n]/.test(name)) throw new Error("请输入 1–100 个字符的单行版本名称。");
+      const key = `note-version-name/${ref.objectId}/${ref.revision}`;
+      const previous = await storage.get(key);
+      if (previous?.value !== name) await storage.commit([change(key, name, previous?.version ?? null)]);
+      return name;
     },
     saveSnapshot: async (snapshot: { snapshotId: string }) =>
       storage.commit([change(`snapshot/${snapshot.snapshotId}`, snapshot)]),

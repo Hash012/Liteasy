@@ -241,13 +241,25 @@ export function useObjectWorkbenchController(input: {
       });
   }, [visible, repository]);
   async function selectBoard(object: ObjectEnvelope) {
-    if (object.kind !== "workspace.board") throw new Error("此内容不是白板。");
-    boardRef.current = object;
+    const current = await repository.resolveLatest(object.objectId);
+    if (current.kind !== "workspace.board" || current.lifecycle !== "active") throw new Error("白板不可用，请从回收站恢复后打开。");
+    boardRef.current = current;
     setOpened(undefined);
     setVisible(true);
     await refreshBoard();
   }
-  const boardFiles = useBoardFileController({ repository, board, active, select: selectBoard, setStatus });
+  const boardFiles = useBoardFileController({ repository, board, active, select: selectBoard, setStatus,
+    restored: (object) => setObjects((current) => [...current.filter((item) => item.objectId !== object.objectId), object]),
+    close: (boardId) => {
+    if (!active()) return;
+    setObjects((current) => current.filter((item) => item.objectId !== boardId));
+    if (boardRef.current?.objectId !== boardId) return;
+    ++refreshGeneration.current;
+    boardRef.current = undefined;
+    setBoard(undefined);
+    setPlacements([]);
+    setOpened(undefined);
+  } });
   async function openLink(link: string) {
     if (!link.startsWith("liteasy://objects/") && !link.startsWith("liteasy://agent-artifacts/")) return;
     const generation = closeGeneration.current;
@@ -358,6 +370,7 @@ export function useObjectWorkbenchController(input: {
     if (boardRef.current)
       return repository.resolveLatest(boardRef.current.objectId);
     const existing = await repository.findBoard();
+    const lastTrashed = existing ? undefined : await repository.findBoard("archived");
     const next =
       existing ??
       (await repository.create(
@@ -366,7 +379,7 @@ export function useObjectWorkbenchController(input: {
           title: "研究白板",
           content: { schema: "liteasy.board/v1", payload: { description: "" } },
         },
-        "default-research-board",
+        lastTrashed ? `default-research-board:${lastTrashed.revision}` : "default-research-board",
       ));
     boardRef.current = next;
     if (active()) setBoard(next);
@@ -1124,6 +1137,16 @@ export function useObjectWorkbenchController(input: {
   }), [repository]);
   return {
     ...boardFiles,
+    listTrashedBoards: async () => {
+      const boards: ObjectEnvelope[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await repository.search("", cursor, undefined, "archived");
+        boards.push(...page.objects.filter((object) => object.kind === "workspace.board"));
+        cursor = page.cursor;
+      } while (cursor);
+      return boards;
+    },
     extensions,
     agentAssets,
     compileBoardReport: async (options: Partial<import("../features/document-export/documentExport.types").ExportOptions>, signal?: AbortSignal) => { if (!board) throw new Error("请先选择白板。"); const generation = getAccountSessionGeneration(); const document = await compileBoardDocument(board, repository, { options, signal, assets: agentAssets, blockRegistry: extensions.snapshot.registry, active: () => generation === getAccountSessionGeneration() }); document.sessionGeneration = generation; return document; },

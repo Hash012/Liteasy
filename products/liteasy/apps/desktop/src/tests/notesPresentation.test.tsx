@@ -27,7 +27,8 @@ test("selected detail stays inside its row and excerpts render emphasis while ti
 test("keeps unsaved drafts across folder navigation without saving into another folder", async () => {
   const user = userEvent.setup(); const input = model();
   const view = render(<NotesPanel model={input} />);
-  await user.click(screen.getByRole("button", { name: "新建笔记" }));
+  await user.click(screen.getByRole("button", { name: "新建", exact: true }));
+  await user.click(screen.getByRole("menuitem", { name: "新建笔记", exact: true }));
   await user.type(screen.getByRole("textbox", { name: "笔记正文" }), "未保存草稿");
   view.rerender(<NotesPanel model={{ ...input, folderId: "other" }} />);
   expect(screen.queryByRole("textbox", { name: "笔记正文" })).not.toBeInTheDocument();

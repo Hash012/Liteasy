@@ -25,7 +25,7 @@ test("switches core UI without losing Markdown, chat, font or settings drafts", 
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
-  await notes.getByRole("treeitem", { name: "extern/Language Vault", exact: true }).click();
+  await notes.getByRole("treeitem", { name: "外部笔记/Language Vault", exact: true }).click();
   await notes.getByRole("button", { name: "查看笔记 research.md", exact: true }).dblclick();
   const workspace = page.getByRole("region", { name: "Markdown 文件阅读与编辑" });
   await workspace.getByRole("button", { name: "编辑", exact: true }).click();

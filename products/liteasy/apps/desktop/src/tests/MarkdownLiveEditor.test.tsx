@@ -39,3 +39,23 @@ test("compact live editing keeps formatting in a popup and preserves the origina
   fireEvent.click(screen.getByRole("button", { name: "加粗", exact: true }));
   expect(view.state.doc.toString()).toBe("**Research** notes");
 });
+
+test("source and rendered panes share edits and one undo history", async () => {
+  function SplitEditor() {
+    const [text, setText] = useState("# Title");
+    return <MarkdownLiveEditor documentKey="split" value={text} onChange={setText} splitSource />;
+  }
+
+  render(<SplitEditor />);
+  await screen.findByRole("heading", { name: "Title" });
+  const source = EditorView.findFromDOM(screen.getByRole("textbox", { name: "Markdown 源码" }))!;
+  const rendered = screen.getByRole("textbox", { name: "排版笔记正文" });
+
+  act(() => source.dispatch({ changes: { from: 2, to: 7, insert: "Updated" } }));
+  const heading = await screen.findByRole("heading", { name: "Updated" });
+  expect(rendered).toContainElement(heading);
+  expect(rendered).not.toHaveTextContent("# Updated");
+  fireEvent.click(screen.getByRole("button", { name: "撤销", exact: true }));
+  expect(source.state.doc.toString()).toBe("# Title");
+  expect(rendered).toHaveTextContent("Title");
+});

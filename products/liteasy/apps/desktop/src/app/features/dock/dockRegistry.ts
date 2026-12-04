@@ -16,6 +16,7 @@ const coreDockItems: Record<CoreDockItemId, DockItemDescriptor> = {
   "workflow-studio": { allowedRegions: sideToolRegions, id: "workflow-studio", preferredRegion: "main", title: "制作工作台" },
   "recommendation-reader": { allowedRegions: sideToolRegions, id: "recommendation-reader", preferredRegion: "main", title: "论文详情" },
   "paper-note": { allowedRegions: sideToolRegions, id: "paper-note", preferredRegion: "main", title: "论文笔记" },
+  "note-editor": { allowedRegions: ["main"], id: "note-editor", preferredRegion: "main", title: "笔记编辑" },
   "note-file-reader": { allowedRegions: sideToolRegions, id: "note-file-reader", preferredRegion: "main", title: "Markdown" },
   "document-reader": {
     allowedRegions: sideToolRegions,

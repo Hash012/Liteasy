@@ -1,5 +1,6 @@
 import { noteLabelKey, noteLabelEntries, type NoteLabel, type NoteLabelOverrides } from "./noteLabels";
 import { z } from "zod";
+import type { ObjectRepository } from "../objects/objectRepository";
 import { objectRefSchema } from "../objects/object.types";
 import type {
   ObjectStorage,
@@ -47,6 +48,7 @@ const entrySchema = z.strictObject({
   folderId: z.string().min(1),
   target: notesTargetSchema,
   createdAt: z.iso.datetime(),
+  home: z.boolean().optional(),
 });
 export function createNotesRepository(storage: ObjectStorage) {
   const change = (
@@ -95,8 +97,29 @@ export function createNotesRepository(storage: ObjectStorage) {
     if (!row) throw new Error("目录已不存在，请刷新后重试。");
     return [change(key, row.value, row)];
   };
+  function newReference(target: NotesTarget, folderId: string, home = false) {
+    return {
+      entryId: `notes/reference/${encodeURIComponent(folderId)}/${encodeURIComponent(notesTargetKey(target))}`,
+      folderId,
+      target,
+      createdAt: new Date().toISOString(),
+      ...(home ? { home: true } : {}),
+    };
+  }
   const nameKey = (parentId: string, name: string) =>
     `notes/folder-name/${encodeURIComponent(parentId)}/${encodeURIComponent(name)}`;
+  const folderName = (rawName: string) => {
+    const name = rawName.trim();
+    if (
+      !name ||
+      name.length > 120 ||
+      /[\\/\u0000-\u001f]/.test(name) ||
+      name === "." ||
+      name === ".."
+    )
+      throw new Error("请输入不含斜线的目录名（最多 120 字）。");
+    return name;
+  };
   return {
     listFolders,
     listReferences,
@@ -123,15 +146,7 @@ export function createNotesRepository(storage: ObjectStorage) {
     },
     async createFolder(parentId: string, rawName: string) {
       await requireFolder(parentId);
-      const name = rawName.trim();
-      if (
-        !name ||
-        name.length > 120 ||
-        /[\\/\u0000-\u001f]/.test(name) ||
-        name === "." ||
-        name === ".."
-      )
-        throw new Error("请输入不含斜线的目录名（最多 120 字）。");
+      const name = folderName(rawName);
       if (
         (await listFolders()).some(
           (folder) => folder.parentId === parentId && folder.name === name,
@@ -151,6 +166,40 @@ export function createNotesRepository(storage: ObjectStorage) {
         throw error;
       }
       return folder;
+    },
+    async updateFolder(folderId: string, parentId: string, rawName: string) {
+      const key = `notes/folder/${folderId}`;
+      const old = await storage.get(key);
+      if (!old) throw new Error("默认目录和连接目录不能在此移动或重命名。");
+      const previous = folderSchema.parse(old.value);
+      const name = folderName(rawName);
+      if (parentId === previous.parentId && name === previous.name) return;
+      const visited = new Set([folderId]);
+      const guards: StorageChange[] = [];
+      let ancestor = parentId;
+      while (ancestor !== NOTES_ROOT) {
+        if (visited.has(ancestor)) throw new Error("不能把目录移入自身或子目录。");
+        visited.add(ancestor);
+        const system = DEFAULT_NOTES_FOLDERS.find((item) => item.folderId === ancestor);
+        if (system) {
+          ancestor = system.parentId;
+        } else {
+          const row = await storage.get(`notes/folder/${ancestor}`);
+          if (!row) throw new Error("目标目录已不存在，请刷新后重试。");
+          guards.push(change(row.key, row.value, row));
+          ancestor = folderSchema.parse(row.value).parentId;
+        }
+      }
+      if ((await listFolders()).some((item) => item.parentId === parentId && item.name === name && item.folderId !== folderId))
+        throw new Error("此位置已有同名目录。");
+      const previousClaimKey = nameKey(previous.parentId, previous.name);
+      const previousClaim = await storage.get(previousClaimKey);
+      await storage.commit([
+        change(key, { folderId, parentId, name }, old),
+        change(nameKey(parentId, name), { folderId }),
+        ...(previousClaim ? [{ key: previousClaimKey, expected: previousClaim.version, row: null }] : []),
+        ...guards,
+      ]);
     },
     async removeFolder(folderId: string) {
       const folder = (await listFolders()).find(
@@ -174,18 +223,54 @@ export function createNotesRepository(storage: ObjectStorage) {
             : []),
         ]);
     },
-    async collect(target: NotesTarget, folderId: string, imported = false) {
+    async trashFolder(folderId: string, archive: ObjectRepository["archiveFolderNotes"], checkOpenNote: (ids: string[]) => void) {
+      const folderRows = (await rows("notes/folder/")).map((row) => ({ row, folder: folderSchema.parse(row.value) }));
+      const root = folderRows.find(({ folder }) => folder.folderId === folderId);
+      if (!root) throw new Error("仅可删除 Liteasy 中创建的目录。");
+      const children = new Map<string, typeof folderRows>();
+      for (const entry of folderRows) {
+        const siblings = children.get(entry.folder.parentId) ?? [];
+        siblings.push(entry);
+        children.set(entry.folder.parentId, siblings);
+      }
+      const subtree = [root];
+      const ids = new Set([folderId]);
+      for (const { folder } of subtree) {
+        for (const entry of children.get(folder.folderId) ?? []) {
+          if (ids.has(entry.folder.folderId)) continue;
+          ids.add(entry.folder.folderId);
+          subtree.push(entry);
+        }
+      }
+
+      const changes: StorageChange[] = [];
+      const notes = new Set<string>();
+      for (const row of await rows("notes/reference/")) {
+        const entry = entrySchema.parse(row.value);
+        if (!ids.has(entry.folderId)) continue;
+        if (entry.home && entry.target.kind === "object") notes.add(entry.target.ref.objectId);
+        changes.push({ key: row.key, expected: row.version, row: null });
+      }
+      for (const { row, folder } of subtree) {
+        changes.push({ key: row.key, expected: row.version, row: null });
+        const claim = await storage.get(nameKey(folder.parentId, folder.name));
+        if (claim && (claim.value as { folderId: string }).folderId === folder.folderId)
+          changes.push({ key: claim.key, expected: claim.version, row: null });
+      }
+      const archivedIds = await archive([...notes], changes, checkOpenNote);
+      return { archivedIds, folderIds: ids, parentId: root.folder.parentId };
+    },
+    async newHomeChanges(target: NotesTarget, folderId: string) {
+      const entry = newReference(target, folderId, true);
+      return [change(entry.entryId, entry), ...(await protectFolder(folderId))];
+    },
+    async collect(target: NotesTarget, folderId: string, imported = false, home = false) {
       notesTargetSchema.parse(target);
       await requireFolder(folderId);
-      const key = `notes/reference/${encodeURIComponent(folderId)}/${encodeURIComponent(notesTargetKey(target))}`;
+      const entry = newReference(target, folderId, home);
+      const key = entry.entryId;
       const old = await storage.get(key);
       if (old) return entrySchema.parse(old.value);
-      const entry = {
-        entryId: key,
-        folderId,
-        target,
-        createdAt: new Date().toISOString(),
-      };
       try {
         await storage.commit([
           change(key, entry),
@@ -199,6 +284,26 @@ export function createNotesRepository(storage: ObjectStorage) {
         throw error;
       }
       return entry;
+    },
+    async renameFileReferences(mountId: string, path: string, next: string) {
+      const from = { kind: "external-file" as const, mountId, path };
+      const to = { ...from, path: next };
+      const changes: StorageChange[] = [];
+      for (const row of await rows("notes/reference/")) {
+        const entry = entrySchema.parse(row.value);
+        if (notesTargetKey(entry.target) !== notesTargetKey(from)) continue;
+        const key = `notes/reference/${encodeURIComponent(entry.folderId)}/${encodeURIComponent(notesTargetKey(to))}`;
+        if (!await storage.get(key)) changes.push(change(key, { ...entry, entryId: key, target: to }));
+        changes.push({ key: row.key, expected: row.version, row: null });
+      }
+      const label = (target: NotesTarget) => `notes/labels/${encodeURIComponent(noteLabelKey(target))}`;
+      const previous = await storage.get(label(from));
+      if (previous) {
+        const existing = await storage.get(label(to));
+        if (!existing) changes.push(change(label(to), previous.value));
+        changes.push({ key: previous.key, expected: previous.version, row: null });
+      }
+      if (changes.length) await storage.commit(changes);
     },
     async removeReference(entryId: string) {
       if (!entryId.startsWith("notes/reference/"))

@@ -10,7 +10,7 @@ import "./documentExport.css";
 const ExportPdfPreview = lazy(() => import("./ExportPdfPreview").then(module => ({ default: module.ExportPdfPreview })));
 export function DocumentExportDialog({ title, open, sourceIdentity, jobScope, initialFormat, nodes = [], allowSubtree = false, allowSpatial = false, compile, publish, onClose, onOutcome }: {
   title: string; open: boolean; sourceIdentity?: string; jobScope?: string; allowSubtree?: boolean; allowSpatial?: boolean; initialFormat: DocumentFormat; nodes?: Array<{ id: string; title: string }>;
-  compile(options: Partial<ExportOptions>, signal: AbortSignal): Promise<ExportDocument>;
+  compile(options: Partial<ExportOptions>, signal: AbortSignal, format: DocumentFormat): Promise<ExportDocument>;
   publish(payload: ArtifactExportPayload, signal?: AbortSignal): Promise<ArtifactExportOutcome>;
   onClose(): void; onOutcome(outcome: ArtifactExportOutcome): void;
 }) {
@@ -35,8 +35,8 @@ export function DocumentExportDialog({ title, open, sourceIdentity, jobScope, in
     const next = createExportJob(nextFormat, nextOptions); retainExportJob(cacheKey, next); setSelection({ identity, job: next });
   };
   async function prepare() {
-    if (job.status === "cancelled" || job.payload || job.status === "ready") { const next = createExportJob(format, options); retainExportJob(cacheKey, next); setSelection({ identity, job: next }); await prepareExportJob(next, compile); }
-    else await prepareExportJob(job, compile);
+    if (job.status === "cancelled" || job.payload || job.status === "ready") { const next = createExportJob(format, options); retainExportJob(cacheKey, next); setSelection({ identity, job: next }); await prepareExportJob(next, (options, signal) => compile(options, signal, next.format)); }
+    else await prepareExportJob(job, (options, signal) => compile(options, signal, job.format));
   }
   async function save() {
     const outcome = await publishExportJob(job, publish);

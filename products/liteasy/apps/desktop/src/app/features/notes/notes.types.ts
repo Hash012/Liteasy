@@ -21,6 +21,7 @@ export type NotesReference = {
   folderId: string;
   target: NotesTarget;
   createdAt: string;
+  home?: boolean;
 };
 export type NotesItem = {
   titleOrigin?: "user" | "source-metadata" | "derived-body" | "legacy-unknown";
@@ -52,9 +53,15 @@ export type NotesItem = {
 };
 export type NotesViewModel = {
   scopeId?: string;
+  boardTrash?: import("../boards/BoardTrashDialog").BoardTrashActions;
   folders: NotesFolder[];
   folderId: string;
   items: NotesItem[];
+  treeItems?: { folderId: string; item: NotesItem }[];
+  fileTrash?: boolean;
+  resolveBoardFile?(item: NotesItem): Promise<ObjectEnvelope>;
+  availableItems?: ReadonlyMap<string, NotesItem>;
+  renameNote?(item: NotesItem, title: string): Promise<void>;
   query: string;
   busy: boolean;
   error: string;
@@ -67,11 +74,17 @@ export type NotesViewModel = {
   refresh(): Promise<void>;
   connectFolder(): Promise<void>;
   importFiles(files?: File[]): Promise<void>;
-  createFolder(name: string): Promise<void>;
+  createFolder(name: string, parentId?: string): Promise<void>;
+  updateFolder?(folderId: string, parentId: string, name: string): Promise<void>;
   removeFolder(): Promise<void>;
-  createNote(text: string): Promise<NotesItem | void>;
-  editNote(item: NotesItem, text: string): Promise<NotesItem | void>;
+  trashFolder?(folderId: string, checkOpenNote: (ids: string[]) => void): Promise<{ archivedIds: string[]; folderIds: Set<string> }>;
+  createNote(text: string, title?: string, destination?: string): Promise<NotesItem | void>;
+  editNote(item: NotesItem, text: string, title?: string): Promise<NotesItem | void>;
   collect(item: NotesItem, folderId: string): Promise<void>;
+  readSavedNote?(item: NotesItem): Promise<NotesItem>;
+  pasteNote?(item: NotesItem): Promise<void>;
+  listTrash?(): Promise<NotesItem[]>;
+  setTrashed?(item: NotesItem, trashed: boolean, destination?: string): Promise<void>;
   removeReference(item: NotesItem): Promise<void>;
   openSource(item: NotesItem): void;
   openBoardMember?(item: NotesItem, placementId: string): void;
@@ -80,6 +93,7 @@ export type NotesViewModel = {
 };
 export const NOTES_ROOT = "root";
 export const NOTES_EXTERN = "extern";
+export const NOTES_EXTERN_LABEL = "外部笔记";
 export const DEFAULT_NOTES_FOLDERS: NotesFolder[] = [
   { folderId: "default", parentId: NOTES_ROOT, name: "Liteasy", system: true },
   ...[["note", "个人笔记"], ["paper", "论文笔记"], ["artifact", "产物笔记"], ["board", "白板"]].map(([id, name]) => ({
@@ -88,7 +102,7 @@ export const DEFAULT_NOTES_FOLDERS: NotesFolder[] = [
     name,
     system: true,
   })),
-  { folderId: NOTES_EXTERN, parentId: NOTES_ROOT, name: "extern", system: true },
+  { folderId: NOTES_EXTERN, parentId: NOTES_ROOT, name: NOTES_EXTERN_LABEL, system: true },
 ];
 export function notesTargetKey(target: NotesTarget): string {
   return target.kind === "object"

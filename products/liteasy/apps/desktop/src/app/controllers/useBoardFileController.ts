@@ -24,6 +24,8 @@ export function useBoardFileController(input: {
   active(): boolean;
   select(board: ObjectEnvelope): Promise<void>;
   setStatus(message: string): void;
+  close?(boardId: string): void;
+  restored?(board: ObjectEnvelope): void;
 }) {
   const latest = useRef(input);
   latest.current = input;
@@ -44,6 +46,7 @@ export function useBoardFileController(input: {
     return mount ? mount.managed ? "managed" : "external" : "unresolved";
   }
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const changingBoard = useRef(new Set<string>());
   useEffect(() => {
     queue.current = Promise.resolve();
     setFileBusy(false);
@@ -195,9 +198,10 @@ export function useBoardFileController(input: {
       if (input.active()) setFileBusy(false);
     }
   }
-  async function saveBoardFile(choose = false) {
+  async function saveBoardFile(choose = false, allowTrashSave = false) {
     const object = latest.current.board;
     if (!object) throw new Error("请先创建白板。");
+    if (!allowTrashSave && changingBoard.current.has(object.objectId)) return;
     setFileBusy(true);
     const operation = queue.current
       .catch(() => undefined)
@@ -219,6 +223,7 @@ export function useBoardFileController(input: {
           throw new Error("已有同名白板文件尚未关联，请通过打开白板恢复，或另存为新文件；原文件未覆盖。");
         }
         const board = await input.repository.resolveLatest(object.objectId);
+        if (board.lifecycle !== "active") return;
         const text = await serializeBoardFile(refOf(board), {
           ...target,
           text: "",
@@ -260,6 +265,76 @@ export function useBoardFileController(input: {
       if (input.active()) setFileBusy(false);
     }
   }
+  async function describeBoardTrash(object: ObjectEnvelope) {
+    const board = await input.repository.resolveLatest(object.objectId);
+    if (board.kind !== "workspace.board" || board.lifecycle !== "active") throw new Error("白板已移除，请刷新。");
+    const file = await input.repository.getBoardFileBinding<BoardFileBinding>(board.objectId);
+    const mount = file ? (await service.listMounts()).find((item) => item.id === file.mountId) : undefined;
+    const external = Boolean(file && !mount?.managed);
+    const canDeleteFile = Boolean(file && mount?.kind === "directory" && service.setCanvasTrashed);
+    return {
+      board, external, canDeleteFile,
+      path: mount?.kind === "directory" && file ? `${mount.location}/${file.path}` : mount?.location ?? file?.path,
+      dirty: Boolean(file && file.savedRevision !== board.revision),
+      canSave: latest.current.board?.objectId === board.objectId,
+    };
+  }
+  async function trashBoard(object: ObjectEnvelope, deleteFile: boolean, save: boolean) {
+    if (changingBoard.current.has(object.objectId)) throw new Error("白板正在移入回收站。");
+    changingBoard.current.add(object.objectId);
+    try {
+      await queue.current.catch(() => undefined);
+      const status = await describeBoardTrash(object);
+      if (status.board.revision !== object.revision) throw new Error("白板已变化，请重新确认。");
+      if (save) {
+        if (!status.canSave) throw new Error("请先打开此白板再保存。");
+        await saveBoardFile(false, true);
+      }
+      const binding = await input.repository.getBoardFileBinding<BoardFileBinding>(object.objectId);
+      const removeFile = !!binding && (!status.external || deleteFile);
+      if (removeFile && (!status.canDeleteFile || !binding.version))
+        throw new Error("只有已授权目录内的 Canvas 文件可移入回收站。");
+      const file = removeFile ? {
+        mountId: binding.mountId, path: binding.path,
+        operation: `${object.objectId}/${object.revision}`, expectedVersion: binding.version!,
+      } : undefined;
+      if (file) {
+        const snapshot = await service.readFile(file.mountId, file.path);
+        if (snapshot.version !== file.expectedVersion) throw new Error("Canvas 文件已在其他应用中修改，请重新打开。");
+      }
+      await input.repository.setBoardTrashed(refOf(object), true, file);
+      input.close?.(object.objectId);
+      if (file) {
+        try {
+          await service.setCanvasTrashed!(file, true);
+        } catch (error) {
+          throw new Error(`白板已进入回收站。Canvas 文件操作失败，可在回收站恢复白板。 ${String(error)}`);
+        }
+      }
+      if (input.active()) input.setStatus("白板已移入回收站。");
+    } finally {
+      changingBoard.current.delete(object.objectId);
+    }
+  }
+  async function restoreBoard(object: ObjectEnvelope, destination?: string) {
+    if (changingBoard.current.has(object.objectId)) throw new Error("白板正在更新，请稍后重试。");
+    changingBoard.current.add(object.objectId);
+    try {
+      const board = await input.repository.resolveLatest(object.objectId);
+      if (board.revision !== object.revision || board.lifecycle !== "archived") throw new Error("白板已变化，请刷新。");
+      const record = await input.repository.planTrashFileRestore(board, destination);
+      const file = record?.file;
+      if (file) {
+        if (!service.setCanvasTrashed) throw new Error("请在拥有该目录授权的桌面端恢复白板。");
+        if (record.restorePath) await service.setCanvasTrashed(file, false, record.restorePath);
+        else await service.setCanvasTrashed(file, false);
+      }
+      await input.repository.setBoardTrashed(refOf(board), false);
+      if (input.active()) input.restored?.(await input.repository.resolveLatest(board.objectId));
+    } finally {
+      changingBoard.current.delete(object.objectId);
+    }
+  }
   const saveRef = useRef(saveBoardFile);
   saveRef.current = saveBoardFile;
   useEffect(() => {
@@ -284,10 +359,13 @@ export function useBoardFileController(input: {
     if (!binding || !input.board || !input.active()) return;
     await queue.current.catch(() => undefined);
     const boardId = input.board.objectId;
+    if (changingBoard.current.has(boardId)) return;
+    if ((await input.repository.resolveLatest(boardId)).lifecycle !== "active") return;
     const saved = await input.repository.getBoardFileBinding<BoardFileBinding>(boardId);
     if (!saved) return;
     const file = await service.readFile(saved.mountId, saved.path);
-    if (!file || file.version === saved.version || !input.active() || latest.current.board?.objectId !== boardId) return;
+    if (!file || file.version === saved.version || !input.active() || latest.current.board?.objectId !== boardId ||
+      changingBoard.current.has(boardId)) return;
     const ref = await resolveBoardFile(file);
     if (input.active() && latest.current.board?.objectId === boardId) {
       const updated = await input.repository.get(ref);
@@ -314,6 +392,9 @@ export function useBoardFileController(input: {
     return () => { window.removeEventListener("focus", sync); unsubscribe(); };
   }, [input.repository, input.board?.objectId, binding?.mountId, binding?.path]);
   return {
+    describeBoardTrash,
+    trashBoard,
+    restoreBoard,
     boardFile: binding,
     fileError,
     fileBusy,

@@ -70,7 +70,7 @@ test("shared Markdown stays readable in light, dark and narrow readers and respe
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
-  await notes.getByRole("treeitem", { name: "extern/Typography", exact: true }).click();
+  await notes.getByRole("treeitem", { name: "外部笔记/Typography", exact: true }).click();
   await notes.getByRole("button", { name: "查看笔记 Research.md", exact: true }).dblclick();
   const workspace = page.getByRole("region", { name: "Markdown 文件阅读与编辑" });
   const content = workspace.locator(".markdown-content");

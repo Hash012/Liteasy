@@ -37,6 +37,25 @@ pub struct Snapshot {
     pub text: String,
     pub version: Option<String>,
 }
+fn trash_file_location(path: &str) -> Result<(&'static str, &'static str), String> {
+    if path
+        .split('/')
+        .any(|part| matches!(part, ".liteasy-canvas-trash" | ".liteasy-note-trash"))
+    {
+        return Err("无法操作回收站内部路径。".into());
+    }
+    match Path::new(path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("canvas") => Ok((".liteasy-canvas-trash", "file.canvas")),
+        Some("md" | "markdown") => Ok((".liteasy-note-trash", "file.md")),
+        _ => Err("仅支持 Markdown 和 Canvas 文件。".into()),
+    }
+}
+
 pub struct FileStore {
     connection: Connection,
     read_only: bool,
@@ -687,6 +706,187 @@ impl FileStore {
         }
         result
     }
+    pub fn rename_note_file(
+        &self,
+        id: &str,
+        path: &str,
+        next: &str,
+        expected: &str,
+    ) -> Result<Snapshot, String> {
+        self.require_writable()?;
+        if self.mount(id)?.kind != "directory"
+            || trash_file_location(path)?.1 != "file.md"
+            || trash_file_location(next)?.1 != "file.md"
+            || Path::new(path).parent() != Path::new(next).parent()
+        {
+            return Err("请选择已授权目录中的 Markdown 文件。".into());
+        }
+        let current = self.read(id, path)?;
+        if current.version.as_deref() != Some(expected) {
+            return Err("文件已被修改，请重新打开。".into());
+        }
+        if path == next {
+            return Ok(current);
+        }
+        let original = self.resolve(id, path, true)?;
+        let destination = self.resolve(id, next, true)?;
+        if destination.exists() {
+            return Err("此目录已有同名文件。".into());
+        }
+        fs::hard_link(&original, &destination)
+            .map_err(|error| format!("无法重命名文件：{error}"))?;
+        if self.read(id, path)?.version.as_deref() != Some(expected) {
+            return Err("文件在重命名期间被修改，已保留原文件及新路径。".into());
+        }
+        if let Err(error) = fs::remove_file(original) {
+            let _ = fs::remove_file(destination);
+            return Err(format!("无法重命名文件：{error}"));
+        }
+        self.read(id, next)
+    }
+
+    pub fn read_trash_file(
+        &self,
+        id: &str,
+        path: &str,
+        operation: &str,
+        expected: &str,
+        purge: bool,
+    ) -> Result<Option<String>, String> {
+        if self.mount(id)?.kind != "directory" || operation.is_empty() || operation.len() > 512 {
+            return Err("回收站文件授权无效。".into());
+        }
+        validate_path(path, true)?;
+        let (directory, name) = trash_file_location(path)?;
+        let slot = format!("{directory}/{}", hash(operation.as_bytes()));
+        let backup = self.resolve(id, &format!("{slot}/{name}"), true)?;
+        let text = match fs::symlink_metadata(&backup) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && purge => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+            Ok(_) => read_text(&backup)?,
+        };
+        if hash(text.as_bytes()) != expected {
+            return Err("回收站文件已变化。".into());
+        }
+        if purge {
+            self.require_writable()?;
+            fs::remove_file(&backup).map_err(|error| error.to_string())?;
+            let _ = fs::remove_dir(self.resolve(id, &slot, false)?);
+            return Ok(None);
+        }
+        Ok(Some(text))
+    }
+
+    pub fn set_canvas_trashed(
+        &self,
+        id: &str,
+        path: &str,
+        operation: &str,
+        expected: &str,
+        trashed: bool,
+    ) -> Result<(), String> {
+        self.set_file_trashed_to(id, path, operation, expected, trashed, None)
+    }
+
+    pub fn set_file_trashed_to(
+        &self,
+        id: &str,
+        path: &str,
+        operation: &str,
+        expected: &str,
+        trashed: bool,
+        destination: Option<&str>,
+    ) -> Result<(), String> {
+        self.require_writable()?;
+        if self.mount(id)?.kind != "directory" || operation.is_empty() || operation.len() > 512 {
+            return Err("请选择已授权目录中的 Markdown 或 Canvas 文件。".into());
+        }
+        let (directory, name) = trash_file_location(path)?;
+        let destination = destination.unwrap_or(path);
+        if (trashed && destination != path)
+            || trash_file_location(destination)?.1 != name
+            || !Path::new(path)
+                .extension()
+                .zip(Path::new(destination).extension())
+                .is_some_and(|(from, to)| {
+                    from.to_string_lossy()
+                        .eq_ignore_ascii_case(&to.to_string_lossy())
+                })
+        {
+            return Err("恢复位置必须保留文件扩展名。".into());
+        }
+        let target = self.resolve(id, destination, true)?;
+        let operation_directory = format!("{directory}/{}", hash(operation.as_bytes()));
+        let backup = self.resolve(id, &format!("{operation_directory}/{name}"), true)?;
+        let matches = |file: &Path| -> Result<bool, String> {
+            Ok(hash(read_text(file)?.as_bytes()) == expected)
+        };
+        if !trashed {
+            if !backup.exists() && target.exists() && matches(&target)? {
+                return Ok(());
+            }
+            if !matches(&backup)? {
+                return Err("回收站文件已变化。".into());
+            }
+            if target.exists() {
+                if !matches(&target)? {
+                    return Err("恢复位置已有同名文件，请选择其他位置。".into());
+                }
+            } else {
+                match fs::hard_link(&backup, &target) {
+                    Ok(()) => (),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        return Err("恢复位置已有同名文件，请选择其他位置。".into());
+                    }
+                    Err(_) => {
+                        // Some removable filesystems cannot hard-link. The
+                        // normal create-only write preserves collision handling.
+                        let text = read_text(&backup)?;
+                        if hash(text.as_bytes()) != expected {
+                            return Err("回收站文件已变化。".into());
+                        }
+                        self.write(id, destination, &text, None)?;
+                    }
+                }
+            }
+            fs::remove_file(&backup).map_err(|e| e.to_string())?;
+            let _ = fs::remove_dir(self.resolve(id, &operation_directory, false)?);
+            return Ok(());
+        }
+        if backup.exists() {
+            if !target.exists() && matches(&backup)? {
+                return Ok(());
+            }
+            return Err("回收站记录与原文件冲突。".into());
+        }
+        if !matches(&target)? {
+            return Err("文件已在其他应用中修改，请重新打开。".into());
+        }
+        let trash_directory = self.resolve(id, directory, false)?;
+        match fs::create_dir(&trash_directory) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e.to_string()),
+        }
+        let slot = self.resolve(id, &operation_directory, false)?;
+        match fs::create_dir(&slot) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && !backup.exists() => (),
+            Err(e) => return Err(e.to_string()),
+        }
+        let target = self.resolve(id, path, true)?;
+        let backup = self.resolve(id, &format!("{operation_directory}/{name}"), true)?;
+        // Move the actual file in one operation, then verify the moved bytes.
+        // If another app won the race, keep its bytes and never overwrite its new path.
+        fs::rename(&target, &backup).map_err(|e| format!("无法移入回收站：{e}"))?;
+        if !matches(&backup)? {
+            if fs::hard_link(&backup, &target).is_ok() {
+                fs::remove_file(&backup).map_err(|e| e.to_string())?;
+            }
+            return Err("文件已变化，请重新打开。".into());
+        }
+        Ok(())
+    }
     pub fn create_directory(&self, id: &str, path: &str) -> Result<(), String> {
         self.require_writable()?;
         let target = self.resolve(id, path, false)?;
@@ -712,6 +912,136 @@ mod tests {
         fs::create_dir_all(root.join("vault")).unwrap();
         root
     }
+    #[test]
+    fn restores_markdown_to_another_location_without_overwriting_original() {
+        let root = std::env::temp_dir().join(format!("liteasy-note-restore-{}", nonce()));
+        let vault = root.join("vault");
+        fs::create_dir_all(vault.join("restored")).unwrap();
+        let store = FileStore::open(&root, "local").unwrap();
+        let mount = store.register(&vault, "directory").unwrap();
+        let original = store.write(&mount.id, "note.md", "Saved", None).unwrap();
+        let version = original.version.as_deref().unwrap();
+        store
+            .set_canvas_trashed(&mount.id, "note.md", "restore-1", version, true)
+            .unwrap();
+        fs::write(vault.join("note.md"), "Replacement").unwrap();
+        assert!(store
+            .set_file_trashed_to(
+                &mount.id,
+                "note.md",
+                "restore-1",
+                version,
+                false,
+                Some("restored/note.canvas")
+            )
+            .is_err());
+        for _ in 0..2 {
+            store
+                .set_file_trashed_to(
+                    &mount.id,
+                    "note.md",
+                    "restore-1",
+                    version,
+                    false,
+                    Some("restored/note.md"),
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(vault.join("restored/note.md")).unwrap(),
+            "Saved"
+        );
+        assert_eq!(
+            fs::read_to_string(vault.join("note.md")).unwrap(),
+            "Replacement"
+        );
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn markdown_trash_previews_and_purges_only_the_backup() {
+        let root = std::env::temp_dir().join(format!("liteasy-note-trash-{}", nonce()));
+        let vault = root.join("vault");
+        fs::create_dir_all(&vault).unwrap();
+        let store = FileStore::open(&root, "local").unwrap();
+        let mount = store.register(&vault, "directory").unwrap();
+        let initial = store
+            .write(&mount.id, "note.markdown", "**saved**", None)
+            .unwrap();
+        let version = initial.version.as_deref().unwrap();
+        store
+            .set_canvas_trashed(&mount.id, "note.markdown", "note-1", version, true)
+            .unwrap();
+        fs::write(vault.join("note.markdown"), "replacement").unwrap();
+        assert_eq!(
+            store
+                .read_trash_file(&mount.id, "note.markdown", "note-1", version, false)
+                .unwrap()
+                .as_deref(),
+            Some("**saved**")
+        );
+        assert!(store
+            .set_canvas_trashed(&mount.id, "note.markdown", "note-1", version, false)
+            .is_err());
+        assert!(store
+            .read_trash_file(&mount.id, "note.markdown", "note-1", "invalid", true)
+            .is_err());
+        store
+            .read_trash_file(&mount.id, "note.markdown", "note-1", version, true)
+            .unwrap();
+        store
+            .read_trash_file(&mount.id, "note.markdown", "note-1", version, true)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(vault.join("note.markdown")).unwrap(),
+            "replacement"
+        );
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn canvas_trash_retains_contents_and_will_not_overwrite_a_replacement() {
+        let root = workspace().canonicalize().unwrap();
+        let store = FileStore::open(&root, "local").unwrap();
+        let mount = store.register(&root.join("vault"), "directory").unwrap();
+        let initial = store
+            .write(&mount.id, "Board.canvas", "original canvas", None)
+            .unwrap();
+        let version = initial.version.as_deref().unwrap();
+        store
+            .set_canvas_trashed(&mount.id, "Board.canvas", "board-1", version, true)
+            .unwrap();
+        store
+            .set_canvas_trashed(&mount.id, "Board.canvas", "board-1", version, true)
+            .unwrap();
+        assert!(store
+            .entries(&mount.id)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.path != "Board.canvas"));
+        store
+            .write(&mount.id, "Board.canvas", "replacement canvas", None)
+            .unwrap();
+        assert!(store
+            .set_canvas_trashed(&mount.id, "Board.canvas", "board-1", version, false)
+            .is_err());
+        assert_eq!(
+            store.read(&mount.id, "Board.canvas").unwrap().text,
+            "replacement canvas"
+        );
+        fs::remove_file(root.join("vault/Board.canvas")).unwrap();
+        store
+            .set_canvas_trashed(&mount.id, "Board.canvas", "board-1", version, false)
+            .unwrap();
+        assert_eq!(
+            store.read(&mount.id, "Board.canvas").unwrap().text,
+            "original canvas"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn managed_canvas_grant_follows_approved_root_migration_but_external_selection_does_not() {
         let root = workspace().canonicalize().unwrap();

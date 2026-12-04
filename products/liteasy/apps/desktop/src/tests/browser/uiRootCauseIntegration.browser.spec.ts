@@ -17,10 +17,16 @@ test("isolated AppShell keeps paper, note, Studio draft, assistant view and brow
   const nav = page.getByRole("navigation", { name: "左边栏导航" });
   await nav.getByRole("button", { name: "笔记", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
-  await notes.getByRole("button", { name: "新建笔记", exact: true }).click();
-  await notes.getByRole("textbox", { name: "笔记正文", exact: true }).fill("联合验收笔记\n\nPR07_SYNTHETIC_NOTE：保留来源与段落，不调用模型。");
-  await notes.getByRole("button", { name: "保存", exact: true }).click();
-  const note = notes.getByRole("button", { name: /查看笔记 联合验收笔记/ });
+  await notes.getByRole("button", { name: "新建", exact: true }).click();
+  await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
+  const editor = page.locator(".note-editor-workspace");
+  const source = editor.getByRole("textbox", { name: "Markdown 源码", exact: true });
+  const note = notes.getByRole("treeitem", { name: "联合验收笔记", exact: true });
+  await editor.getByRole("textbox", { name: "笔记标题" }).fill("联合验收笔记");
+  await source.fill("联合验收笔记\n\nPR07_SYNTHETIC_NOTE：保留来源与段落，不调用模型。");
+  await editor.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "确认保存", exact: true }).click();
+  await notes.getByRole("button", { name: "展开 个人笔记", exact: true }).click();
   await expect(note).toBeVisible();
 
   await page.getByRole("button", { name: "扩展", exact: true }).click();
@@ -51,9 +57,10 @@ test("isolated AppShell keeps paper, note, Studio draft, assistant view and brow
   await expect(assistant.getByText("已保存到此浏览器", { exact: true })).toBeVisible();
 
   await nav.getByRole("button", { name: "笔记", exact: true }).click();
-  await note.click();
-  await expect(notes.getByRole("region", { name: "打开的笔记" })).toContainText("PR07_SYNTHETIC_NOTE");
-  await notes.getByRole("button", { name: "导出阅读文档", exact: true }).click();
+  await note.dblclick();
+  await expect(source).toContainText("PR07_SYNTHETIC_NOTE");
+  await note.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "导出笔记", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: /导出：联合验收笔记/ });
   await dialog.getByRole("combobox", { name: "格式", exact: true }).click();
   await page.getByRole("option", { name: "PDF", exact: true }).click();
@@ -67,8 +74,10 @@ test("isolated AppShell keeps paper, note, Studio draft, assistant view and brow
 
   await page.reload();
   await expect(assistant.getByPlaceholder("输入你的问题或命令")).toHaveValue("PR07_SYNTHETIC_DRAFT：仅保存草稿，不发送。");
-  await expect(note).toBeVisible(); await note.click();
-  await expect(notes.getByRole("region", { name: "打开的笔记" })).toContainText("PR07_SYNTHETIC_NOTE");
+  await expect(notes).toBeVisible();
+  await notes.getByRole("button", { name: "展开 个人笔记", exact: true }).click();
+  await note.dblclick();
+  await expect(source).toContainText("PR07_SYNTHETIC_NOTE");
   await page.getByRole("button", { name: "扩展", exact: true }).click();
   await page.getByRole("button", { name: "制作扩展", exact: true }).click();
   await page.getByRole("combobox", { name: "选择扩展草稿" }).click();

@@ -1,3 +1,4 @@
+import { NoteSplitEditor } from "./NoteSplitEditor";
 import { DocumentFindBar } from "../search/DocumentFindBar";
 import { useResourceReveal, revealOffset } from "../resource-links/resourceReveal";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
@@ -80,8 +81,13 @@ export type MarkdownEditorProps = {
   readOnly?: boolean; autoFocus?: boolean; compact?: boolean; previewProps?: Omit<MarkdownContentProps, "value">;
   toolbar?: "inline" | "popover" | "none";
   toolbarDefaultExpanded?: boolean;
+  splitSource?: boolean;
 };
-export function MarkdownLiveEditor({ value, onChange, documentKey, className = "", label = "Markdown 正文", readOnly = false, autoFocus = false, compact = false, toolbar = compact ? "none" : "inline", toolbarDefaultExpanded, previewProps }: MarkdownEditorProps) {
+export function MarkdownLiveEditor(props: MarkdownEditorProps) {
+  return props.splitSource ? <NoteSplitEditor {...props} /> : <SingleMarkdownLiveEditor {...props} />;
+}
+
+function SingleMarkdownLiveEditor({ value, onChange, documentKey, className = "", label = "Markdown 正文", readOnly = false, autoFocus = false, compact = false, toolbar = compact ? "none" : "inline", toolbarDefaultExpanded, previewProps }: MarkdownEditorProps) {
   const [findOpen, setFindOpen] = useState(false);
   const references = useContext(ResourceReferencesContext);
   const host = useRef<HTMLDivElement>(null), editor = useRef<EditorView>();
@@ -123,7 +129,13 @@ export function MarkdownLiveEditor({ value, onChange, documentKey, className = "
         return false;
       }),
       EditorView.domEventHandlers({
-        focus: (_, view) => { queueMicrotask(() => { if (!disposed) view.dispatch({ effects: focused.of(true) }); }); },
+        focus: (_, view) => {
+          queueMicrotask(() => {
+            if (!disposed) view.dispatch({
+              effects: focused.of(true),
+            });
+          });
+        },
         blur: (_, view) => { queueMicrotask(() => { if (!disposed && !host.current?.parentElement?.contains(document.activeElement)) view.dispatch({ effects: focused.of(false) }); }); },
         dblclick: (_, view) => { if (activeWiki(view.state.doc.toString(), view.state.selection.main.head)) setLinkOpen(Boolean(references)); },
       }),
@@ -141,7 +153,8 @@ export function MarkdownLiveEditor({ value, onChange, documentKey, className = "
     const view = editor.current;
     if (!view || view.state.doc.toString() === value || !makeState.current) return;
     // A genuine external revision must not be reachable through undo on the new document.
-    view.setState(makeState.current(value)); setLinkOpen(false); setTick((n) => n + 1);
+    view.setState(makeState.current(value));
+    setLinkOpen(false); setTick((n) => n + 1);
   }, [value]);
   const view = editor.current;
   const execute = (command: MarkdownCommand) => {

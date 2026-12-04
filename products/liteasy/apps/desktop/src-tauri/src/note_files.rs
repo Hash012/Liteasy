@@ -161,6 +161,49 @@ pub fn note_files_dispatch(app: AppHandle, scope: String, request: Value) -> Res
                 expected
             )?))
         }
+        "renameNoteFile" => {
+            check()?;
+            Ok(json!(files.rename_note_file(
+                value("mountId")?,
+                value("path")?,
+                value("next")?,
+                value("expectedVersion")?
+            )?))
+        }
+        "readTrashFile" | "purgeTrashFile" => {
+            check()?;
+            Ok(json!(files.read_trash_file(
+                value("mountId")?,
+                value("path")?,
+                value("operation")?,
+                value("expectedVersion")?,
+                action == "purgeTrashFile"
+            )?))
+        }
+        "setCanvasTrashed" => {
+            check()?;
+            let trashed = request["trashed"].as_bool().ok_or("缺少回收站操作。")?;
+            let destination = request["destination"].as_str();
+            if destination.is_some() {
+                files.set_file_trashed_to(
+                    value("mountId")?,
+                    value("path")?,
+                    value("operation")?,
+                    value("expectedVersion")?,
+                    trashed,
+                    destination,
+                )?;
+            } else {
+                files.set_canvas_trashed(
+                    value("mountId")?,
+                    value("path")?,
+                    value("operation")?,
+                    value("expectedVersion")?,
+                    trashed,
+                )?;
+            }
+            Ok(Value::Null)
+        }
         "createDirectory" => {
             check()?;
             files.create_directory(value("mountId")?, value("path")?)?;

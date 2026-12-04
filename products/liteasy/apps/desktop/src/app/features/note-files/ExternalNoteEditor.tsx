@@ -1,3 +1,4 @@
+import { NoteSplitEditor } from "../markdown/NoteSplitEditor";
 import { OptionPicker } from "../../shared/ui/productPrimitives";
 import { IconAction, InfoPopover } from "../../shared/ui/productPrimitives";
 import { MoreHorizontalRegular, ArrowClockwiseRegular } from "@fluentui/react-icons";
@@ -20,6 +21,7 @@ export type ExternalNoteModel = {
   session?: { snapshot: NoteFileSnapshot; draft: string; editing: boolean; changed: boolean };
   error: string; notice: string; busy: boolean; status?: ExternalEditingStatus; drafts: NoteFileSnapshot[];
   open(file: NoteFileSnapshot): void;
+  split?: boolean;
   setDraft(value: string): void; setEditing(value: boolean): void;
   save(copy?: boolean): Promise<void>; reload(): Promise<void>;
 };
@@ -27,6 +29,7 @@ export function ExternalNoteEditor({ model }: { model: ExternalNoteModel }) {
   const references = useContext(ResourceReferencesContext);
   const font = useMarkdownFontSize();
   const preference = useMarkdownEditing();
+  const Editor = model.split && preference.mode === "live" ? NoteSplitEditor : MarkdownEditor;
   const live = preference.mode === "live";
   const session = model.session;
   const [part, setPart] = useState(0);
@@ -63,7 +66,7 @@ export function ExternalNoteEditor({ model }: { model: ExternalNoteModel }) {
     {confirmReload ? <div role="group" aria-label="重新载入确认"><p>重新载入会放弃当前未保存的修改。</p>
       <Button disabled={model.busy} onClick={() => { setConfirmReload(false); void model.reload(); }}>放弃修改并载入</Button>
       <Button onClick={() => setConfirmReload(false)}>保留草稿</Button></div> : null}
-    {live || session.editing ? <MarkdownEditor className="external-note-source" value={session.draft}
+    {live || session.editing ? <Editor className="external-note-source" value={session.draft}
       documentKey={`${session.snapshot.mountId}:${session.snapshot.path}`} onChange={model.setDraft} /> : <>
       {preview.chapters.length > 1 ? <OptionPicker aria-label="Markdown 章节" value={String(selectedPart ?? "")} onValueChange={nextValue => setPart(Number(nextValue))} options={[...(preview.chapters.map((chapter, index) => ({ value: String(index), label: String(chapter.title) })))]} /> : null}
       <article className="external-note-preview" key={`${session.snapshot.mountId}:${session.snapshot.path}:${selectedPart}`}>
