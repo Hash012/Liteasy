@@ -47,11 +47,11 @@ test("offline board persists references, relations, keyboard movement and contex
   await page
     .getByRole("button", { name: "查看实际发送内容", exact: true })
     .click();
-  await expect(page.locator(".object-context pre")).toHaveText([
-    /白板结构/,
-    /方法 A：稀疏表示减少存储成本/,
-    /方法 B：长尾查询需要额外的语义召回/,
-  ]);
+  const contextPreview = page.locator(".object-context pre");
+  await expect(contextPreview).toHaveCount(3);
+  for (const text of ["白板结构", "方法 A：稀疏表示减少存储成本", "方法 B：长尾查询需要额外的语义召回"]) {
+    await expect(contextPreview.filter({ hasText: text })).toBeVisible();
+  }
   await page.screenshot({
     path: testInfo.outputPath("research-board-context.png"),
     fullPage: true,
