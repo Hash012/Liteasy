@@ -150,7 +150,11 @@ test("format, paper and orientation pickers feed the exact options into the next
   }
   expect(compile).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "生成预览" }));
-  await waitFor(() => expect(compile).toHaveBeenCalledWith(expect.objectContaining({ paperSize: "A3", orientation: "landscape", profileId: "spatial-atlas/v1" }), expect.any(AbortSignal)));
+  await waitFor(() => expect(compile).toHaveBeenCalledWith(
+    expect.objectContaining({ paperSize: "A3", orientation: "landscape", profileId: "spatial-atlas/v1" }),
+    expect.any(AbortSignal),
+    "html"
+  ));
   await waitFor(() => expect(screen.getByRole("button", { name: "保存本次文档" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "保存本次文档" }));
   await waitFor(() => expect(publish).toHaveBeenCalledWith(expect.objectContaining({ format: "html", contentEncoding: "base64", receipt: expect.objectContaining({ profileId: "spatial-atlas/v1" }) }), expect.any(AbortSignal)));
