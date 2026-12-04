@@ -40,6 +40,7 @@ import {
 } from "../object-transfer/objectTransfer";
 import { NOTES_REFERENCE_MIME } from "./notesPort";
 import {
+  noteIconKey,
   NOTES_ROOT,
   type NotesFolder,
   type NotesItem,
@@ -87,9 +88,6 @@ type NoteWorkspace = { host: HTMLDivElement | null; open(): void; openTrash(): v
 export function NotesPanel({ model, workspace }: { model: NotesViewModel; workspace?: NoteWorkspace }) {
   const scope = model.scopeId ?? "local";
   return <LibraryIconProvider key={scope} scope={scope}><NotesPanelContent model={model} workspace={workspace} /></LibraryIconProvider>;
-}
-function noteIconKey(item: NotesItem) {
-  return item.object ? `object:${item.object.objectId}` : item.key;
 }
 function NotesPanelContent({ model, workspace }: { model: NotesViewModel; workspace?: NoteWorkspace }) {
   const { tChinese } = useUiTranslation();

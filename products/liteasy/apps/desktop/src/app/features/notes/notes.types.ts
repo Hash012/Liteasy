@@ -104,6 +104,10 @@ export const DEFAULT_NOTES_FOLDERS: NotesFolder[] = [
   })),
   { folderId: NOTES_EXTERN, parentId: NOTES_ROOT, name: NOTES_EXTERN_LABEL, system: true },
 ];
+export function noteIconKey(item: NotesItem): string {
+  return item.object ? `object:${item.object.objectId}` : item.key;
+}
+
 export function notesTargetKey(target: NotesTarget): string {
   return target.kind === "object"
     ? `object:${target.ref.objectId}:${target.followLatest ? "latest" : target.ref.revision}:${target.ref.selectorId ?? ""}`

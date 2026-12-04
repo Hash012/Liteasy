@@ -3,7 +3,7 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface
 import { AddRegular, ArrowMoveRegular, ChevronDownRegular, ChevronRightRegular, DeleteRegular, EditRegular, FolderAddRegular, MoreHorizontalRegular, NoteRegular } from "@fluentui/react-icons";
 import { LibraryIconMenuItem, LibraryItemIcon } from "../library/LibraryItemIcon";
 import { notesAncestors, notesFolderPath, notesTreeIndex } from "./notesHierarchy";
-import { NOTES_EXTERN, NOTES_ROOT, type NotesFolder, type NotesItem, type NotesViewModel } from "./notes.types";
+import { noteIconKey, NOTES_EXTERN, NOTES_ROOT, type NotesFolder, type NotesItem, type NotesViewModel } from "./notes.types";
 
 function openKeyboardMenu(event: KeyboardEvent<HTMLElement>) {
   if (!(event.key === "ContextMenu" || event.shiftKey && event.key === "F10")) return false;
@@ -94,11 +94,11 @@ export function NotesFolderTree({ model, onDragOver, entries, openItem, itemActi
               nodes[nodes.indexOf(event.currentTarget) + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
             }
           }}>
-          <LibraryItemIcon itemKey={item.key} kind={item.object?.kind === "workspace.board" || /\.canvas$/i.test(item.title) ? "board" : "note"} />
+          <LibraryItemIcon itemKey={noteIconKey(item)} kind={item.object?.kind === "workspace.board" || /\.canvas$/i.test(item.title) ? "board" : item.target.kind === "pdf-annotation" ? "pdf" : "note"} />
           <span className="notes-tree-name" title={item.title}>{item.title}</span>
         </div>
       </MenuTrigger>
-      <MenuPopover><MenuList>{itemActions?.(item)}</MenuList></MenuPopover>
+      <MenuPopover><MenuList><LibraryIconMenuItem itemKey={noteIconKey(item)} title={item.title} />{itemActions?.(item)}</MenuList></MenuPopover>
     </Menu>);
   const rows = (parent: string, depth = 0, ancestors = new Set<string>()): React.ReactNode =>
     (index.children.get(parent) ?? []).filter((folder) => !ancestors.has(folder.folderId)).map((folder) => {
