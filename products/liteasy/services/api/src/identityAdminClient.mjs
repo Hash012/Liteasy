@@ -4,7 +4,8 @@ function isDirectoryAccount(account) {
   return typeof account?.subjectId === "string" && /^[A-Za-z0-9._:-]{1,300}$/.test(account.subjectId) &&
     typeof account.enabled === "boolean" && typeof account.emailVerified === "boolean" &&
     (account.email === null || typeof account.email === "string") &&
-    (account.nickname === null || typeof account.nickname === "string");
+    (account.nickname === null || typeof account.nickname === "string") &&
+    (account.createdAt === undefined || (typeof account.createdAt === "string" && Number.isFinite(Date.parse(account.createdAt))));
 }
 
 const productAudiences = Object.freeze(["intuecho-web", "liteasy-admin", "liteasy-desktop", "liteasy-mobile"]);
@@ -102,6 +103,14 @@ export class IdentityAdminClient {
       throw new AccountLifecycleError("account_directory_unavailable", 503);
     }
     return responseJson(response, "account_directory_unavailable");
+  }
+
+  async countAccounts() {
+    const { count } = await this.#readDirectory("", false, "/v1/account-directory/count");
+    if (!Number.isSafeInteger(count) || count < 0) {
+      throw new AccountLifecycleError("identity_management_invalid_response", 503);
+    }
+    return count;
   }
 
   async listAccounts({ email, exact = false, first, max }) {

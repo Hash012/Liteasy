@@ -1,8 +1,9 @@
 import { AdminPageActions } from "./AdminPage";
 import { useEffect, useState, type FormEvent } from "react";
-import { Button, Field, Input, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@fluentui/react-components";
+import { Button, Field, Input, Spinner } from "@fluentui/react-components";
 import { ArrowSyncRegular, SaveRegular } from "@fluentui/react-icons";
 import { AdminApiError, type AdminApiClient } from "./api";
+import { CloudUsageStatistics } from "./CloudUsageStatistics";
 import { PlatformTokenLimit } from "./PlatformTokenLimit";
 import { AccountPicker, accountLabel } from "./AccountPicker";
 import type { CloudModelUsage, DirectoryAccount } from "./types";
@@ -112,28 +113,22 @@ export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, onB
 
   return <section className="admin-section" aria-label="云端模型额度">
     <h2>云端模型额度</h2>
-    {(onBack || onOpenAiErrors) && <AdminPageActions>
+    <AdminPageActions>
       {onBack && <Button onClick={onBack}>返回配额</Button>}
       {onOpenAiErrors && <Button onClick={onOpenAiErrors}>查看云端额度相关错误</Button>}
-    </AdminPageActions>}
-    <p>按北京时间统计平台云端模型；不含自设 API。总计为输入加输出，缓存命中不重复计算。</p>
-    <Button appearance="subtle" icon={<ArrowSyncRegular />} onClick={() => setRefresh((value) => value + 1)}>刷新全平台用量</Button>
-    {overviewError ? <p role="alert">{overviewError}</p> : !overview ? <Spinner size="tiny" label="正在读取全平台用量…" /> : <>
-      <p>全平台今日用量：<strong>{number.format(overview.today.totalTokens)}</strong> tokens；预留及待确认：{number.format(overview.today.reservedTokens)} tokens。</p>
-      <PlatformTokenLimit api={api} today={overview.today} onReauthenticate={onReauthenticate}
+      {overview && <PlatformTokenLimit actionOnly api={api} today={overview.today} onReauthenticate={onReauthenticate}
         onRefresh={() => setRefresh((value) => value + 1)}
         onSaved={(result) => setOverview((current) => current && { ...current, today: {
           ...current.today, ...result,
           remainingTokens: Math.max(0, result.limitTokens - current.today.totalTokens - current.today.reservedTokens)
-        } })} />
-      <div className="admin-table-wrap"><Table size="small" aria-label="全平台近 7 天云端模型用量">
-        <TableHeader><TableRow>{["北京时间", "总计", "输入", "输出", "输入中缓存命中"].map((label) => <TableHeaderCell key={label}>{label}</TableHeaderCell>)}</TableRow></TableHeader>
-        <TableBody>{overview.days.map((day) => <TableRow key={day.day}>
-          <TableCell>{day.day}</TableCell><TableCell>{number.format(day.totalTokens)}</TableCell>
-          <TableCell>{number.format(day.inputTokens)}</TableCell><TableCell>{number.format(day.outputTokens)}</TableCell>
-          <TableCell>{number.format(day.cachedTokens)}</TableCell>
-        </TableRow>)}</TableBody>
-      </Table></div>
+        } })} />}
+    </AdminPageActions>
+    <p>按北京时间统计平台对话和可视化用量。自设 API 不计入，缓存命中已包含在输入中。</p>
+    <Button appearance="subtle" icon={<ArrowSyncRegular />} onClick={() => setRefresh((value) => value + 1)}>刷新全平台用量</Button>
+    {overviewError ? <p role="alert">{overviewError}</p> : !overview ? <Spinner size="tiny" label="正在读取全平台用量…" /> : <>
+      <p>全平台今日用量：<strong>{number.format(overview.today.totalTokens)}</strong> tokens；预留及待确认：{number.format(overview.today.reservedTokens)} tokens。</p>
+      <p>每日上限 {number.format(overview.today.limitTokens)} · 剩余 {number.format(overview.today.remainingTokens)} Token。</p>
+      {overview.today.blocked && <p>今日平台因计量异常暂停接收新请求。</p>}
     </>}
     <h3>调整用户当日额度</h3>
     <AccountPicker api={api} selected={selected} disabled={busy || loadingTarget} onSelect={selectAccount} onClear={() => selectAccount()} />
@@ -149,5 +144,6 @@ export function CloudModelQuotaView({ api, onReauthenticate, onOpenAiErrors, onB
       <Field label="调整原因" required hint="文本规范化并去除首尾空格后须为 8–1,000 个字符。"><Input name="reason" required /></Field>
       <Button appearance="primary" icon={<SaveRegular />} type="submit" disabled={busy}>保存当日额度</Button>
     </form> : null}
+    <CloudUsageStatistics api={api} refresh={refresh} today={overview?.today.day} />
   </section>;
 }

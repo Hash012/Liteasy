@@ -28,7 +28,7 @@ export function readMigrations(directory = migrationDirectory) {
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-export async function migratePostgres(pool, { applicationRole, directory = migrationDirectory } = {}) {
+export async function migratePostgres(pool, { applicationRole, directory = migrationDirectory, statisticsStart } = {}) {
   const client = await pool.connect();
   const applied = [];
   try {
@@ -52,6 +52,13 @@ export async function migratePostgres(pool, { applicationRole, directory = migra
 
       await client.query("BEGIN");
       try {
+        if (migration.name === "040_unified_model_usage.sql" && statisticsStart !== undefined) {
+          if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(statisticsStart)
+              || !Number.isFinite(Date.parse(statisticsStart)) || Date.parse(statisticsStart) > Date.now()) {
+            throw new Error("cloud_model_statistics_start_invalid");
+          }
+          await client.query("SELECT set_config('liteasy.statistics_start', $1, true)", [statisticsStart]);
+        }
         await client.query(migration.sql);
         await client.query(
           "INSERT INTO schema_migrations(name, checksum_sha256) VALUES ($1, $2)",

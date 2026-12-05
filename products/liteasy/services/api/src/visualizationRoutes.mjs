@@ -7,7 +7,6 @@ const adminReadQueryKeys = new Map([
   ["/v1/admin/visualization/dashboard", new Set(["from", "to"])],
   ["/v1/admin/visualization/dashboard/details", new Set(["from", "to", "kind", "state", "subjectId", "routeId", "operation", "traceId", "cursor"])],
   ["/v1/admin/visualization/providers", new Set()],
-  ["/v1/admin/visualization/quota-policies", new Set(["limit", "subjectId"])],
   ["/v1/admin/visualization/usage", new Set(["limit", "subjectId"])],
   ["/v1/admin/visualization/audit", new Set(["action", "from", "limit", "subjectId", "to"])]
 ]);
@@ -168,7 +167,6 @@ export async function handleVisualizationRequest({
     ["/v1/admin/visualization/dashboard", "dashboard"],
     ["/v1/admin/visualization/dashboard/details", "dashboardDetails"],
     ["/v1/admin/visualization/providers", "listProviderRoutes"],
-    ["/v1/admin/visualization/quota-policies", "listQuotaPolicies"],
     ["/v1/admin/visualization/usage", "listUsage"],
     ["/v1/admin/visualization/audit", "listAudit"]
   ]);
@@ -191,9 +189,9 @@ export async function handleVisualizationRequest({
 
   const adminMutations = new Map([
     ["/v1/admin/visualization/providers/save", "saveProviderRoute"],
+    ["/v1/admin/visualization/providers/delete", "deleteProviderRoute"],
     ["/v1/admin/visualization/providers/test", "testProviderRoute"],
-    ["/v1/admin/visualization/entitlements/set", "setEntitlement"],
-    ["/v1/admin/visualization/quota-policies/set", "setQuotaPolicy"]
+    ["/v1/admin/visualization/entitlements/set", "setEntitlement"]
   ]);
   if (request.method === "POST" && adminMutations.has(url.pathname)) {
     const principal = await adminPrincipal(runtime, request, { fresh: true, environment: config.environment });

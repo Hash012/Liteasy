@@ -715,3 +715,34 @@ textarea {
 .admin-audit-pagination .fui-Input {
   width: 6rem;
 }
+
+.usage-statistics { display: grid; gap: 16px; min-width: 0; }
+.usage-panel { display: grid; gap: 12px; padding-block: 16px; border-top: 1px solid var(--colorNeutralStroke2); min-width: 0; }
+.usage-panel h3, .usage-panel p { margin: 0; }
+.usage-panel > button { justify-self: start; }
+.usage-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+nav.usage-controls { align-items: center; }
+.usage-meta { color: var(--colorNeutralForeground3); font-size: 12px; }
+.usage-chart { display: grid; grid-template-columns: min-content minmax(0, 1fr); column-gap: 15px; padding: 6px 18px 0 0; }
+.usage-chart-scale { display: flex; flex-direction: column; justify-content: space-between; padding-block: 6px 9px; text-align: right; }
+.usage-chart-scale, .usage-chart-dates { color: var(--colorNeutralForeground3); font-size: 12px; }
+.usage-chart-dates { grid-column: 2; display: flex; justify-content: space-between; }
+.usage-chart-body { position: relative; height: 186px; }
+.usage-chart-body svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.usage-grid, .usage-line { vector-effect: non-scaling-stroke; fill: none; }
+.usage-grid { stroke: var(--colorNeutralStroke2); }
+.usage-line { stroke: var(--colorBrandForeground1); stroke-width: 2; stroke-linejoin: round; }
+.usage-point { position: absolute; top: 0; height: 100%; padding: 0; transform: translateX(-50%); border: 0; background: transparent; cursor: pointer; }
+.usage-point:focus-visible { outline: 2px solid var(--colorStrokeFocus2); border-radius: 4px; z-index: 1; }
+.usage-dot { position: absolute; top: var(--point-y); left: 50%; width: 6px; height: 6px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--colorBrandForeground1); }
+.usage-dot.active { width: 10px; height: 10px; outline: 2px solid var(--colorNeutralBackground1); }
+.usage-inspected { min-height: 24px; margin-block: 8px; }
+.usage-bars { margin: 0; padding-inline-start: 28px; max-width: 960px; }
+.usage-bars > li { padding: 4px 0 4px 4px; }
+.usage-bar-name, .usage-bar-track, .usage-bar-value { display: inline-block; vertical-align: middle; }
+.usage-bar-name { width: 28%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.usage-bar-track { width: 46%; height: 14px; border-radius: 4px; background: var(--colorNeutralBackground3); }
+.usage-bar-track > span { height: 100%; display: block; min-width: 2px; border-radius: inherit; background: var(--colorBrandBackground); }
+.usage-bar-value { width: 26%; text-align: right; padding-inline-start: 8px; font-variant-numeric: tabular-nums; box-sizing: border-box; }
+.usage-trend-dialog { width: min(720px, calc(100vw - 32px)); max-width: none; }
+.admin-layout-preview-notice .fui-MessageBarBody { min-width: 0; overflow-wrap: anywhere; white-space: normal; }

@@ -166,6 +166,15 @@ export type StorageQuota = {
 };
 
 export type CloudModelUsageDay = { day: string; inputTokens: number; outputTokens: number; cachedTokens: number; totalTokens: number };
+export type UsageMetric = { count: number | null; updatedAt: string | null; stale?: boolean; syncing?: boolean };
+export type UsageDay = { day: string; available: boolean; partial: boolean } & Partial<CloudModelUsageDay>;
+export type UsageAccount = { subjectId: string; displayName: string; totalTokens: number; dailyTokens?: number | null };
+export type UsagePending = { requestId: string; subjectId: string | null; day: string; createdAt: string; reservedTokens: number; beforeStart: boolean; source: string };
+export type UsageStatistics<T> = {
+  rows: T[]; today: string; startedAt: string; startDay: string; updatedAt: string; partialStart: boolean;
+  meteringEnabled: boolean; directoryUpdatedAt: string | null; page?: number; pageSize?: number; hasNext?: boolean;
+  total?: number; available?: boolean;
+};
 export type CloudModelUsageToday = CloudModelUsageDay & { limitTokens: number; remainingTokens: number; reservedTokens: number; revision?: number; meteringEnabled?: boolean; blocked?: boolean };
 export type CloudModelUsage = { days: CloudModelUsageDay[]; today: CloudModelUsageToday; resetsAt: string };
 
@@ -206,7 +215,7 @@ export type ProviderMutation =
   | { action: "connection_create"; name: string; baseUrl: string; apiKey: string }
   | { action: "credential_set"; reference: string; apiKey: string | null; expectedRevision: number }
   | { action: "chat_create"; reference: string; origin: string; model: string }
-  | { action: "chat_test" | "chat_enable" | "chat_disable"; id: string; expectedRevision: number };
+  | { action: "chat_test" | "chat_enable" | "chat_disable" | "chat_delete"; id: string; expectedRevision: number };
 
 export type RetrievalSource = {
   baseUrl: string;
@@ -330,18 +339,6 @@ export type VisualizationEntitlement = {
   revision: number;
 };
 
-export type VisualizationQuotaPolicy = {
-  dailyUnits: number;
-  maxConcurrency: number;
-  monthlyUnits: number;
-  reason: string;
-  revision: number;
-  subjectId: string;
-  timezone: string;
-  updatedAt: string | null;
-  updatedBy: string;
-};
-
 export type VisualizationUsageRow = {
   createdAt: string | null;
   eventId: string;
@@ -405,10 +402,7 @@ export type VisualizationDashboardSamples = {
 };
 
 
-export type VisualizationDashboardAccountQuota = {
-  timezone: string; dailyUsed: number; monthlyUsed: number; dailyLimit: number;
-  monthlyLimit: number; activeGroups: number; maxConcurrency: number;
-};
+export type VisualizationDashboardAccountQuota = CloudModelUsageToday;
 
 export type AiErrorGroupKey = { feature: string; mode: string; phase: string; code: string };
 export type AiErrorFilters = Partial<AiErrorGroupKey> & { version?: string; traceId?: string; subjectId?: string };

@@ -13,7 +13,9 @@ test("PostgreSQL serializes concurrent claims and retains idempotency/results ac
   try {
     await admin.query(`CREATE SCHEMA ${schema}`);
     pool = new pg.Pool({ connectionString, ssl: false, max: 8, options: `-c search_path=${schema}` });
-    await pool.query(fs.readFileSync(new URL("../migrations/028_device_control.sql", import.meta.url), "utf8"));
+    for (const name of ["014_account_lifecycle.sql", "028_device_control.sql"]) {
+      await pool.query(fs.readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
+    }
     const create = () => new DeviceControlService(new PostgresDeviceControlRepository(pool));
     const device = (name, capabilities = []) => ({ deviceId: randomUUID(), secret: randomBytes(32).toString("base64url"), name, capabilities });
     const mobile = device("Phone"); const desktop = device("Desktop", ["sync-library"]); const service = create();

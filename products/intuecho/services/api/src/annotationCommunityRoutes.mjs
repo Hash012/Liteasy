@@ -369,6 +369,11 @@ export function registerAnnotationCommunityRoutes(app, repository, {
   }));
 
   if (requireAdmin) {
+    app.get("/v1/admin/forum/public-post-count", async (request, reply) => route(reply, async () => {
+      if (!requireAdmin(request, reply)) return;
+      return { count: await repository.countPublicPosts(), updatedAt: new Date().toISOString() };
+    }));
+
     app.get("/v1/admin/forum/pending-count", async (request, reply) => route(reply, async () => {
       if (!requireAdmin(request, reply)) return;
       return { count: (await repository.listTagAppeals("pending")).length };

@@ -1117,6 +1117,15 @@ try {
       );
     }
   }
+  const publicPostCount = await lifecycleAnnotations.countPublicPosts();
+  const allPublicPosts = [];
+  let publicCursor;
+  do {
+    const page = await lifecycleAnnotations.plazaPage(scopeUserOne, { cursor: publicCursor, limit: 100 });
+    allPublicPosts.push(...page.annotations);
+    publicCursor = page.nextCursor;
+  } while (publicCursor);
+  assert.equal(publicPostCount, allPublicPosts.length);
   const scopedPlazaIds = new Set((await lifecycleAnnotations.plaza(scopeUserOne)).map((annotation) => annotation.id));
   assert.deepEqual(
     scopedProjectionIds.filter(({ id }) => scopedPlazaIds.has(id)).map(({ name }) => name),

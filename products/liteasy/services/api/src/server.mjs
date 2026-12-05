@@ -704,6 +704,20 @@ export function createCloudRequestHandler(runtime, config) {
         return;
       }
 
+      const statisticsRoute = /^\/v1\/admin\/model-usage\/(trend|days|ranking|users|pending|directory|directory-refresh)$/.exec(url.pathname);
+      if (statisticsRoute && request.method === (statisticsRoute[1] === "directory-refresh" ? "POST" : "GET")) {
+        const identity = await runtime.identityVerifier.verifyAuthorizationHeader(request.headers.authorization, "liteasy-admin", config.identity?.adminClientId);
+        const principal = await runtime.platformAdminRepository.principal(identity);
+        if (!principal.roles.includes("platform_admin")) throw new PlatformAdminError("platform_admin_required", 403);
+        const kind = statisticsRoute[1];
+        if (kind === "directory-refresh") runtime.cloudUsageStatistics.startDirectorySync({ force: true });
+        const result = kind.startsWith("directory")
+          ? await runtime.cloudUsageStatistics.directoryStatus()
+          : await runtime.cloudUsageStatistics.query(kind, url.searchParams);
+        sendJson(response, 200, result);
+        return;
+      }
+
       if ((request.method === "GET" && url.pathname === "/v1/admin/model-usage") ||
           (request.method === "POST" && ["/v1/admin/model-usage/user", "/v1/admin/model-usage/set", "/v1/admin/model-usage/platform/set"].includes(url.pathname))) {
         const identity = await runtime.identityVerifier.verifyAuthorizationHeader(request.headers.authorization, "liteasy-admin", config.identity?.adminClientId);

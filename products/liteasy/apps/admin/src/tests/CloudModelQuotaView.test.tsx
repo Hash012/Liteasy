@@ -10,10 +10,23 @@ test("reports seven Beijing days and updates the selected user's quota without r
   const setCloudModelQuota = vi.fn(async () => ({ today: { ...today, limitTokens: 70, revision: 3, remainingTokens: 0 } }));
   const cloudModelUsageForUser = vi.fn(async () => usage);
   const accounts = vi.fn(async () => ({ accounts: [{ email: "reader@example.test", subjectId: "user-id", status: "active", grants: [] }], next: null }));
-  const api = { accounts, cloudModelUsage: async () => usage, cloudModelUsageForUser, setCloudModelQuota } as unknown as AdminApiClient;
+  const usageTrend = vi.fn(async (days: number, subject?: string) => ({
+    rows: usage.days.slice().reverse().map((row) => ({ ...row, available: true, partial: false })),
+    today: day.day, startedAt: "2026-11-23T16:00:00Z", updatedAt: "2026-11-30T05:00:00Z", meteringEnabled: true,
+    subject, days
+  }));
+  const api = { accounts, usageTrend, usageRanking: vi.fn(async () => ({ rows: [], available: true })),
+    usageDays: async () => ({ rows: [] }), usageUsers: async () => ({ rows: [] }), cloudModelUsage: async () => usage, cloudModelUsageForUser, setCloudModelQuota } as unknown as AdminApiClient;
   render(<CloudModelQuotaView api={api} onReauthenticate={async () => undefined} />);
-  const table = await screen.findByRole("table", { name: /近 7 天/ });
+  await screen.findByRole("button", { name: /2026-11-30 · 140 Token/ });
+  fireEvent.click(screen.getByRole("button", { name: "查看趋势数据" }));
+  const table = await screen.findByRole("table", { name: "趋势数据" });
   expect(within(table).getAllByRole("row")).toHaveLength(8);
+  fireEvent.click(screen.getByRole("button", { name: "最近 14 天" }));
+  await screen.findByRole("button", { name: /2026-11-29 · 140 Token/ });
+  expect(usageTrend).toHaveBeenLastCalledWith(14, undefined, expect.any(AbortSignal));
+  fireEvent.click(screen.getByRole("button", { name: /2026-11-29 · 140 Token/ }));
+  expect(screen.getByLabelText("排行日期（北京时间）")).toHaveValue("2026-11-29");
   fireEvent.change(screen.getByLabelText(/搜索用户/), { target: { value: "reader@example.test" } });
   fireEvent.click(await screen.findByRole("button", { name: /reader@example.test/ }));
   fireEvent.click(screen.getByRole("button", { name: "查询用户额度" }));
@@ -48,7 +61,7 @@ test("changes the persisted platform-wide daily token ceiling independently of u
   fireEvent.change(modal.getByLabelText(/平台额度调整原因/), { target: { value: "  暂停新的云端模型请求  " } });
   fireEvent.click(modal.getByRole("button", { name: "保存平台上限" }));
   expect(await screen.findByText("全平台每日上限已更新。")).toBeVisible();
-  expect(screen.getByText("上限 0 · 剩余 0 tokens")).toBeVisible();
+  expect(screen.getByText("每日上限 0 · 剩余 0 Token。")).toBeVisible();
   expect(setCloudModelPlatformQuota).toHaveBeenCalledWith({
     limitTokens: 0, expectedRevision: 0, reason: "暂停新的云端模型请求", idempotencyKey: expect.any(String)
   });

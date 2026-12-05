@@ -90,13 +90,15 @@ function rowPreference(row) {
   return row ? { enabled: row.enabled, revision: Number(row.revision ?? 1), updatedAt: row.updated_at?.toISOString?.() ?? null } : null;
 }
 
-function rowEntitlement(row) {
+const allModalities = Object.freeze(["semantic_graph", "circuit", "physics_diagram", "biology_structure", "geometry_2d", "function_plot", "geometry_3d", "physics_process", "reaction_process", "raster_illustration"]);
+
+function rowEntitlement(row, defaultAllowed = false) {
   return row ? {
     allowed: row.allowed,
     explicitRequestsAllowed: row.explicit_requests_allowed,
     allowedModalities: row.allowed_modalities ?? [],
     revision: Number(row.revision ?? 1)
-  } : { allowed: false, explicitRequestsAllowed: false, allowedModalities: [], revision: 0 };
+  } : { allowed: defaultAllowed, explicitRequestsAllowed: defaultAllowed, allowedModalities: defaultAllowed ? allModalities : [], revision: 0 };
 }
 
 function requestOrigin(value) {
@@ -448,10 +450,11 @@ function providerProbeResult(value) {
 }
 
 export class PostgresVisualizationRepository {
-  constructor(pool, { now = () => new Date(), managedConnections = false } = {}) {
+  constructor(pool, { now = () => new Date(), managedConnections = false, cloudModelUsage } = {}) {
     this.pool = pool;
     this.now = now;
     this.managedConnections = managedConnections;
+    this.cloudModelUsage = cloudModelUsage;
   }
 
   get #availableCredential() {
@@ -500,7 +503,7 @@ export class PostgresVisualizationRepository {
   async getEntitlement(subject) {
     const id = subjectId(subject);
     const result = await this.pool.query("SELECT * FROM visualization_entitlements WHERE subject_id = $1", [id]);
-    return rowEntitlement(result.rows[0]);
+    return rowEntitlement(result.rows[0], Boolean(this.cloudModelUsage));
   }
 
   async getProviderRoute(routeInput) {
@@ -647,6 +650,37 @@ export class PostgresVisualizationRepository {
     });
   }
 
+  async deleteProviderRoute(input) {
+    const id = routeId(input?.routeId);
+    const actorId = subjectId(input?.updatedBy);
+    if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1 ||
+        typeof input.reason !== "string" || input.reason.trim().length < 8 || input.reason.trim().length > 1000) {
+      throw new Error("visualization_route_revision_invalid");
+    }
+    return withPostgresTransaction(this.pool, (client) => idempotentAdminMutation(client, {
+      actorId, idempotencyKey: operationKey(input.idempotencyKey), operation: "visualization-provider-delete",
+      requestBody: { routeId: id, revision: input.expectedRevision, reason: input.reason.trim() }
+    }, async () => {
+      const { rows: [route] } = await client.query("SELECT * FROM visualization_provider_configs WHERE route_id = $1 FOR UPDATE", [id]);
+      if (!route || Number(route.revision) !== input.expectedRevision) throw new Error("visualization_route_revision_conflict");
+      const { rows: [active] } = await client.query(`
+        SELECT 1 FROM visualization_quota_reservations WHERE route_id = $1 AND state = 'reserved' AND expires_at > now()
+        UNION ALL
+        SELECT 1 FROM visualization_provider_invocations WHERE route_id = $1 AND state = 'started' AND started_at > now() - interval '15 minutes'
+        UNION ALL
+        SELECT 1 FROM idempotency_records WHERE operation = 'visualization-provider-probe'
+          AND response_body @> jsonb_build_object('routeId', $1::text, 'state', 'pending') AND expires_at > now() + interval '23 hours 45 minutes'
+        LIMIT 1
+      `, [id]);
+      if (route.enabled || active) throw new Error("visualization_route_in_use");
+      await client.query("DELETE FROM visualization_provider_configs WHERE route_id = $1", [id]);
+      await client.query(`INSERT INTO audit_events(audit_id, actor_id, actor_audience, action, resource_type, resource_id, reason, trace_id, detail)
+        VALUES ($1,$2,'liteasy-admin','visualization_provider_deleted','visualization_provider',$3,$4,$5,'{}'::jsonb)`,
+        [`audit_${randomUUID()}`, actorId, id, input.reason.trim(), input.traceId ?? `trace_${randomUUID()}`]);
+      return { deleted: true };
+    }), { isolation: "READ COMMITTED" });
+  }
+
   async listQuotaPolicies(input = {}) {
     const limit = boundedLimit(input.limit);
     const requestedSubject = input.subjectId === undefined ? null : subjectId(input.subjectId);
@@ -660,7 +694,7 @@ export class PostgresVisualizationRepository {
   }
 
   async dashboard(input) {
-    return visualizationDashboard(this.pool, input);
+    return visualizationDashboard(this.pool, input, { unified: Boolean(this.cloudModelUsage) });
   }
 
   async dashboardSamples(sample) {
@@ -740,6 +774,7 @@ export class PostgresVisualizationRepository {
 
   async capability(subject) {
     const id = subjectId(subject);
+    if (this.cloudModelUsage) return this.#unifiedCapability(id);
     const currentTime = this.now();
     await withPostgresTransaction(this.pool, async (client) => {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`visualization-reserve:${id}`]);
@@ -822,6 +857,43 @@ export class PostgresVisualizationRepository {
     };
   }
 
+  async #unifiedCapability(id) {
+    const { rows: [row] } = await this.pool.query(`
+      SELECT entitlement.*, preference.enabled AS preference_enabled, preference.revision AS preference_revision,
+        (status.status IS NULL OR status.status = 'active') AND deletion.subject_id IS NULL AS active,
+        ARRAY(
+          SELECT allowed.modality FROM jsonb_array_elements_text(COALESCE(entitlement.allowed_modalities, $2::jsonb)) allowed(modality)
+          JOIN visualization_provider_configs route
+            ON route.enabled AND route.circuit_state <> 'open' AND route.modalities ? allowed.modality
+            AND route.data_classes ? 'paper' ${this.#availableCredential}
+          JOIN visualization_cost_policies cost
+            ON cost.provider_id = route.provider_id AND cost.modality = allowed.modality
+            AND cost.data_class = 'paper' AND cost.enabled AND route.operations ? cost.operation
+          GROUP BY allowed.modality
+          HAVING bool_or(cost.operation = 'structured_generation')
+            AND (allowed.modality <> 'raster_illustration' OR bool_or(cost.operation = 'image_generation'))
+          ORDER BY allowed.modality
+        ) AS modalities
+      FROM (SELECT $1::text AS id) account
+      LEFT JOIN visualization_entitlements entitlement ON entitlement.subject_id = account.id
+      LEFT JOIN visualization_user_preferences preference ON preference.subject_id = account.id
+      LEFT JOIN account_status_projections status ON status.subject_id = account.id
+      LEFT JOIN account_deletion_jobs deletion ON deletion.subject_id = account.id
+    `, [id, json(allModalities)]);
+    const entitlement = rowEntitlement(row.subject_id ? row : null, true);
+    const allowed = row.active && entitlement.allowed;
+    const serviceAvailable = allowed && row.modalities.length > 0;
+    return {
+      allowed,
+      explicitRequestsAllowed: allowed && entitlement.explicitRequestsAllowed,
+      enabled: allowed && row.preference_enabled !== false,
+      serviceAvailable,
+      availableModalities: serviceAvailable ? row.modalities : [],
+      preference: rowPreference({ enabled: row.preference_enabled ?? true, revision: row.preference_revision ?? 1 }),
+      quota: serviceAvailable ? await this.cloudModelUsage.capacity(id) : { available: false }
+    };
+  }
+
   async setPreference(subject, input) {
     const id = subjectId(subject);
     if (typeof input?.enabled !== "boolean") throw new VisualizationRepositoryError("visualization_preference_invalid");
@@ -868,7 +940,8 @@ export class PostgresVisualizationRepository {
     }
     const reason = required(input, "reason");
     const traceId = required(input, "traceId");
-    return withPostgresTransaction(this.pool, async (client) => {
+    return withAccountWriteTransaction(this.pool, id, async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`visualization-reserve:${id}`]);
       return idempotentAdminMutation(client, {
         actorId,
         idempotencyKey: key,
@@ -1070,8 +1143,8 @@ export class PostgresVisualizationRepository {
         `, [[...new Set(reservations.map((row) => row.route_id))].sort()])).rows;
       const routesById = new Map(routeRows.map((row) => [row.route_id, row]));
       const route = routesById.get(reservation.route_id);
-      if (!entitlement?.allowed || preference?.enabled === false ||
-        !entitlement.allowed_modalities?.includes(reservation.modality)) {
+      const grant = rowEntitlement(entitlement, Boolean(this.cloudModelUsage));
+      if (!grant.allowed || preference?.enabled === false || !grant.allowedModalities.includes(reservation.modality)) {
         throw new Error("visualization_entitlement_revoked");
       }
       if (!route?.enabled || route.circuit_state === "open" ||
@@ -1190,7 +1263,10 @@ export class PostgresVisualizationRepository {
       reservationGroupId: requestedReservationGroupId,
       routeId: routeIdentifier
     });
-    return withPostgresTransaction(this.pool, async (client) => {
+    const transact = this.cloudModelUsage
+      ? (operation) => withAccountWriteTransaction(this.pool, id, operation)
+      : (operation) => withPostgresTransaction(this.pool, operation, { isolation: "READ COMMITTED" });
+    return transact(async (client) => {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`visualization-reserve:${id}`]);
       const currentTime = this.now();
       const prior = await client.query("SELECT * FROM idempotency_records WHERE actor_id = $1 AND operation = $2 AND idempotency_key = $3 AND expires_at > now()", [id, "visualization-reserve", idempotencyKey]);
@@ -1199,14 +1275,16 @@ export class PostgresVisualizationRepository {
         const response = prior.rows[0].response_body;
         return { replayed: true, ...(response?.reservation ? response : { reservation: reservationView(response) }) };
       }
-      const entitlement = (await client.query("SELECT * FROM visualization_entitlements WHERE subject_id = $1 FOR UPDATE", [id])).rows[0];
+      const entitlement = rowEntitlement((await client.query("SELECT * FROM visualization_entitlements WHERE subject_id = $1 FOR UPDATE", [id])).rows[0],
+        Boolean(this.cloudModelUsage));
       const preference = (await client.query("SELECT * FROM visualization_user_preferences WHERE subject_id = $1", [id])).rows[0];
-      const policy = (await client.query("SELECT * FROM visualization_quota_policies WHERE subject_id = $1 FOR UPDATE", [id])).rows[0];
+      const policy = this.cloudModelUsage ? { max_concurrency: 3, revision: 1 }
+        : (await client.query("SELECT * FROM visualization_quota_policies WHERE subject_id = $1 FOR UPDATE", [id])).rows[0];
       if (!entitlement?.allowed || preference?.enabled === false) throw new VisualizationRepositoryError("visualization_not_allowed");
-      if (requestedBy === "explicit" && entitlement.explicit_requests_allowed !== true) {
+      if (requestedBy === "explicit" && entitlement.explicitRequestsAllowed !== true) {
         throw new VisualizationRepositoryError("visualization_explicit_request_not_allowed", 403);
       }
-      if (!Array.isArray(entitlement.allowed_modalities) || entitlement.allowed_modalities.length === 0 || !entitlement.allowed_modalities.includes(modality)) {
+      if (!entitlement.allowedModalities.includes(modality)) {
         throw new VisualizationRepositoryError("visualization_modality_not_allowed", 403);
       }
       if (!policy) throw new VisualizationRepositoryError("visualization_quota_unconfigured", 503);
@@ -1246,10 +1324,14 @@ export class PostgresVisualizationRepository {
         }
       }
       await this.#expireReservations(client, id, input.traceId ?? `trace_${randomUUID()}`, currentTime);
-      const usage = await quotaUsage(client, id, policy.timezone ?? "UTC", currentTime);
+      if (!this.cloudModelUsage) {
+        const usage = await quotaUsage(client, id, policy.timezone ?? "UTC", currentTime);
+        if (Number(usage.rows[0]?.daily_used ?? usage.rows[0]?.used_units ?? 0) + reservedUnits > Number(policy.daily_units)
+          || Number(usage.rows[0]?.monthly_used ?? 0) + reservedUnits > Number(policy.monthly_units)) {
+          throw new Error("visualization_quota_exceeded");
+        }
+      }
       const active = await activeQuotaGroups(client, id, currentTime);
-      if (Number(usage.rows[0]?.daily_used ?? usage.rows[0]?.used_units ?? 0) + reservedUnits > Number(policy.daily_units)
-        || Number(usage.rows[0]?.monthly_used ?? 0) + reservedUnits > Number(policy.monthly_units)) throw new Error("visualization_quota_exceeded");
       if (!reservationGroup && Number(active.rows[0]?.active_count ?? 0) >= Number(policy.max_concurrency)) {
         throw new VisualizationRepositoryError("visualization_concurrency_exceeded", 429);
       }
@@ -1333,7 +1415,7 @@ export class PostgresVisualizationRepository {
     const idempotencyKey = operationKey(input.idempotencyKey);
     if (!Number.isSafeInteger(input.routeRevision) || input.routeRevision < 1) throw new VisualizationRepositoryError("visualization_route_revision_invalid");
     if (!["structured_generation", "image_generation", "validation"].includes(input.operation)) throw new VisualizationRepositoryError("visualization_operation_invalid");
-    const result = await this.pool.query(`
+    const insert = (client) => client.query(`
       INSERT INTO visualization_provider_invocations(
         invocation_id, reservation_id, subject_id, route_id, route_revision,
         idempotency_key, provider_request_id, operation, state, response_max_bytes,
@@ -1347,6 +1429,18 @@ export class PostgresVisualizationRepository {
       Number.isSafeInteger(input.responseMaxBytes) && input.responseMaxBytes > 0 ? input.responseMaxBytes : 2 * 1024 * 1024,
       input.dataClass ?? null, input.modality ?? null, input.generationRequestId ?? null
     ]);
+    const result = this.cloudModelUsage ? await withAccountWriteTransaction(this.pool, subject, async (client) => {
+      const { rows: [route] } = await client.query(
+        "SELECT enabled, revision FROM visualization_provider_configs WHERE route_id = $1 FOR UPDATE", [routeIdentifier]);
+      const { rows: [reservation] } = await client.query(`
+        SELECT 1 FROM visualization_quota_reservations
+        WHERE reservation_id = $1 AND subject_id = $2 AND state = 'reserved' AND expires_at > now()
+      `, [reservationId, subject]);
+      if (!reservation || !route?.enabled || Number(route.revision) !== input.routeRevision) {
+        throw new VisualizationRepositoryError("visualization_route_revision_changed", 409);
+      }
+      return insert(client);
+    }) : await insert(this.pool);
     if (result.rows[0]) {
       result.rows[0].replayed = false;
       return result.rows[0];
@@ -1428,7 +1522,7 @@ export class PostgresVisualizationRepository {
           actor_id, operation, idempotency_key, request_hash, response_status,
           response_body, expires_at
         ) VALUES ($1,'visualization-provider-probe',$2,$3,202,$4::jsonb,now()+interval '24 hours')
-      `, [actorId, key, hash, json({ state: "pending" })]);
+      `, [actorId, key, hash, json({ state: "pending", routeId: routeIdentifier })]);
       const projection = providerRouteView(route);
       const credentialRevision = this.managedConnections ? await this.#credentialRevision(client, projection) : undefined;
       return { claimed: true, replayed: false, route: projection, credentialRevision };
@@ -1553,7 +1647,7 @@ export class PostgresVisualizationRepository {
     return withPostgresTransaction(this.pool, async (client) => {
       const entitlementRow = (await client.query("SELECT * FROM visualization_entitlements WHERE subject_id = $1 FOR UPDATE", [id])).rows[0];
       const preferenceRow = (await client.query("SELECT enabled FROM visualization_user_preferences WHERE subject_id = $1", [id])).rows[0];
-      const entitlement = rowEntitlement(entitlementRow);
+      const entitlement = rowEntitlement(entitlementRow, Boolean(this.cloudModelUsage));
       if (!entitlement.allowed || preferenceRow?.enabled === false
         || entitlement.allowedModalities.length === 0 || !entitlement.allowedModalities.includes(modality)) return null;
       const result = await client.query(`SELECT * FROM visualization_artifacts

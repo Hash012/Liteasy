@@ -188,7 +188,7 @@ function publicError(error) {
     : code === "visualization_request_aborted" ? 499
       : code === "visualization_validation_failed" ? 422
         : new Set(["visualization_entitlement_revoked", "visualization_source_access_revoked", "visualization_explicit_request_not_allowed", "visualization_not_allowed", "visualization_modality_not_allowed"]).has(code) ? 403
-          : new Set(["visualization_route_revision_changed", "visualization_route_revision_conflict", "visualization_entitlement_revision_conflict", "visualization_quota_revision_conflict", "visualization_reservation_expired", "idempotency_key_reused"]).has(code) ? 409
+          : new Set(["visualization_route_revision_changed", "visualization_route_revision_conflict", "visualization_route_in_use", "visualization_entitlement_revision_conflict", "visualization_quota_revision_conflict", "visualization_reservation_expired", "idempotency_key_reused"]).has(code) ? 409
             : code === "visualization_quota_exceeded" ? 429
               : code.endsWith("_invalid") ? 400
                 : 503);
@@ -255,13 +255,14 @@ export class VisualizationServiceError extends Error {
 }
 
 export class VisualizationService {
-  constructor({ authorizeDocument, gateway, objectStore, rasterOcr, repository, validateArtifact, dashboardSample, compilerRegistry }) {
+  constructor({ authorizeDocument, gateway, objectStore, rasterOcr, repository, validateArtifact, dashboardSample, compilerRegistry, cloudModelUsage }) {
     if (!repository || !gateway || typeof authorizeDocument !== "function" ||
       typeof validateArtifact !== "function") {
       throw new Error("visualization_service_dependencies_invalid");
     }
     this.authorizeDocument = authorizeDocument;
     this.compilerRegistry = compilerRegistry;
+    this.cloudModelUsage = cloudModelUsage;
     this.gateway = gateway;
     this.objectStore = objectStore;
     this.rasterOcr = rasterOcr;
@@ -395,6 +396,9 @@ export class VisualizationService {
       throw publicError(error);
     }
     const reservationId = reserved.reservation.reservationId;
+    if (this.cloudModelUsage && reserved.replayed) {
+      throw new VisualizationServiceError("visualization_invocation_replayed", 409);
+    }
     let costRecorded = false;
     let invocationId = providerRequest.invocationId ?? `vinvoke_${randomUUID()}`;
     let invocationStarted = false;
@@ -402,6 +406,14 @@ export class VisualizationService {
     let providerRequestId;
     let providerRequestIdObserved = false;
     let finalizationAttempted = false;
+    let meter;
+    let confirmedUsage;
+    async function finishMeter(usage) {
+      if (!meter) return;
+      confirmedUsage ??= usage;
+      await meter.repository.finish(meter.id, confirmedUsage);
+      meter = undefined;
+    }
     let route;
     try {
       route = await this.repository.getProviderRoute(reserved.reservation.routeId);
@@ -437,10 +449,32 @@ export class VisualizationService {
         invocationStarted = true;
       }
       providerInput.invocationId = invocationId;
+      if (this.cloudModelUsage) {
+        providerInput.beforeSubmit = async (inputTokens, minimumOutput, maximumOutput) => {
+          if (meter) throw new VisualizationServiceError("visualization_invocation_replayed", 409);
+          throwIfAborted(context.signal);
+          const id = randomUUID();
+          const { reservedTokens } = await this.cloudModelUsage.reserve({
+            requestId: id, subject: subjectId, minimumTokens: inputTokens + minimumOutput,
+            visualizationInvocationId: invocationId, upstreamTimeoutMs: route.timeoutMs
+          });
+          meter = { id, repository: this.cloudModelUsage };
+          const output = Math.min(maximumOutput, reservedTokens - inputTokens);
+          if (output < minimumOutput) throw new VisualizationServiceError("visualization_quota_exceeded", 429);
+          await this.cloudModelUsage.submit(id, subjectId, inputTokens + output);
+          return output;
+        };
+      }
       const result = operation === "image_generation"
         ? await this.gateway.generateImage(providerInput)
         : await this.gateway.generateStructured(providerInput);
       providerCost = result?.cost;
+      if (this.cloudModelUsage && !meter) throw new VisualizationServiceError("visualization_accounting_unavailable", 503);
+      const usage = result?.usage ?? (operation === "image_generation" ? { convertedTokens: 40_000 } : undefined);
+      if (meter) {
+        await finishMeter(usage);
+        if (!usage) throw new VisualizationServiceError("visualization_usage_pending", 503);
+      }
       providerRequestIdObserved = providerCost?.providerRequestId !== undefined;
       providerRequestId = providerCost?.providerRequestId ?? providerRequestId;
       throwIfAborted(context.signal);
@@ -472,7 +506,7 @@ export class VisualizationService {
           state: "succeeded"
         });
       }
-      const { cost: _cost, ...providerResult } = result;
+      const { cost: _cost, usage: _usage, ...providerResult } = result;
       const validation = await this.validateArtifact({
         modality: reserved.reservation.modality,
         phase: "provider_result",
@@ -485,6 +519,7 @@ export class VisualizationService {
       return { reservation: reserved.reservation, result: providerResult, validation };
     } catch (error) {
       let accountingError;
+      try { await finishMeter(error?.usage); } catch (cause) { accountingError = cause; }
       const failedCost = providerCost ?? error?.cost;
       providerRequestIdObserved = failedCost?.providerRequestId !== undefined;
       providerRequestId = failedCost?.providerRequestId ?? providerRequestId;
@@ -525,7 +560,13 @@ export class VisualizationService {
         }).catch(() => {});
       }
       await rollback(this.repository, subjectId, reservationId, error, context.traceId);
-      throw publicError(accountingError ?? error);
+      if (accountingError) throw new VisualizationServiceError("visualization_accounting_unavailable", 503);
+      if (["model_quota_exhausted", "model_quota_insufficient", "model_platform_quota_exhausted"].includes(error?.code)) {
+        throw new VisualizationServiceError("visualization_quota_exceeded", 429);
+      }
+      if (error?.code === "model_cloud_disabled") throw new VisualizationServiceError("visualization_quota_exceeded", 429);
+      if (error?.code === "model_account_ineligible") throw new VisualizationServiceError("visualization_entitlement_revoked", 403);
+      throw publicError(error);
     }
   }
 
@@ -610,6 +651,12 @@ export class VisualizationService {
     mutationInput(input);
     const route = this.gateway.validateRoute(input.route);
     try { return await this.repository.saveProviderRoute({ ...input, route, updatedBy: actorId }); } catch (error) { throw publicError(error); }
+  }
+
+  async deleteProviderRoute(principal, input) {
+    const actorId = requirePlatformAdmin(principal);
+    mutationInput(input);
+    try { return await this.repository.deleteProviderRoute({ ...input, updatedBy: actorId }); } catch (error) { throw publicError(error); }
   }
 
   async testProviderRoute(principal, input, signal) {
@@ -735,7 +782,9 @@ export class VisualizationService {
   async dashboardAccountQuota(principal, input) {
     requirePlatformAdmin(principal);
     try {
-      return await this.repository.dashboardAccountQuota(identifier(input.subjectId, "visualization_subject_invalid"));
+      const subject = identifier(input.subjectId, "visualization_subject_invalid");
+      if (this.cloudModelUsage) return { quota: (await this.cloudModelUsage.overview(subject)).today };
+      return await this.repository.dashboardAccountQuota(subject);
     } catch (error) { throw publicError(error); }
   }
 

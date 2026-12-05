@@ -1529,6 +1529,25 @@ export class PostgresAnnotationCommunityRepository {
     return result.rows.map((row) => this.#serializeReply(row, viewer));
   }
 
+  async countPublicPosts() {
+    const { rows: [row] } = await this.pool.query(`
+      WITH RECURSIVE public_tree(id) AS (
+        SELECT id FROM annotations WHERE visibility = 'public' AND parent_annotation_id IS NULL AND source_reply_id IS NULL
+        UNION
+        SELECT child.id FROM public_tree parent JOIN annotations child ON child.visibility = 'public'
+        LEFT JOIN annotation_replies reply ON reply.id = child.source_reply_id
+          AND reply.derived_annotation_id = child.id AND reply.visibility = 'public'
+          AND reply.organization_id IS NOT DISTINCT FROM child.organization_id
+        JOIN annotations ancestor ON ancestor.id = parent.id
+          AND ancestor.organization_id IS NOT DISTINCT FROM child.organization_id
+          AND ancestor.id = CASE WHEN child.source_reply_id IS NOT NULL THEN reply.parent_annotation_id ELSE child.parent_annotation_id END
+      )
+      SELECT count(*) AS count FROM public_tree JOIN annotations USING (id)
+      WHERE share_to_plaza AND withdrawn_at IS NULL
+    `);
+    return Number(row.count);
+  }
+
   async plazaPage(viewer, options = {}) {
     const { limit, after } = communityPageOptions(options);
     let cursor = after;

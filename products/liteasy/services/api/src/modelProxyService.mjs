@@ -122,7 +122,8 @@ export class ModelProxyService {
     if (policy.defaultProvider === "openai") context.setDiagnosticRoute?.();
     if (input.images?.length && provider.supportsImages !== true) throw new ModelProxyError("model_images_unsupported", 415);
     const { reservedTokens, resetsAt } = await this.usageRepository.reserve({
-      requestId: context.requestId, subject: context.subjectId, source: context.sourceIp
+      requestId: context.requestId, subject: context.subjectId, source: context.sourceIp,
+      ...(provider.chatModelId ? { chatModelId: provider.chatModelId } : {})
     });
     state.reserved = true;
     state.phase = "provider";

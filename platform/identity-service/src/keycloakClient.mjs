@@ -32,7 +32,9 @@ function directoryAccount(user) {
     email: typeof user.email === "string" && user.email.trim() ? user.email : null,
     emailVerified: user.emailVerified === true,
     nickname: name || nickname || null,
-    enabled: user.enabled
+    enabled: user.enabled,
+    ...(Number.isSafeInteger(user.createdTimestamp) && user.createdTimestamp > 0 && user.createdTimestamp < 253402300800000
+      ? { createdAt: new Date(user.createdTimestamp).toISOString() } : {})
   };
 }
 
@@ -93,6 +95,13 @@ export class KeycloakClient {
     const token = await this.#adminToken();
     await this.#request("", { token });
     return { adminApi: true };
+  }
+
+  async countAccounts() {
+    const token = await this.#adminToken();
+    const count = await json(await this.#request("/users/count", { token }), "keycloak_admin_invalid_response");
+    if (!Number.isSafeInteger(count) || count < 0) throw new IdentityManagementError("keycloak_admin_invalid_response");
+    return count;
   }
 
   async listAccounts({ email, exact, first, max }) {

@@ -15,6 +15,7 @@ import type {
   AuditEvent,
   CloudModelUsage,
   CloudModelUsageToday,
+  UsageMetric, UsageStatistics, UsageDay, UsageAccount, UsagePending,
   ForumAnnotation,
   ForumTagAppeal,
   GovernanceDirectory,
@@ -41,7 +42,6 @@ import type {
   VisualizationEntitlement,
   VisualizationProviderRoute,
   VisualizationProviderRouteMutation,
-  VisualizationQuotaPolicy,
   VisualizationUsageRow
 } from "./types";
 
@@ -293,6 +293,31 @@ export function createAdminApiClient({
     cloudModelUsage() {
       return cloudGet<CloudModelUsage>("/v1/admin/model-usage");
     },
+    usageDirectory(signal?: AbortSignal) {
+      return cloudGet<UsageMetric>("/v1/admin/model-usage/directory", signal);
+    },
+    refreshUsageDirectory() {
+      return cloudPost<UsageMetric>("/v1/admin/model-usage/directory-refresh", {});
+    },
+    forumPublicPostCount(signal?: AbortSignal) {
+      return request<UsageMetric>(forumUrl, "/v1/admin/forum/public-post-count", { cache: "no-store", signal });
+    },
+    usageTrend(days: number, subject?: string, signal?: AbortSignal) {
+      const params = new URLSearchParams({ days: String(days), ...(subject ? { subject } : {}) });
+      return cloudGet<UsageStatistics<UsageDay>>(`/v1/admin/model-usage/trend?${params}`, signal);
+    },
+    usageDays(params: URLSearchParams, signal?: AbortSignal) {
+      return cloudGet<UsageStatistics<UsageDay>>(`/v1/admin/model-usage/days?${params}`, signal);
+    },
+    usageRanking(params: URLSearchParams, signal?: AbortSignal) {
+      return cloudGet<UsageStatistics<UsageAccount>>(`/v1/admin/model-usage/ranking?${params}`, signal);
+    },
+    usageUsers(params: URLSearchParams, signal?: AbortSignal) {
+      return cloudGet<UsageStatistics<UsageAccount>>(`/v1/admin/model-usage/users?${params}`, signal);
+    },
+    usagePending(page: number, signal?: AbortSignal) {
+      return cloudGet<UsageStatistics<UsagePending>>(`/v1/admin/model-usage/pending?page=${page}`, signal);
+    },
     cloudModelUsageForUser(subject: string) {
       return cloudPost<CloudModelUsage>("/v1/admin/model-usage/user", { subject });
     },
@@ -414,14 +439,6 @@ export function createAdminApiClient({
     listVisualizationProviderRoutes() {
       return cloudGet<{ routes: VisualizationProviderRoute[] }>("/v1/admin/visualization/providers");
     },
-    listVisualizationQuotaPolicies(input: { limit?: number; subjectId?: string } = {}) {
-      const params = new URLSearchParams();
-      if (input.limit !== undefined) params.set("limit", String(input.limit));
-      if (input.subjectId) params.set("subjectId", input.subjectId);
-      return cloudGet<{ policies: VisualizationQuotaPolicy[] }>(
-        `/v1/admin/visualization/quota-policies${params.size ? `?${params.toString()}` : ""}`
-      );
-    },
     listVisualizationUsage(input: { limit?: number; subjectId?: string } = {}) {
       const params = new URLSearchParams();
       if (input.limit !== undefined) params.set("limit", String(input.limit));
@@ -440,6 +457,11 @@ export function createAdminApiClient({
         { ...input, idempotencyKey: idempotencyKey("save-visualization-provider") }
       );
     },
+    deleteVisualizationProviderRoute(input: { routeId: string; expectedRevision: number; reason: string; idempotencyKey?: string }) {
+      return cloudPost<{ deleted: boolean }>("/v1/admin/visualization/providers/delete", {
+        ...input, idempotencyKey: input.idempotencyKey ?? idempotencyKey("delete-visualization-provider")
+      });
+    },
     setVisualizationEntitlement(input: {
       allowed: boolean;
       allowedModalities: VisualizationEntitlement["allowedModalities"];
@@ -451,20 +473,6 @@ export function createAdminApiClient({
       return cloudPost<{ entitlement: VisualizationEntitlement }>(
         "/v1/admin/visualization/entitlements/set",
         { ...input, idempotencyKey: idempotencyKey("set-visualization-entitlement") }
-      );
-    },
-    setVisualizationQuotaPolicy(input: {
-      dailyUnits: number;
-      expectedRevision: number;
-      maxConcurrency: number;
-      monthlyUnits: number;
-      reason: string;
-      subjectId: string;
-      timezone: string;
-    }) {
-      return cloudPost<{ policy: VisualizationQuotaPolicy }>(
-        "/v1/admin/visualization/quota-policies/set",
-        { ...input, idempotencyKey: idempotencyKey("set-visualization-quota-policy") }
       );
     },
     async testVisualizationProviderRoute(input: {

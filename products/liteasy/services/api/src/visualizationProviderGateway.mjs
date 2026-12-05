@@ -370,7 +370,7 @@ function normalizedStructuredResult(result, invocationId) {
     throw new VisualizationProviderError("visualization_provider_response_invalid");
   }
   const cost = normalizedCost(result.cost, invocationId);
-  return Object.freeze({ ...(cost ? { cost } : {}), text: result.text });
+  return Object.freeze({ ...(result.usage ? { usage: result.usage } : {}), ...(cost ? { cost } : {}), text: result.text });
 }
 
 function normalizedImageResult(result, invocationId) {
@@ -382,8 +382,8 @@ function normalizedImageResult(result, invocationId) {
   }
   const cost = normalizedCost(result.cost, invocationId);
   return Object.freeze(result.bytes instanceof Uint8Array
-    ? { bytes: result.bytes, ...(cost ? { cost } : {}), mimeType: result.mimeType }
-    : { data: result.data, ...(cost ? { cost } : {}), mimeType: result.mimeType });
+    ? { bytes: result.bytes, ...(result.usage ? { usage: result.usage } : {}), ...(cost ? { cost } : {}), mimeType: result.mimeType }
+    : { data: result.data, ...(result.usage ? { usage: result.usage } : {}), ...(cost ? { cost } : {}), mimeType: result.mimeType });
 }
 
 function normalizedCost(cost, invocationId) {
@@ -524,6 +524,7 @@ export class VisualizationProviderGateway {
     const { signal } = lifecycle;
     this.#incrementActive(route);
     let adapterInvoked = false;
+    let result;
     let credential;
     try {
       credential = await waitWithSignal(this.secretStore.resolve(route.secretRef, route.endpoint), signal);
@@ -536,7 +537,8 @@ export class VisualizationProviderGateway {
       const request = this.#authenticatedRequest(route, signal, credential, responseLimits[operation]);
       await this.#validateEgress(route.endpoint, signal);
       adapterInvoked = true;
-      const result = await adapter[adapterMethod]({
+      result = await adapter[adapterMethod]({
+        beforeSubmit: input.beforeSubmit,
         dataClass: input.dataClass,
         input: input.input,
         payload: input.payload,
@@ -552,7 +554,9 @@ export class VisualizationProviderGateway {
       return normalized;
     } catch (error) {
       if (adapterInvoked && !input?.signal?.aborted) this.circuitBreaker.recordFailure(route);
-      throw this.#providerError(error, input?.signal, input?.invocationId);
+      const failure = this.#providerError(error, input?.signal, input?.invocationId);
+      if (result?.usage) failure.usage = result.usage;
+      throw failure;
     } finally {
       lifecycle.dispose();
       this.#decrementActive(route);
@@ -582,6 +586,8 @@ export class VisualizationProviderGateway {
         : error?.name === "AbortError" || error?.name === "TimeoutError"
           ? new VisualizationProviderError("visualization_provider_timeout")
           : new VisualizationProviderError("visualization_provider_unavailable");
+    if ((typeof error?.code === "string" && error.code.startsWith("model_")) || error?.code === "visualization_quota_exceeded") return error;
+    if (error?.usage) normalizedError.usage = error.usage;
     if (error?.cost !== undefined) normalizedError.cost = normalizedCost(error.cost, invocationId);
     return normalizedError;
   }

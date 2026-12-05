@@ -8,7 +8,8 @@ const mutations = new Map([
   ["chat_create", ["reference", "origin", "model"]],
   ["chat_test", ["id", "expectedRevision"]],
   ["chat_enable", ["id", "expectedRevision"]],
-  ["chat_disable", ["id", "expectedRevision"]]
+  ["chat_disable", ["id", "expectedRevision"]],
+  ["chat_delete", ["id", "expectedRevision"]]
 ]);
 const commonFields = ["action", "reason", "idempotencyKey"];
 

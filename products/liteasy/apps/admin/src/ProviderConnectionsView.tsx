@@ -22,7 +22,7 @@ export function ProviderConnectionsView({ api, mode, writable, refreshKey }: {
   const [target, setTarget] = useState<ProviderConnection>();
   const [chatAction, setChatAction] = useState<{
     model: ProviderConfiguration["chatModels"][number];
-    action: "chat_test" | "chat_enable" | "chat_disable";
+    action: "chat_test" | "chat_enable" | "chat_disable" | "chat_delete";
   }>();
   const pending = useRef<{ details: ProviderMutation; reason: string; key: string }>();
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -189,6 +189,7 @@ export function ProviderConnectionsView({ api, mode, writable, refreshKey }: {
               onClick={() => setChatAction({ model, action: model.enabled ? "chat_disable" : "chat_enable" })}>
               {model.enabled ? "停用" : "设为当前模型"}
             </Button>
+            <Button appearance="subtle" disabled={disabled || model.enabled} onClick={() => setChatAction({ model, action: "chat_delete" })}>删除</Button>
           </div></TableCell>
         </TableRow>)}</TableBody>
       </Table></div>}
@@ -196,10 +197,10 @@ export function ProviderConnectionsView({ api, mode, writable, refreshKey }: {
         onSubmit={(event) => void submit(event, () => ({
           action: chatAction.action, id: chatAction.model.id, expectedRevision: chatAction.model.revision
         }), () => setChatAction(undefined))}>
-        <p>{chatAction.action === "chat_test" ? "测试会发送真实的供应商请求，可能产生费用。" : "确认更改云端对话使用的模型。"}</p>
+        <p>{chatAction.action === "chat_test" ? "测试会发送真实的供应商请求，可能产生费用。" : chatAction.action === "chat_delete" ? "确认删除此模型。" : "确认更改云端对话使用的模型。"}</p>
         <ProviderReason disabled={disabled} />
         <div className="admin-form-actions">
-          <Button type="submit" appearance="primary" disabled={disabled}>{chatAction.action === "chat_test" ? "运行测试" : "确认切换"}</Button>
+          <Button type="submit" appearance="primary" disabled={disabled}>{chatAction.action === "chat_test" ? "运行测试" : chatAction.action === "chat_delete" ? "确认删除" : "确认切换"}</Button>
           <Button disabled={busy} onClick={() => { pending.current = undefined; setChatAction(undefined); }}>取消</Button>
         </div>
       </form>}

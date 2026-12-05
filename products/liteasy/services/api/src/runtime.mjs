@@ -14,6 +14,7 @@ import {
 } from "./externalKnowledgeService.mjs";
 import { PostgresLibraryRepository } from "./libraryRepository.mjs";
 import { ModelProxyService } from "./modelProxyService.mjs";
+import { CloudUsageStatistics } from "./cloudUsageStatistics.mjs";
 import { PostgresCloudModelUsageRepository } from "./cloudModelUsageRepository.mjs";
 import { PostgresInboxRepository } from "./inboxRepository.mjs";
 import { createModelUpstreamProviders, probeMeteredModel } from "./modelUpstreamProviders.mjs";
@@ -64,9 +65,10 @@ export async function startCloudRuntime(config, dependencies = {}) {
   };
   function managedModel(connection) {
     if (!connection) return null;
-    return createModelUpstreamProviders({ ...config.models, providers: { openai: connection } }, {
+    const upstream = createModelUpstreamProviders({ ...config.models, providers: { openai: connection } }, {
       fetchImpl: dependencies.modelFetch ?? createPinnedModelFetch(new URL(connection.baseUrl).origin)
     }).openai;
+    return { ...upstream, chatModelId: connection.chatModelId };
   }
   const objectStore = dependencies.objectStore ?? new S3ObjectStore(config.s3);
   const marketingWaitlist = config.marketingWaitlist ? new MarketingWaitlistService(
@@ -103,8 +105,10 @@ export async function startCloudRuntime(config, dependencies = {}) {
   const libraryRepository = dependencies.libraryRepository ?? new PostgresLibraryRepository(pool, {
     literatureProjectionVerifier: literatureAuthorityClient
   });
+  const cloudModelUsage = dependencies.cloudModelUsage ?? new PostgresCloudModelUsageRepository(pool, config.models);
+  const cloudUsageStatistics = new CloudUsageStatistics(pool, identityAdminClient, { enabled: config.models?.meteringEnabled });
   const visualizationRepository = dependencies.visualizationRepository ??
-    new PostgresVisualizationRepository(pool, { managedConnections: Boolean(providerCredentials) });
+    new PostgresVisualizationRepository(pool, { managedConnections: Boolean(providerCredentials), cloudModelUsage });
   const visualizationArtifactCompilerRegistry = dependencies.visualizationArtifactCompilerRegistry ??
     new VisualizationArtifactCompilerRegistry({
       catalog: dependencies.visualizationBuiltinCatalog,
@@ -154,6 +158,7 @@ export async function startCloudRuntime(config, dependencies = {}) {
     objectStore,
     rasterOcr: visualizationRasterOcr,
     repository: visualizationRepository,
+    cloudModelUsage,
     validateArtifact: dependencies.visualizationArtifactValidator ?? validateVisualizationArtifact
   });
   const visualizationGenerationRepository = dependencies.visualizationGenerationRepository ??
@@ -185,7 +190,6 @@ export async function startCloudRuntime(config, dependencies = {}) {
     config.models,
     { fetchImpl: dependencies.modelFetch }
   );
-  const cloudModelUsage = dependencies.cloudModelUsage ?? new PostgresCloudModelUsageRepository(pool, config.models);
   const modelProxyService = dependencies.modelProxyService ?? new ModelProxyService({
     loadPolicy: () => platformAdminRepository.loadModelPolicy(),
     providers: modelProviders,
@@ -259,13 +263,21 @@ export async function startCloudRuntime(config, dependencies = {}) {
     const storageWorkflows = await pdfUploadService.repairPendingWorkflows();
     const pdfSecurity = await pdfUploadService.assertNoUnverifiedObjects();
     visualizationOrchestrationWorker.scheduleRecovery?.();
+    const directorySync = setInterval(() => cloudUsageStatistics.startDirectorySync(), 60 * 60 * 1000);
+    directorySync.unref();
+    // Keep external directory calls out of readiness.
+    const initialDirectorySync = setTimeout(() => cloudUsageStatistics.startDirectorySync(), 5000);
+    initialDirectorySync.unref();
     return {
       accountLifecycleService,
       agentArtifactRepository,
       deviceControlService,
+      cloudUsageStatistics,
       close: async () => {
+        clearInterval(directorySync);
+        clearTimeout(initialDirectorySync);
         try {
-          await visualizationOrchestrationService.close?.();
+          await Promise.all([visualizationOrchestrationService.close?.(), cloudUsageStatistics.close()]);
         } finally {
           await pool.end();
         }

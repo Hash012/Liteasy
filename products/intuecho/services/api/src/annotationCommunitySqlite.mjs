@@ -1821,6 +1821,24 @@ export class SqliteAnnotationCommunityRepository {
     return rows.map((row) => ({ ...this.#serializeReply(row), viewerIsAuthor: Boolean(viewer?.id && row.author_id === viewer.id) }));
   }
 
+  async countPublicPosts() {
+    return Number(this.db.prepare(`
+      WITH RECURSIVE public_tree(id) AS (
+        SELECT id FROM annotations_v2 WHERE visibility = 'public' AND parent_annotation_id IS NULL AND source_reply_id IS NULL
+        UNION
+        SELECT child.id FROM public_tree parent JOIN annotations_v2 child ON child.visibility = 'public'
+        LEFT JOIN annotation_replies_v2 reply ON reply.id = child.source_reply_id
+          AND reply.derived_annotation_id = child.id AND reply.visibility = 'public'
+          AND reply.organization_id IS child.organization_id
+        JOIN annotations_v2 ancestor ON ancestor.id = parent.id
+          AND ancestor.organization_id IS child.organization_id
+          AND ancestor.id = CASE WHEN child.source_reply_id IS NOT NULL THEN reply.parent_annotation_id ELSE child.parent_annotation_id END
+      )
+      SELECT count(*) AS count FROM public_tree JOIN annotations_v2 USING (id)
+      WHERE share_to_plaza = 1 AND withdrawn_at IS NULL
+    `).get().count);
+  }
+
   async plazaPage(viewer, options = {}) {
     const { limit, after } = communityPageOptions(options);
     let cursor = after;

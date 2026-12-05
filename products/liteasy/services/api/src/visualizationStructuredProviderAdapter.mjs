@@ -16,11 +16,35 @@ function responseText(body) {
   return null;
 }
 
+const validTokens = (value) => Number.isSafeInteger(value) && value >= 0;
+
 function usageUnits(value) {
   const usage = object(value);
   if (!usage) return null;
   const units = usage.total_tokens ?? usage.totalTokens ?? usage.units;
-  return Number.isSafeInteger(units) && units >= 0 ? units : null;
+  return validTokens(units) ? units : null;
+}
+
+function tokenUsage(value) {
+  const input = value?.input_tokens ?? value?.prompt_tokens;
+  const output = value?.output_tokens ?? value?.completion_tokens;
+  const total = usageUnits(value);
+  if (validTokens(input) && validTokens(output) && (total === null || total >= input + output)) {
+    const cached = value?.input_tokens_details?.cached_tokens ?? value?.prompt_tokens_details?.cached_tokens;
+    return {
+      inputTokens: input, outputTokens: output, cachedTokens: validTokens(cached) ? Math.min(input, cached) : 0,
+      unclassifiedTokens: total === null ? 0 : total - input - output
+    };
+  }
+  return total === null ? undefined : { unclassifiedTokens: total };
+}
+
+function providerFailure(body, usage) {
+  const error = new VisualizationProviderError("visualization_provider_response_invalid");
+  error.usage = usage;
+  const cost = explicitCost(body);
+  if (cost) error.cost = cost;
+  return error;
 }
 
 function explicitCost(body) {
@@ -49,43 +73,46 @@ function structuredPayload(payload) {
 }
 
 async function jsonResponse(response) {
-  if (!response?.ok) throw new VisualizationProviderError("visualization_provider_unavailable");
-  try {
-    const value = await response.json();
-    if (!object(value)) throw new Error("invalid response");
-    return value;
-  } catch (error) {
-    if (error instanceof VisualizationProviderError) throw error;
-    throw new VisualizationProviderError("visualization_provider_response_invalid");
+  const body = await response?.json().catch(() => null);
+  if (!response?.ok) {
+    const error = new VisualizationProviderError("visualization_provider_unavailable");
+    error.usage = tokenUsage(body?.usage);
+    const cost = explicitCost(body);
+    if (cost) error.cost = cost;
+    throw error;
   }
+  if (!object(body)) throw new VisualizationProviderError("visualization_provider_response_invalid");
+  return body;
 }
 
-async function generateStructured({ payload: payloadInput, request, route }) {
+async function generateStructured({ payload: payloadInput, request, route, beforeSubmit }) {
   if (typeof request !== "function" || !object(route) || typeof route.model !== "string") {
     throw new VisualizationProviderError("visualization_provider_request_invalid");
   }
   const payload = structuredPayload(payloadInput);
-  const response = await request(route.endpoint, {
-    body: JSON.stringify({
-      input: payload.prompt,
-      model: route.model,
-      text: {
-        format: {
-          name: payload.schemaName,
-          schema: payload.schema,
-          strict: true,
-          type: "json_schema"
-        }
-      }
-    }),
-    headers: { "content-type": "application/json" },
-    method: "POST"
-  });
-  const body = await jsonResponse(response);
+  const format = {
+    name: payload.schemaName, schema: payload.schema, strict: true, type: "json_schema"
+  };
+  const generation = { input: payload.prompt, model: route.model, text: { format } };
+  const init = { headers: { "content-type": "application/json" }, method: "POST" };
+  if (beforeSubmit) {
+    const countEndpoint = new URL(route.endpoint);
+    countEndpoint.pathname = countEndpoint.pathname.replace(/\/$/, "") + "/input_tokens";
+    const count = await jsonResponse(await request(countEndpoint, {
+      ...init, body: JSON.stringify({ ...generation, truncation: "disabled" })
+    }));
+    if (!Number.isSafeInteger(count.input_tokens) || count.input_tokens < 1) {
+      throw new VisualizationProviderError("visualization_provider_response_invalid");
+    }
+    generation.max_output_tokens = await beforeSubmit(count.input_tokens, 16, 8192);
+    generation.truncation = "disabled";
+  }
+  const body = await jsonResponse(await request(route.endpoint, { ...init, body: JSON.stringify(generation) }));
+  const usage = tokenUsage(body.usage);
   const text = responseText(body);
-  if (!text) throw new VisualizationProviderError("visualization_provider_response_invalid");
+  if (!text) throw providerFailure(body, usage);
   const cost = explicitCost(body);
-  return { ...(cost ? { cost } : {}), text };
+  return { ...(usage ? { usage } : {}), ...(cost ? { cost } : {}), text };
 }
 
 function imagePayload(payload) {
@@ -97,11 +124,12 @@ function imagePayload(payload) {
   return payload;
 }
 
-async function generateImage({ payload: payloadInput, request, route }) {
+async function generateImage({ payload: payloadInput, request, route, beforeSubmit }) {
   if (typeof request !== "function" || !object(route) || typeof route.model !== "string") {
     throw new VisualizationProviderError("visualization_provider_request_invalid");
   }
   const payload = imagePayload(payloadInput);
+  if (beforeSubmit) await beforeSubmit(0, 40_000, 40_000);
   const response = await request(route.endpoint, {
     body: JSON.stringify({
       model: route.model,
@@ -116,15 +144,16 @@ async function generateImage({ payload: payloadInput, request, route }) {
   });
   const body = await jsonResponse(response);
   const encoded = body?.data?.[0]?.b64_json;
+  const usage = tokenUsage(body.usage) ?? (beforeSubmit && (encoded || body?.data?.[0]?.url) ? { convertedTokens: 40_000 } : undefined);
   if (typeof encoded !== "string" || encoded.length === 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
-    throw new VisualizationProviderError("visualization_provider_response_invalid");
+    throw providerFailure(body, usage);
   }
   const bytes = Buffer.from(encoded, "base64");
   if (bytes.length === 0 || bytes.length > 16 * 1024 * 1024) {
-    throw new VisualizationProviderError("visualization_provider_response_invalid");
+    throw providerFailure(body, usage);
   }
   const cost = explicitCost(body);
-  return { bytes, ...(cost ? { cost } : {}), mimeType: "image/png" };
+  return { bytes, ...(usage ? { usage } : {}), ...(cost ? { cost } : {}), mimeType: "image/png" };
 }
 
 async function probe({ request, route }) {

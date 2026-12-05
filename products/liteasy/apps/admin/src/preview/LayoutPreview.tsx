@@ -5,7 +5,7 @@ import type { AdminView } from "../adminRoutes";
 import type { AdminSession, ProviderConfiguration, VisualizationDashboardData, VisualizationProviderRoute } from "../types";
 import "../styles.css";
 
-const pages = ["models", "retrieval", "visualization"] as const satisfies readonly [AdminView, ...AdminView[]];
+const pages = ["models", "retrieval", "visualization", "quotas"] as const satisfies readonly [AdminView, ...AdminView[]];
 const origin = "https://provider.example";
 const reference = "viz-secret:example";
 const date = new Date().toISOString();
@@ -39,6 +39,18 @@ const dashboard: VisualizationDashboardData = {
   coverage: { total: 11, recorded: 11 }
 };
 
+const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date(date));
+const days = Array.from({ length: 30 }, (_, index) => {
+  const day = new Date(Date.parse(today) - index * 86_400_000).toISOString().slice(0, 10);
+  const inputTokens = 60_000 + (index * 139_113) % 710_000;
+  return { day, inputTokens, outputTokens: 4000, cachedTokens: 12_000, totalTokens: inputTokens + 4000,
+    available: index < 24, partial: index === 23 };
+});
+let limitTokens = 200_000_000;
+let revision = 1;
+const totals = [{ subjectId: "example-user", displayName: "示例用户", totalTokens: 123_456, dailyTokens: 64_000 }];
+const stats = { today, startedAt: date, updatedAt: date, directoryUpdatedAt: date, meteringEnabled: true };
+
 const responses = new Map<string, unknown>([
   ["GET /v1/admin/me", { authentication: { fresh: true, methods: ["pwd", "mfa"] }, principal: { grants: [], roles: ["platform_admin"], subjectId } }],
   ["GET /v1/admin/accounts", { accounts: [account], next: null }],
@@ -58,9 +70,8 @@ const responses = new Map<string, unknown>([
   ["GET /v1/admin/visualization/dashboard/details", { items: [], next: null }],
   ["GET /v1/admin/visualization/dashboard/samples", { configured: false, requests: [] }],
   ["GET /v1/admin/visualization/dashboard/account-quota", { quota: {
-    timezone: "Asia/Singapore", dailyUsed: 2, monthlyUsed: 10, dailyLimit: 20, monthlyLimit: 100, activeGroups: 1, maxConcurrency: 2
+    totalTokens: 64_000, limitTokens: 5_000_000, reservedTokens: 1000
   } }],
-  ["GET /v1/admin/visualization/quota-policies", { policies: [] }],
   ["GET /v1/admin/visualization/usage", { rows: [] }],
   ["GET /v1/admin/visualization/audit", { rows: [] }],
   ["POST /v1/admin/visualization/entitlements/get", { entitlement: {
@@ -73,7 +84,36 @@ const api = createAdminApiClient({
   cloudUrl: "https://preview.example.test",
   forumUrl: "https://preview.example.test",
   fetchImpl: async (input, init) => {
-    const key = `${init?.method ?? "GET"} ${new URL(String(input)).pathname}`;
+    const url = new URL(String(input));
+    const key = `${init?.method ?? "GET"} ${url.pathname}`;
+    switch (key) {
+      case "GET /v1/admin/model-usage":
+        return Response.json({ today: { ...days[0], limitTokens, revision, reservedTokens: 0,
+          remainingTokens: limitTokens - days[0].totalTokens }, days: days.slice(0, 7),
+          resetsAt: new Date(Date.parse(today) + 16 * 3_600_000).toISOString() });
+      case "POST /v1/admin/model-usage/platform/set": {
+        const body = JSON.parse(String(init?.body));
+        if (body.expectedRevision !== revision || body.reason?.length < 8) return new Response(null, { status: 400 });
+        limitTokens = body.limitTokens;
+        revision++;
+        return Response.json({ limitTokens, revision });
+      }
+      case "GET /v1/admin/model-usage/trend": {
+        const personal = url.searchParams.has("subject");
+        const rows = days.slice(0, Number(url.searchParams.get("days"))).reverse().map((row) => ({
+          ...row, totalTokens: personal ? Math.ceil(row.totalTokens / 4) : row.totalTokens
+        }));
+        return Response.json({ ...stats, rows });
+      }
+      case "GET /v1/admin/model-usage/days": {
+        const page = Number(url.searchParams.get("page") ?? 1);
+        return Response.json({ ...stats, rows: days.slice((page - 1) * 10, page * 10), total: 30, hasNext: page < 3 });
+      }
+      case "GET /v1/admin/model-usage/users":
+        return Response.json({ ...stats, rows: totals });
+      case "GET /v1/admin/model-usage/ranking":
+        return Response.json({ ...stats, rows: totals.map((row) => ({ ...row, totalTokens: row.dailyTokens })), available: true });
+    }
     if (responses.has(key)) return Response.json(responses.get(key));
     return Response.json({ message: "布局预览中无法提交此操作。" }, { status: 403 });
   }
@@ -84,7 +124,7 @@ const noop = async () => {};
 export function LayoutPreview() {
   return (
     <FluentProvider className="admin-provider" theme={webLightTheme}>
-      <MessageBar intent="info"><MessageBarBody>本地布局预览 · 使用示例数据，表单提交不会保存。</MessageBarBody></MessageBar>
+      <MessageBar className="admin-layout-preview-notice" intent="info"><MessageBarBody>本地布局预览 · 使用示例数据，改动只保留至页面刷新。</MessageBarBody></MessageBar>
       <AdminWorkspace api={api} availableViews={pages} session={session} onLogout={noop} onReauthenticate={noop} />
     </FluentProvider>
   );

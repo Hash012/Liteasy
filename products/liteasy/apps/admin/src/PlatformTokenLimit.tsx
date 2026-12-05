@@ -7,9 +7,10 @@ import type { CloudModelUsageToday } from "./types";
 const maxTokens = 1_000_000_000;
 const format = new Intl.NumberFormat("zh-CN");
 
-export function PlatformTokenLimit({ api, today, onRefresh, onSaved, onReauthenticate }: {
+export function PlatformTokenLimit({ api, today, onRefresh, onSaved, onReauthenticate, actionOnly = false }: {
   api: AdminApiClient;
   today: CloudModelUsageToday;
+  actionOnly?: boolean;
   onRefresh: () => void;
   onSaved: (result: { limitTokens: number; revision: number }) => void;
   onReauthenticate: () => Promise<void>;
@@ -45,11 +46,12 @@ export function PlatformTokenLimit({ api, today, onRefresh, onSaved, onReauthent
     } finally { setBusy(false); }
   }
 
-  return <div className="admin-form">
-    <h3>全平台每日 Token 上限</h3>
+  return <>
+    {!actionOnly && <div className="admin-form"><h3>全平台每日 Token 上限</h3>
     <p>上限 {format.format(today.limitTokens)} · 剩余 {format.format(today.remainingTokens)} tokens</p>
     {today.meteringEnabled === false && <p>当前部署未启用平台云端模型，已保存的上限会在启用后适用。</p>}
     {today.blocked && <p>今日云端模型因计量异常已暂停接收新请求。</p>}
+    </div>}
     <Button disabled={today.revision === undefined} onClick={() => {
       setMessage("");
       setNeedsMfa(false);
@@ -57,8 +59,8 @@ export function PlatformTokenLimit({ api, today, onRefresh, onSaved, onReauthent
         original: today.limitTokens, key: crypto.randomUUID() });
     }}>修改平台每日上限</Button>
     {!draft && message && <p role="status">{message}</p>}
-    {draft && <Dialog open onOpenChange={(_, data) => { if (!data.open && !busy) setDraft(undefined); }}>
-      <DialogSurface><form onSubmit={(event) => { event.preventDefault(); void save(); }}>
+    <Dialog open={Boolean(draft)} onOpenChange={(_, data) => { if (!data.open && !busy) setDraft(undefined); }}>
+      <DialogSurface>{draft && <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <DialogBody>
           <DialogTitle>修改平台每日上限</DialogTitle>
           <DialogContent className="admin-form">
@@ -85,7 +87,7 @@ export function PlatformTokenLimit({ api, today, onRefresh, onSaved, onReauthent
             <Button appearance="primary" type="submit" disabled={busy || changed || needsMfa || !validLimit || !reason || limit === draft.original}>保存平台上限</Button>
           </DialogActions>
         </DialogBody>
-      </form></DialogSurface>
-    </Dialog>}
-  </div>;
+      </form>}</DialogSurface>
+    </Dialog>
+  </>;
 }

@@ -567,6 +567,21 @@ test("staging moderation accepts MFA within an hour and rejects MFA older than a
   }
 });
 
+test("returns public plaza post count only through the administrative endpoint", async () => {
+  const instance = runtime({ annotationCommunityRepository: { countPublicPosts: async () => 12 } });
+  const app = await createProductionIntuechoApp(instance, config());
+  try {
+    const url = "/v1/admin/forum/public-post-count";
+    assert.equal((await app.inject({ url })).statusCode, 401);
+    const result = await app.inject({ url, headers: { authorization: "Bearer admin-token" } });
+    assert.equal(result.statusCode, 200, result.body);
+    assert.equal(result.json().count, 12);
+    assert.ok(Number.isFinite(Date.parse(result.json().updatedAt)));
+  } finally {
+    await app.close();
+  }
+});
+
 test("governs annotations and platform tag appeals through the isolated admin boundary", async () => {
   const instance = runtime();
   const app = await createProductionIntuechoApp(instance, config());

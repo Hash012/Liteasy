@@ -37,7 +37,7 @@ function artifactMetadata(row) {
   };
 }
 
-export async function visualizationDashboard(pool, { from, to }) {
+export async function visualizationDashboard(pool, { from, to }, { unified = false } = {}) {
   return withPostgresTransaction(pool, async (client) => {
     const { rows: [clock] } = await client.query("SELECT transaction_timestamp() AS as_of");
     const bound = [from, new Date(Math.min(Date.parse(to), clock.as_of.getTime())).toISOString()];
@@ -81,7 +81,22 @@ export async function visualizationDashboard(pool, { from, to }) {
       FROM visualization_artifacts WHERE ${requestWindow}
       GROUP BY modality, state ORDER BY modality, state
     `, bound);
-    const { rows: [usage] } = await client.query(`
+    const { rows: [usage] } = await client.query(unified ? `
+      SELECT (
+        SELECT COALESCE(sum(total_tokens), 0)::text FROM cloud_model_visualization_days
+        WHERE usage_day >= ($1::timestamptz AT TIME ZONE 'Asia/Shanghai')::date
+          AND usage_day <= (($2::timestamptz - interval '1 microsecond') AT TIME ZONE 'Asia/Shanghai')::date
+      ) AS settled, (
+        SELECT COALESCE(sum(reserved_tokens), 0)::text FROM cloud_model_requests
+        WHERE source_kind = 'visualization' AND state IN ('preflight', 'submitted', 'pending') AND created_at <= $3
+      ) AS reserved, (
+        SELECT COALESCE(sum(released_tokens), 0)::text FROM cloud_model_visualization_days
+        WHERE usage_day >= ($1::timestamptz AT TIME ZONE 'Asia/Shanghai')::date
+          AND usage_day <= (($2::timestamptz - interval '1 microsecond') AT TIME ZONE 'Asia/Shanghai')::date
+      ) AS released, (
+        SELECT count(*)::int FROM visualization_usage_ledger WHERE event_type = 'cache_reuse' AND ${requestWindow}
+      ) AS "cacheReuse"
+    ` : `
       SELECT (
         SELECT COALESCE(sum(settled_units), 0)::text FROM visualization_quota_reservations
         WHERE state = 'settled' AND updated_at >= $1 AND updated_at < $2

@@ -9,6 +9,18 @@ import { PostgresPlatformAdminRepository } from "./platformAdminRepository.mjs";
 
 const connectionString = process.env.LITEASY_MODEL_TEST_DATABASE_URL;
 
+test("maintenance retains daily user totals and unresolved requests", async () => {
+  const statements = [];
+  const usage = new PostgresCloudModelUsageRepository({ query: async (sql) => {
+    statements.push(sql);
+    return { rows: [] };
+  } });
+  await usage.recoverExpired();
+  assert.equal(statements.some((sql) => /DELETE FROM cloud_model_user_days/i.test(sql)), false);
+  const cleanup = statements.find((sql) => /DELETE FROM cloud_model_requests/i.test(sql));
+  assert.match(cleanup, /state IN \('settled', 'released'\)/);
+});
+
 test("PostgreSQL enforces cloud token holds, adjustments, settlement and seven Beijing usage days", { skip: !connectionString }, async () => {
   const url = new URL(connectionString);
   assert.match(url.hostname, /^(?:localhost|127\.0\.0\.1|\[::1\])$/);
@@ -125,5 +137,126 @@ test("PostgreSQL enforces cloud token holds, adjustments, settlement and seven B
     await pool.end();
     try { await owner.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); }
     finally { await owner.end(); }
+  }
+});
+
+test("upgrades existing accounts and keeps new usage, old pending holds and long-term totals consistent", { skip: !connectionString }, async () => {
+  const { CloudUsageStatistics } = await import("./cloudUsageStatistics.mjs");
+  const { PostgresVisualizationRepository } = await import("./visualizationRepository.mjs");
+  const { VisualizationService } = await import("./visualizationService.mjs");
+  const { openAiCompatibleVisualizationAdapter } = await import("./visualizationStructuredProviderAdapter.mjs");
+  const { mkdtempSync, readdirSync, copyFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  assert.match(connectionString, /^postgres(?:ql)?:\/\/[^/]+@(?:127\.0\.0\.1|localhost):\d+\/\w+_test$/);
+  const owner = new pg.Pool({ connectionString });
+  const schema = `unified_${randomUUID().replaceAll("-", "")}`;
+  const pool = new pg.Pool({ connectionString, options: `-c search_path=${schema},public -c timezone=America/New_York` });
+  const history = mkdtempSync(join(tmpdir(), "liteasy-prior-migrations-"));
+  try {
+    const migrations = new URL("../migrations/", import.meta.url);
+    for (const name of readdirSync(migrations).filter((entry) => /^(00\d|0[1-3]\d)_/.test(entry))) {
+      copyFileSync(new URL(name, migrations), join(history, name));
+    }
+    await owner.query(`CREATE SCHEMA ${schema}`);
+    await migratePostgres(pool, { directory: history });
+    const start = new Date(Date.now() - 40 * 86_400_000).toISOString();
+    await pool.query("INSERT INTO visualization_entitlements(subject_id) VALUES ('legacy.user')");
+    const day = (await pool.query("SELECT ($1::timestamptz AT TIME ZONE 'Asia/Shanghai')::date::text AS day", [start])).rows[0].day;
+    await pool.query("INSERT INTO cloud_model_platform_days(usage_day, input_tokens, reserved_tokens) VALUES ($1, 47, 200)", [day]);
+    await pool.query("INSERT INTO cloud_model_user_days(subject_id, usage_day, input_tokens, reserved_tokens) VALUES ('legacy.user', $1, 47, 200)", [day]);
+    const old = randomUUID();
+    await pool.query(`INSERT INTO cloud_model_requests(request_id, subject_id, usage_day, reserved_tokens, state, active_until, created_at)
+      VALUES ($1, 'legacy.user', $2, 200, 'pending', now(), $3::timestamptz - interval '1 minute')`, [old, day, start]);
+    assert.deepEqual((await migratePostgres(pool, { statisticsStart: start })).applied, ["040_unified_model_usage.sql"]);
+    assert.deepEqual((await migratePostgres(pool)).applied, []);
+
+    const usage = new PostgresCloudModelUsageRepository(pool, { meteringEnabled: true });
+    const repository = new PostgresVisualizationRepository(pool, { cloudModelUsage: usage });
+    assert.equal((await repository.getEntitlement("legacy.user")).revision, 2);
+    assert.equal((await repository.getEntitlement("legacy.user")).allowedModalities.length, 10);
+    assert.equal((await repository.getEntitlement("zero.user")).allowed, true);
+    const auditInput = { grantedBy: "admin", idempotencyKey: randomUUID(), traceId: "trace-test", reason: "Explicit disable",
+      allowed: false, expectedRevision: 0, explicitRequestsAllowed: false, allowedModalities: [] };
+    assert.equal((await repository.setEntitlement("blocked.user", auditInput)).entitlement.allowed, false);
+    assert.equal((await repository.capability("blocked.user")).allowed, false);
+    assert.equal((await repository.capability("zero.user")).serviceAvailable, false);
+    await repository.setPreference("zero.user", { enabled: false, traceId: "trace-test", idempotencyKey: randomUUID() });
+    assert.equal((await repository.capability("zero.user")).enabled, false);
+
+    let accounts = [
+      { subjectId: "legacy.user", nickname: "Reader", enabled: true, createdAt: start },
+      { subjectId: "zero.user", nickname: "Zero", enabled: true, createdAt: start },
+      { subjectId: "disabled.user", nickname: "Disabled", enabled: false, createdAt: start }
+    ];
+    const stats = new CloudUsageStatistics(pool, { countAccounts: async () => 3, listAccounts: async () => {
+      if (!accounts) throw new Error("directory error");
+      return accounts;
+    } }, { enabled: true });
+    stats.startDirectorySync();
+    await stats.close();
+    assert.equal((await stats.directoryStatus()).count, 2);
+    accounts = null;
+    stats.startDirectorySync({ force: true });
+    await stats.close();
+    assert.equal((await stats.directoryStatus()).count, 2);
+    assert.equal((await stats.directoryStatus()).stale, true);
+    assert.equal((await stats.query("pending", new URLSearchParams())).rows[0].beforeStart, true);
+    await usage.finish(old, { unclassifiedTokens: 78 });
+    await usage.recoverExpired();
+    const days = await stats.query("days", new URLSearchParams({ from: day, to: day }));
+    assert.equal(days.rows[0].totalTokens, 47);
+    assert.equal(days.rows[0].partial, true);
+    assert.equal((await pool.query("SELECT total_tokens FROM cloud_model_user_totals WHERE subject_id = 'legacy.user'")).rows[0].total_tokens, "47");
+    const before = (await stats.query("days", new URLSearchParams({ to: "2000-01-01" }))).rows;
+    assert.deepEqual(before, []);
+    await assert.rejects(stats.query("ranking", new URLSearchParams({ day: "2026-02-30" })), { code: "cloud_usage_query_invalid" });
+
+    const { today } = await usage.overview();
+    const admin = new PostgresPlatformAdminRepository(pool, { environment: "test" });
+    await admin.setCloudModelPlatformQuota({ roles: ["platform_admin"], subjectId: "admin" }, usage, {
+      expectedRevision: 0, limitTokens: 40_015, idempotencyKey: randomUUID(), reason: "Mixed quota test", traceId: "trace-test"
+    });
+    const chat = randomUUID();
+    await usage.reserve({ requestId: chat, subject: "legacy.user" });
+    await usage.submit(chat, "legacy.user", 15);
+    let providerCalls = 0;
+    const imageRoute = { routeId: "image-route", revision: 1, enabled: true, model: "image-model", endpoint: "https://example.test/v1/images/generations" };
+    const viz = new VisualizationService({
+      authorizeDocument: async () => ({ allowed: true }),
+      validateArtifact: async () => ({ outcome: "fail" }),
+      cloudModelUsage: usage,
+      repository: {
+        reserve: async () => ({ reservation: { reservationId: randomUUID(), routeId: imageRoute.routeId, routeRevision: 1,
+          modality: "raster_illustration", idempotencyKey: randomUUID() } }),
+        getProviderRoute: async () => imageRoute,
+        rollback: async () => {}
+      },
+      gateway: { generateImage: (input) => openAiCompatibleVisualizationAdapter.generateImage({ ...input,
+        payload: { prompt: "Draw a circle", width: 1024, height: 1024 },
+        request: async () => { providerCalls++; return Response.json({ data: [{ b64_json: "MTIz" }] }); }
+      }) }
+    });
+    await assert.rejects(viz.generate("legacy.user", { providerRequest: { operation: "image_generation" } }),
+      { code: "visualization_validation_failed" });
+    assert.equal(providerCalls, 1);
+    await assert.rejects(usage.reserve({ requestId: randomUUID(), subject: "legacy.user" }), { code: "model_platform_quota_exhausted" });
+    const chatUsage = { inputTokens: 10, outputTokens: 5, cachedTokens: 4 };
+    await Promise.all([usage.finish(chat, chatUsage), usage.finish(chat, chatUsage)]);
+    const trends = (await stats.query("trend", new URLSearchParams({ days: "14" }))).rows;
+    assert.equal(trends.length, 14);
+    assert.equal(trends.at(-1).convertedTokens, 40_000);
+    assert.equal(trends.at(-1).totalTokens, 40_015);
+    assert.equal((await stats.query("ranking", new URLSearchParams({ day: today.day }))).rows[0].subjectId, "legacy.user");
+    assert.deepEqual((await stats.query("users", new URLSearchParams())).rows.map(({ totalTokens, dailyTokens }) =>
+      [totalTokens, dailyTokens]), [[40_062, 40_015], [0, 0]]);
+    assert.equal((await stats.query("trend", new URLSearchParams({ subject: "zero.user" }))).rows.at(-1).totalTokens, 0);
+    await assert.rejects(viz.generate("legacy.user", { providerRequest: { operation: "image_generation" } }),
+      { code: "visualization_quota_exceeded" });
+    assert.equal(providerCalls, 1);
+  } finally {
+    await pool.end();
+    try { await owner.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); }
+    finally { await owner.end(); rmSync(history, { recursive: true, force: true }); }
   }
 });

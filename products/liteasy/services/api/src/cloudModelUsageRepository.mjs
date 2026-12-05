@@ -8,7 +8,7 @@ export const maxPlatformDailyTokens = 1_000_000_000;
 export const maxDailyTokenOverride = 50_000_000;
 export const maxCloudRequestTokens = 128_000;
 
-const businessDay = "(clock_timestamp() AT TIME ZONE 'Asia/Shanghai')::date";
+const businessDay = "(statement_timestamp() AT TIME ZONE 'Asia/Shanghai')::date";
 
 async function currentDay(client) {
   const { rows: [row] } = await client.query(`
@@ -18,12 +18,14 @@ async function currentDay(client) {
   return { day: row.day, resetsAt: row.resets_at.toISOString() };
 }
 
-function tokenCounts(row = {}) {
+export function tokenCounts(row = {}) {
   return {
     inputTokens: Number(row.input_tokens ?? 0),
     outputTokens: Number(row.output_tokens ?? 0),
     cachedTokens: Number(row.cached_tokens ?? 0),
-    totalTokens: Number(row.input_tokens ?? 0) + Number(row.output_tokens ?? 0)
+    unclassifiedTokens: Number(row.unclassified_tokens ?? 0),
+    convertedTokens: Number(row.converted_tokens ?? 0),
+    totalTokens: Number(row.total_tokens ?? 0)
   };
 }
 
@@ -72,7 +74,10 @@ export class PostgresCloudModelUsageRepository {
     };
   }
 
-  async reserve({ requestId, subject, source }) {
+  async reserve({ requestId, subject, source, minimumTokens = 16, chatModelId, visualizationInvocationId, upstreamTimeoutMs }) {
+    if (!Number.isSafeInteger(minimumTokens) || minimumTokens < 16 || minimumTokens > maxCloudRequestTokens) {
+      throw new ModelProxyError("model_quota_insufficient", 429);
+    }
     if (!this.meteringEnabled) throw new ModelProxyError("model_cloud_disabled", 503);
     const sourceKey = this.sourceKeySecret && source
       ? createHmac("sha256", this.sourceKeySecret).update(source).digest("hex") : null;
@@ -82,6 +87,11 @@ export class PostgresCloudModelUsageRepository {
       `, [subject]);
       if (status && status.status !== "active") throw new ModelProxyError("model_account_ineligible", 403);
 
+      if (chatModelId) {
+        await client.query("SELECT pg_advisory_xact_lock_shared(hashtext('provider-chat-model'))");
+        const { rows: [model] } = await client.query("SELECT enabled FROM provider_chat_models WHERE model_id = $1", [chatModelId]);
+        if (!model?.enabled) throw new ModelProxyError("model_provider_unavailable", 503);
+      }
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('cloud-model-admission', 0))");
       const { rows: [quota] } = await client.query("SELECT limit_tokens FROM cloud_model_platform_quota");
       const platformLimit = Number(quota.limit_tokens);
@@ -108,16 +118,17 @@ export class PostgresCloudModelUsageRepository {
       await client.query("INSERT INTO cloud_model_user_days(subject_id, usage_day) VALUES ($1, $2) ON CONFLICT DO NOTHING", [subject, day]);
       const { rows: [user] } = await client.query("SELECT * FROM cloud_model_user_days WHERE subject_id = $1 AND usage_day = $2 FOR UPDATE", [subject, day]);
       const userAvailable = availableTokens(user, Number(user.limit_tokens ?? defaultDailyTokenLimit));
-      if (userAvailable < 16) throw new ModelProxyError("model_quota_exhausted", 429, { resetsAt });
+      if (userAvailable < minimumTokens) throw new ModelProxyError("model_quota_exhausted", 429, { resetsAt });
       const platformAvailable = availableTokens(platform, platformLimit);
-      if (platformAvailable < 16) throw new ModelProxyError("model_platform_quota_exhausted", 429, { resetsAt });
+      if (platformAvailable < minimumTokens) throw new ModelProxyError("model_platform_quota_exhausted", 429, { resetsAt });
       const reservedTokens = Math.min(userAvailable, platformAvailable, maxCloudRequestTokens);
       await client.query("UPDATE cloud_model_platform_days SET reserved_tokens = reserved_tokens + $2 WHERE usage_day = $1", [day, reservedTokens]);
       await client.query("UPDATE cloud_model_user_days SET reserved_tokens = reserved_tokens + $3 WHERE subject_id = $1 AND usage_day = $2", [subject, day, reservedTokens]);
       await client.query(`
-        INSERT INTO cloud_model_requests(request_id, subject_id, source_key, usage_day, active_until, reserved_tokens, state)
-        VALUES ($1, $2, $3, $4, clock_timestamp() + ($5::integer * interval '1 millisecond'), $6, 'preflight')
-      `, [requestId, subject, sourceKey, day, 2 * this.timeoutMs + 10_000, reservedTokens]);
+        INSERT INTO cloud_model_requests(request_id, subject_id, source_key, usage_day, active_until, reserved_tokens, state, chat_model_id, visualization_invocation_id, source_kind)
+        VALUES ($1, $2, $3, $4, clock_timestamp() + ($5::integer * interval '1 millisecond'), $6, 'preflight', $7, $8, $9)
+      `, [requestId, subject, sourceKey, day, Math.max(2 * this.timeoutMs, upstreamTimeoutMs ?? 0) + 10_000,
+        reservedTokens, chatModelId, visualizationInvocationId, visualizationInvocationId ? "visualization" : "chat"]);
       return { reservedTokens, resetsAt };
     });
   }
@@ -142,33 +153,60 @@ export class PostgresCloudModelUsageRepository {
     });
   }
 
-  async finish(requestId, usage) {
+  async finish(requestId, usage, { expiredOnly = false } = {}) {
     return withPostgresTransaction(this.pool, async (client) => {
       const { rows: [request] } = await client.query(`
-        SELECT *, usage_day::text AS day FROM cloud_model_requests WHERE request_id = $1 FOR UPDATE
+        SELECT *, usage_day::text AS day,
+          created_at < (SELECT started_at FROM cloud_model_statistics) AS before_start,
+          active_until <= clock_timestamp() AS expired
+        FROM cloud_model_requests WHERE request_id = $1 FOR UPDATE
       `, [requestId]);
-      if (!request || !["preflight", "submitted", "pending"].includes(request.state)) return;
+      if (!request || (expiredOnly && !request.expired) || !["preflight", "submitted", "pending"].includes(request.state)) return;
       if (!usage && request.state !== "preflight") {
         await client.query("UPDATE cloud_model_requests SET state = 'pending' WHERE request_id = $1", [requestId]);
         return;
       }
-      const input = usage?.inputTokens ?? 0;
-      const output = usage?.outputTokens ?? 0;
-      const cached = usage?.cachedTokens ?? 0;
+      const input = request.before_start ? 0 : usage?.inputTokens ?? 0;
+      const output = request.before_start ? 0 : usage?.outputTokens ?? 0;
+      const cached = request.before_start ? 0 : usage?.cachedTokens ?? 0;
+      const unclassified = request.before_start ? 0 : usage?.unclassifiedTokens ?? 0;
+      const converted = request.before_start ? 0 : usage?.convertedTokens ?? 0;
+      const total = input + output + unclassified + converted;
       const reservation = Number(request.reserved_tokens);
+      if (request.source_kind === "visualization" && !request.before_start && (total || !usage)) {
+        await client.query(`
+          INSERT INTO cloud_model_visualization_days(usage_day, total_tokens, released_tokens) VALUES ($1, $2, $3)
+          ON CONFLICT (usage_day) DO UPDATE SET total_tokens = cloud_model_visualization_days.total_tokens + EXCLUDED.total_tokens,
+            released_tokens = cloud_model_visualization_days.released_tokens + EXCLUDED.released_tokens
+        `, [request.day, total, usage ? 0 : reservation]);
+      }
       await client.query(`
         UPDATE cloud_model_platform_days SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3,
-          cached_tokens = cached_tokens + $4, reserved_tokens = reserved_tokens - $5, blocked = blocked OR $6
+          cached_tokens = cached_tokens + $4, reserved_tokens = reserved_tokens - $5, blocked = blocked OR $6,
+          unclassified_tokens = unclassified_tokens + $7, converted_tokens = converted_tokens + $8
         WHERE usage_day = $1
-      `, [request.day, input, output, cached, reservation, input + output > reservation]);
+      `, [request.day, input, output, cached, reservation, total > reservation, unclassified, converted]);
       if (request.subject_id) {
         await client.query(`
           UPDATE cloud_model_user_days SET input_tokens = input_tokens + $3, output_tokens = output_tokens + $4,
-            cached_tokens = cached_tokens + $5, reserved_tokens = reserved_tokens - $6
+            cached_tokens = cached_tokens + $5, reserved_tokens = reserved_tokens - $6,
+            unclassified_tokens = unclassified_tokens + $7, converted_tokens = converted_tokens + $8
           WHERE subject_id = $1 AND usage_day = $2
-        `, [request.subject_id, request.day, input, output, cached, reservation]);
+        `, [request.subject_id, request.day, input, output, cached, reservation, unclassified, converted]);
+        if (total) await client.query(`
+          INSERT INTO cloud_model_user_totals(subject_id, total_tokens) VALUES ($1, $2)
+          ON CONFLICT (subject_id) DO UPDATE SET total_tokens = cloud_model_user_totals.total_tokens + EXCLUDED.total_tokens
+        `, [request.subject_id, total]);
       }
-      await client.query("UPDATE cloud_model_requests SET state = $2 WHERE request_id = $1", [requestId, usage ? "settled" : "released"]);
+      const reconciled = request.before_start && usage
+        ? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.unclassifiedTokens ?? 0) + (usage.convertedTokens ?? 0)
+        : null;
+      if (reconciled !== null) await client.query(`
+        INSERT INTO cloud_model_legacy_reconciliations(request_id, usage_day, verified_tokens, released_tokens)
+        VALUES ($1, $2, $3, $4)
+      `, [requestId, request.day, reconciled, reservation]);
+      await client.query("UPDATE cloud_model_requests SET state = $2, reconciled_tokens = $3 WHERE request_id = $1",
+        [requestId, usage ? "settled" : "released", reconciled]);
     }, { isolation: "READ COMMITTED" });
   }
 
@@ -177,10 +215,26 @@ export class PostgresCloudModelUsageRepository {
       SELECT request_id FROM cloud_model_requests WHERE state IN ('preflight', 'submitted') AND active_until <= now()
       ORDER BY active_until LIMIT 1000
     `);
-    for (const { request_id: requestId } of rows) await this.finish(requestId);
-    await this.pool.query("DELETE FROM cloud_model_requests WHERE usage_day < (now() AT TIME ZONE 'Asia/Shanghai')::date - 30");
-    await this.pool.query("DELETE FROM cloud_model_user_days WHERE usage_day < (now() AT TIME ZONE 'Asia/Shanghai')::date - 30");
+    for (const { request_id: requestId } of rows) await this.finish(requestId, undefined, { expiredOnly: true });
+    await this.pool.query("DELETE FROM cloud_model_requests WHERE state IN ('settled', 'released') AND usage_day < (now() AT TIME ZONE 'Asia/Shanghai')::date - 30");
     return { expiredCloudModelRequestsProcessed: rows.length };
+  }
+
+  async capacity(subject) {
+    if (!this.meteringEnabled) return { available: false };
+    const { rows: [row] } = await this.pool.query(`
+      SELECT quota.limit_tokens AS platform_limit, COALESCE(u.limit_tokens, $2) AS user_limit, p.blocked,
+        COALESCE(p.total_tokens + p.reserved_tokens, 0) AS platform_committed,
+        COALESCE(u.total_tokens + u.reserved_tokens, 0) AS user_committed
+      FROM cloud_model_platform_quota quota
+      LEFT JOIN cloud_model_platform_days p ON p.usage_day = ${businessDay}
+      LEFT JOIN cloud_model_user_days u ON u.subject_id = $1 AND u.usage_day = ${businessDay}
+    `, [subject, defaultDailyTokenLimit]);
+    const remaining = Math.min(row.user_limit - row.user_committed, row.platform_limit - row.platform_committed);
+    return {
+      available: !row.blocked && remaining >= 16,
+      remainingBand: remaining < 16 ? "none" : remaining <= Math.min(row.user_limit, row.platform_limit) * 0.1 ? "low" : "available"
+    };
   }
 
   async setPlatformLimit(client, { limitTokens, expectedRevision }) {

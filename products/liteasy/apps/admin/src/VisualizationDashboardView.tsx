@@ -241,18 +241,16 @@ function AccountQuota({ api }: { api: AdminApiClient }) {
   }
 
   return <section className="admin-section">
-    <h2>账号可视化额度</h2>
+    <h2>账号云端模型额度</h2>
     <AccountPicker api={api} selected={account} disabled={false} onSelect={selectAccount} onClear={() => selectAccount()} />
     {account && (failed ? <><p role="alert">账号额度暂不可用。</p>
       <Button onClick={() => { setFailed(false); setReload((value) => value + 1); }}>重试账号额度</Button></>
       : quota === undefined ? <Spinner size="tiny" label="正在查询账号额度" />
-        : quota === null ? <p>此账号尚未配置可视化额度策略。</p>
-          : <><p>按账号策略时区 {quota.timezone} 计算，已占用量包括有效预留。</p>
-            <dl className="admin-details">
-              <div><dt>今日已占用 / 上限</dt><dd>{counts.format(quota.dailyUsed)} / {counts.format(quota.dailyLimit)}</dd></div>
-              <div><dt>本月已占用 / 上限</dt><dd>{counts.format(quota.monthlyUsed)} / {counts.format(quota.monthlyLimit)}</dd></div>
-              <div><dt>当前并发 / 上限</dt><dd>{quota.activeGroups} / {quota.maxConcurrency}</dd></div>
-            </dl></>)}
+        : quota === null ? <p>此账号的云端额度暂不可用。</p>
+          : <dl className="admin-details">
+            <div><dt>今日已用 / 上限（Token）</dt><dd>{counts.format(quota.totalTokens)} / {counts.format(quota.limitTokens)}</dd></div>
+            <div><dt>预留及待确认（Token）</dt><dd>{counts.format(quota.reservedTokens)}</dd></div>
+          </dl>)}
   </section>;
 }
 
@@ -297,7 +295,7 @@ export function VisualizationDashboardView({ api, principal, onOpenAiErrors, onO
       setFilters(undefined);
     }}>
       <Tab value="overview">运行总览</Tab><Tab value="artifacts">产物与验证</Tab>
-      <Tab value="usage">用量与成本</Tab><Tab value="settings">授权、额度与审计</Tab>
+      <Tab value="usage">用量与成本</Tab><Tab value="settings">授权与审计</Tab>
     </TabList>
     {pane === "settings" ? <VisualizationGovernanceView api={api} principal={principal} /> : <>
       <form className="admin-filter" onSubmit={(event) => { event.preventDefault(); if (!rangeError) changeRange(dateInput); }}>
@@ -326,11 +324,11 @@ export function VisualizationDashboardView({ api, principal, onOpenAiErrors, onO
               <Button onClick={() => setFilters({ kind: "artifacts" })}>全部产物记录</Button></div>
           </section>}
           {pane === "usage" && <div className="admin-two-columns">
-            <section className="admin-section"><h2>可视化额度</h2>
+            <section className="admin-section"><h2>可视化消耗（Token）</h2>
               <dl className="admin-details">
                 <div><dt>期间已结算</dt><dd>{counts.format(BigInt(data.usage.settled))}</dd></div>
-                <div><dt>当前有效预留</dt><dd>{counts.format(BigInt(data.usage.reserved))}</dd></div>
-                <div><dt>期间回滚和过期释放</dt><dd>{counts.format(BigInt(data.usage.released))}</dd></div>
+                <div><dt>当前预留及待确认</dt><dd>{counts.format(BigInt(data.usage.reserved))}</dd></div>
+                <div><dt>期间释放的预留</dt><dd>{counts.format(BigInt(data.usage.released))}</dd></div>
                 <div><dt>期间缓存复用</dt><dd>{counts.format(data.usage.cacheReuse)} 次</dd></div>
               </dl></section>
             <section className="admin-section"><h2>供应商已记录成本</h2>

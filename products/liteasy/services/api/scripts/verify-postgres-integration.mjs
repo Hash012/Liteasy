@@ -191,7 +191,8 @@ try {
     "034_visualization_dashboard.sql",
     "035_ai_diagnostics.sql",
     "036_provider_credentials.sql",
-    "038_default_inbox_notice.sql"
+    "038_default_inbox_notice.sql",
+    "040_unified_model_usage.sql"
   ]);
   await assert.rejects(
     () => pool.query("CREATE TABLE app_role_must_not_create(id text)"),

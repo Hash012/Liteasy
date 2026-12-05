@@ -36,6 +36,7 @@ export function VisualizationRoutesView({ api, connections, managed, writable, r
   const [status, setStatus] = useState<{ text: string; error?: boolean }>();
   const [draft, setDraft] = useState<{ route: VisualizationProviderRouteMutation; revision: number }>();
   const [probe, setProbe] = useState<VisualizationProviderRoute>();
+  const [remove, setRemove] = useState<{ route: VisualizationProviderRoute; key: string; reason?: string }>();
 
   useEffect(() => {
     let active = true;
@@ -144,17 +145,36 @@ export function VisualizationRoutesView({ api, connections, managed, writable, r
         </TableCell>
         <TableCell><div className="admin-row-actions">
           <Button appearance="subtle" disabled={disabled || (managed && route.enabled)}
-            onClick={() => { setProbe(undefined); setDraft({ route: routeMutation(route), revision: route.revision }); }}>编辑</Button>
+            onClick={() => { setRemove(undefined); setProbe(undefined); setDraft({ route: routeMutation(route), revision: route.revision }); }}>编辑</Button>
           <Button appearance="subtle" disabled={disabled || (!managed && !route.enabled)}
-            aria-label={"测试 " + route.routeId} onClick={() => { setDraft(undefined); setProbe(route); }}>测试</Button>
+            aria-label={"测试 " + route.routeId} onClick={() => { setRemove(undefined); setDraft(undefined); setProbe(route); }}>测试</Button>
+          <Button appearance="subtle" disabled={disabled || route.enabled} aria-label={"删除 " + route.routeId}
+            onClick={() => { setDraft(undefined); setProbe(undefined); setRemove({ route, key: crypto.randomUUID() }); }}>删除</Button>
         </div></TableCell>
       </TableRow>)}</TableBody>
     </Table></div>}
     <Button disabled={disabled || (managed && !connections.some((item) => item.configured))} onClick={() => {
       setProbe(undefined);
+      setRemove(undefined);
       setDraft({ route: emptyRoute(), revision: 0 });
     }}>新增路由</Button>
     {managed && <p>保存并测试路由后再启用。修改已启用的路由前请先停用。</p>}
+    {remove && <form className="admin-form" onSubmit={(event) => {
+      event.preventDefault();
+      const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+      const key = remove.reason === undefined || remove.reason === reason ? remove.key : crypto.randomUUID();
+      setRemove({ ...remove, key, reason });
+      void run(async () => {
+        await api.deleteVisualizationProviderRoute({ routeId: remove.route.routeId, expectedRevision: remove.route.revision, reason, idempotencyKey: key });
+        setRoutes((current) => current?.filter((item) => item.routeId !== remove.route.routeId));
+        setRemove(undefined);
+        return "路由已删除。";
+      });
+    }}>
+      <p>确认删除路由 {remove.route.routeId}。</p><ProviderReason disabled={disabled} />
+      <div className="admin-form-actions"><Button type="submit" appearance="primary" disabled={disabled}>确认删除</Button>
+        <Button disabled={busy} onClick={() => setRemove(undefined)}>取消</Button></div>
+    </form>}
     {probe && <form className="admin-form" onSubmit={submitProbe} key={probe.routeId}>
       <p>测试会发送真实的供应商请求，可能产生费用。</p>
       <ProviderReason disabled={disabled} />

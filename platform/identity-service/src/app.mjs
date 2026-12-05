@@ -63,6 +63,11 @@ export function createIdentityManagementHandler(config, keycloak, dependencies =
         send(response, 200, { subjects: await keycloak.defaultNoticeRegistrationEvents(params) });
         return;
       }
+      if (request.method === "GET" && url.pathname === "/v1/account-directory/count") {
+        await authorize(request.headers.authorization, config.authorization, dependencies.fetchImpl, ["accounts:read"]);
+        send(response, 200, { count: await keycloak.countAccounts() });
+        return;
+      }
       const accountMatch = /^\/v1\/accounts\/((?:[A-Za-z0-9._:-]|%3A){1,300})$/i.exec(url.pathname);
       if (request.method === "GET" && (url.pathname === "/v1/accounts" || accountMatch)) {
         await authorize(request.headers.authorization, config.authorization, dependencies.fetchImpl, ["accounts:read"]);

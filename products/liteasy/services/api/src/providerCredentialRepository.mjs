@@ -81,7 +81,7 @@ export class PostgresProviderCredentialRepository {
   async resolveChat() {
     const { rows: [row] } = await this.pool.query(modelSelect + " WHERE m.enabled");
     if (!row?.ciphertext) return null;
-    return { baseUrl: row.base_url, model: row.model, apiKey: this.#decrypt(row, row.reference) };
+    return { baseUrl: row.base_url, model: row.model, apiKey: this.#decrypt(row, row.reference), chatModelId: row.model_id };
   }
 
   async hasActiveChat() {
@@ -235,13 +235,22 @@ export class PostgresProviderCredentialRepository {
   }
 
   async #manageChat(client, action, { id, expectedRevision }, probeChat) {
-    if (typeof id !== "string" || !["chat_test", "chat_enable", "chat_disable"].includes(action)) {
+    if (typeof id !== "string" || !["chat_test", "chat_enable", "chat_disable", "chat_delete"].includes(action)) {
       throw invalid("provider_model_invalid");
     }
     // Serialize activation of the single platform default before taking row locks.
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["provider-chat-model"]);
     const { rows: [row] } = await client.query(modelSelect + " WHERE m.model_id = $1 FOR UPDATE OF m, c", [id]);
     if (!row || Number(row.revision) !== expectedRevision) throw invalid("provider_revision_conflict", 409);
+    if (action === "chat_delete") {
+      const { rows: [active] } = await client.query(`
+        SELECT 1 FROM cloud_model_requests
+        WHERE chat_model_id = $1 AND state IN ('preflight', 'submitted') LIMIT 1
+      `, [id]);
+      if (row.enabled || active) throw invalid("provider_model_in_use", 409);
+      await client.query("DELETE FROM provider_chat_models WHERE model_id=$1", [id]);
+      return { resourceId: id, result: { saved: true }, audit: { model: row.model } };
+    }
     if (action === "chat_test") {
       const apiKey = this.#decrypt(row, row.reference);
       const passed = await probeChat({ baseUrl: row.base_url, model: row.model, apiKey });

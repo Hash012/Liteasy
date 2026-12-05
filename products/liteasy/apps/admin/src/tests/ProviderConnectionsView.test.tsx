@@ -30,6 +30,36 @@ test("saves a write-only retrieval key and clears the field", async () => {
   }));
 });
 
+test("only permits deletion of inactive models and routes", async () => {
+  const user = userEvent.setup();
+  const mutateProvider = vi.fn(async () => ({ saved: true }));
+  const deleteVisualizationProviderRoute = vi.fn(async () => ({ deleted: true }));
+  const api = {
+    providerConfiguration: vi.fn(async () => ({ available: true, connections: [], retrieval: { configured: false, revision: 0 },
+      chatModels: [{ id: "active", model: "active", enabled: true, tested: true, revision: 1 },
+        { id: "inactive", model: "inactive", enabled: false, tested: true, revision: 2 }] })),
+    listVisualizationProviderRoutes: vi.fn(async () => ({ routes: [
+      { routeId: "enabled-route", enabled: true, operations: [], revision: 1 },
+      { routeId: "disabled-route", enabled: false, operations: [], revision: 2 }
+    ] })), mutateProvider, deleteVisualizationProviderRoute
+  } as unknown as AdminApiClient;
+  render(<ProviderConnectionsView api={api} mode="models" refreshKey={0} writable />);
+  const active = (await screen.findByText("active")).closest("tr")!;
+  const inactive = screen.getByText("inactive").closest("tr")!;
+  expect(within(active).getByRole("button", { name: "删除" })).toBeDisabled();
+  await user.click(within(inactive).getByRole("button", { name: "删除" }));
+  const modelForm = screen.getByText("确认删除此模型。").closest("form")!;
+  await user.type(within(modelForm).getByLabelText("操作原因"), "删除不再使用的模型");
+  await user.click(within(modelForm).getByRole("button", { name: "确认删除" }));
+  expect(mutateProvider).toHaveBeenCalledWith(expect.objectContaining({ action: "chat_delete", id: "inactive", expectedRevision: 2 }));
+  expect(screen.getByRole("button", { name: "删除 enabled-route" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "删除 disabled-route" }));
+  const routeForm = screen.getByText("确认删除路由 disabled-route。").closest("form")!;
+  await user.type(within(routeForm).getByLabelText("操作原因"), "删除不再使用的路由");
+  await user.click(within(routeForm).getByRole("button", { name: "确认删除" }));
+  expect(deleteVisualizationProviderRoute).toHaveBeenCalledWith(expect.objectContaining({ routeId: "disabled-route", expectedRevision: 2 }));
+});
+
 test("uses a saved connection when configuring the image route", async () => {
   const user = userEvent.setup();
   const saveVisualizationProviderRoute = vi.fn(async ({ route }) => ({ route }));

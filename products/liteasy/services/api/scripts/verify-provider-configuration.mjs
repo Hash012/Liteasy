@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createExternalRetrievalConnectors } from "../src/externalRetrievalConnectors.mjs";
+import { PostgresCloudModelUsageRepository } from "../src/cloudModelUsageRepository.mjs";
 import { ModelProxyService } from "../src/modelProxyService.mjs";
 import { createModelUpstreamProviders, probeMeteredModel } from "../src/modelUpstreamProviders.mjs";
 import { PostgresProviderCredentialRepository, retrievalCredentialRef } from "../src/providerCredentialRepository.mjs";
@@ -87,6 +88,29 @@ export async function verifyProviderConfiguration(pool) {
   });
   assert.equal((await model.generate({ prompt: "public fixture" }, { requestId: randomUUID(), subjectId: "test-user" })).answer, "new-chat");
   assert.deepEqual(requestKeys.splice(0), Array(2).fill("Bearer first-managed-key"));
+
+  const initiallyActive = (await credentials.list()).chatModels.find(({ id }) => id === candidate.id);
+  await assert.rejects(mutate("chat_delete", { id: initiallyActive.id, expectedRevision: initiallyActive.revision }), { code: "provider_model_in_use" });
+  await mutate("chat_create", { reference, origin, model: "delete-chat" });
+  const disposable = (await credentials.list()).chatModels.find(({ model }) => model === "delete-chat");
+  await mutate("chat_test", { id: disposable.id, expectedRevision: disposable.revision });
+  requestKeys.splice(0);
+  await mutate("chat_enable", { id: disposable.id, expectedRevision: disposable.revision + 1 });
+  const activeChat = (await credentials.list()).chatModels.find(({ id }) => id === disposable.id);
+  const meter = new PostgresCloudModelUsageRepository(pool, { meteringEnabled: true });
+  const activeRequest = randomUUID();
+  await meter.reserve({ requestId: activeRequest, subject: "delete-model-test", chatModelId: activeChat.id });
+  await mutate("chat_disable", { id: activeChat.id, expectedRevision: activeChat.revision });
+  const removeChat = { id: activeChat.id, expectedRevision: activeChat.revision + 1 };
+  await assert.rejects(mutate("chat_delete", removeChat), { code: "provider_model_in_use" });
+  await meter.finish(activeRequest);
+  const deleteEnvelope = metadata();
+  assert.deepEqual(await mutate("chat_delete", removeChat, deleteEnvelope), await mutate("chat_delete", removeChat, deleteEnvelope));
+  assert.equal((await credentials.list()).chatModels.some(({ id }) => id === activeChat.id), false);
+  assert.equal((await pool.query("SELECT chat_model_id FROM cloud_model_requests WHERE request_id = $1", [activeRequest])).rows[0].chat_model_id, activeChat.id);
+
+  const previousChat = (await credentials.list()).chatModels.find(({ id }) => id === candidate.id);
+  await mutate("chat_enable", { id: previousChat.id, expectedRevision: previousChat.revision });
 
   const repository = new PostgresVisualizationRepository(pool, { managedConnections: true });
   const providerCalls = [];
