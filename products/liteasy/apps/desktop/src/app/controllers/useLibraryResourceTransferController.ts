@@ -11,7 +11,7 @@ import {
 } from "../features/library/cloudLibraryStorageClient";
 import {
   addMetadataOnlyLibraryEntry,
-  createLocalLibraryPdfStream,
+  createLocalLibraryPdfFile,
   createLocalLibraryFolder,
   persistDroppedPdfFiles,
   persistPdfByteStream,
@@ -75,6 +75,7 @@ export function useLibraryResourceTransferController(input: Input) {
       if (endpointRef.current !== input.endpoint) throw new Error("账号或云服务已变化，请重新操作。");
     }
     let cancelled = false;
+    let pdfUploadRequested = false;
     async function guarded<T>(operation: () => T | Promise<T>): Promise<T> {
       assertCurrent();
       const result = await operation();
@@ -96,7 +97,13 @@ export function useLibraryResourceTransferController(input: Input) {
     if (target.area === "recommendation") {
       throw new Error("关联推荐不接受拖入内容。");
     }
-    const policyClient = createCloudLibraryStorageClient({ endpoint: input.endpoint, sessionBinding: binding });
+    const client = createCloudLibraryStorageClient({ endpoint: input.endpoint, sessionBinding: binding });
+    function uploadPdf(request: Parameters<typeof client.uploadDocument>[0]) {
+      return guarded(() => {
+        pdfUploadRequested = true;
+        return client.uploadDocument(request);
+      });
+    }
     const sourceOrganizationId = source.area === "organization"
       ? source.scope.scopeId
       : undefined;
@@ -107,7 +114,7 @@ export function useLibraryResourceTransferController(input: Input) {
       sourceOrganizationId && sourceOrganizationId === targetOrganizationId
     );
     if (sourceOrganizationId) {
-      const access = await guarded(() => policyClient.getOrganizationStoragePolicy(sourceOrganizationId));
+      const access = await guarded(() => client.getOrganizationStoragePolicy(sourceOrganizationId));
       if (sameOrganization) {
         if (!canManageOrganizationLibrary(access.role)) {
           throw new Error("当前组织角色不能移动组织文献库内容。");
@@ -117,7 +124,7 @@ export function useLibraryResourceTransferController(input: Input) {
       }
     }
     if (targetOrganizationId && !sameOrganization) {
-      const access = await guarded(() => policyClient.getOrganizationStoragePolicy(targetOrganizationId));
+      const access = await guarded(() => client.getOrganizationStoragePolicy(targetOrganizationId));
       if (!canUploadToOrganization(access)) {
         throw new Error("当前组织策略不允许向组织文献库新增内容。");
       }
@@ -158,20 +165,17 @@ export function useLibraryResourceTransferController(input: Input) {
         return;
       }
       assertCurrent();
-      const client = createCloudLibraryStorageClient({ endpoint: input.endpoint, sessionBinding: binding });
       const scope = requireCloudScope(target);
       if (pdf) {
-        await guarded(() => client.uploadDocumentStream({
-          createBody: async () => new Blob(
-            [pdf.bytes.slice().buffer],
-            { type: "application/pdf" }
-          ).stream(),
+        await uploadPdf({
+          file: new File([pdf.bytes.slice().buffer], sanitizeExternalPdfFileName(source.recommendation.title), {
+            type: "application/pdf"
+          }),
           expectedRevision: requireExpectedRevision(target),
-          fileName: sanitizeExternalPdfFileName(source.recommendation.title),
           folderId: target.folderId,
           onDuplicate: () => false,
           scope
-        }));
+        });
       } else {
         await guarded(() => client.createMetadataEntry({
           ...metadata,
@@ -187,7 +191,6 @@ export function useLibraryResourceTransferController(input: Input) {
 
     if ("folder" in source) {
       if (source.area === "local" && target.area === "local") return;
-      const client = createCloudLibraryStorageClient({ endpoint: input.endpoint, sessionBinding: binding });
       if (source.area !== "local" && target.area !== "local") {
         const targetScope = requireCloudScope(target);
         if (
@@ -312,14 +315,14 @@ export function useLibraryResourceTransferController(input: Input) {
             revision = result.revision;
             return;
           }
-          const result = await guarded(() => client.uploadDocumentStream({
-            createBody: async () => (await guarded(() => createLocalLibraryPdfStream(entrySource.entry.path!))).stream,
+          const file = await createLocalLibraryPdfFile(entrySource.entry.path, `${entrySource.entry.title}.pdf`, assertCurrent);
+          const result = await uploadPdf({
+            file,
             expectedRevision: revision,
-            fileName: `${entrySource.entry.title}.pdf`,
             folderId,
             onDuplicate: () => true,
             scope: targetScope
-          }));
+          });
           if (typeof result.revision === "number") revision = result.revision;
           return;
         }
@@ -357,7 +360,6 @@ export function useLibraryResourceTransferController(input: Input) {
 
     if (source.area === "local") {
       if (target.area === "local") return;
-      const client = createCloudLibraryStorageClient({ endpoint: input.endpoint, sessionBinding: binding });
       const scope = requireCloudScope(target);
       if (!source.entry.path) {
         await guarded(() => client.createMetadataEntry({
@@ -368,14 +370,14 @@ export function useLibraryResourceTransferController(input: Input) {
           title: source.entry.title
         }));
       } else {
-        await guarded(() => client.uploadDocumentStream({
-          createBody: async () => (await guarded(() => createLocalLibraryPdfStream(source.entry.path!))).stream,
+        const file = await createLocalLibraryPdfFile(source.entry.path, `${source.entry.title}.pdf`, assertCurrent);
+        await uploadPdf({
+          file,
           expectedRevision: requireExpectedRevision(target),
-          fileName: `${source.entry.title}.pdf`,
           folderId: target.folderId,
           onDuplicate: () => false,
           scope
-        }));
+        });
       }
       await guarded(() => input.refreshCloudTrees());
       return;
@@ -391,7 +393,6 @@ export function useLibraryResourceTransferController(input: Input) {
           title: cloudEntry.title
         }));
       } else {
-        const client = createCloudLibraryStorageClient({ endpoint: input.endpoint, sessionBinding: binding });
         const stream = await guarded(() => client.downloadDocumentStream(
           source.scope,
           cloudEntry.documentId,
@@ -407,7 +408,6 @@ export function useLibraryResourceTransferController(input: Input) {
       return;
     }
 
-    const client = createCloudLibraryStorageClient({ endpoint: input.endpoint, sessionBinding: binding });
     const targetScope = requireCloudScope(target);
     if (
       source.scope.scopeId === targetScope.scopeId &&
@@ -430,7 +430,11 @@ export function useLibraryResourceTransferController(input: Input) {
       input.onOperation?.({ ...operation, phase: cancelled ? "cancelled" : "completed" });
     } catch (error) {
       const status = (error as { status?: number })?.status;
-      input.onOperation?.({ ...operation, error, phase: error instanceof Error && error.message === "已取消资料转移。" ? "cancelled" : status && status >= 400 && status < 500 ? "failed" : "unknown" });
+      const phase = error instanceof Error && error.message === "已取消资料转移。" ? "cancelled" : status && status >= 400 && status < 500 ? "failed" : "unknown";
+      if (pdfUploadRequested && phase === "unknown") {
+        await guarded(input.refreshCloudTrees).catch(() => undefined);
+      }
+      input.onOperation?.({ ...operation, error, phase });
       throw error;
     }
   }, [input]);

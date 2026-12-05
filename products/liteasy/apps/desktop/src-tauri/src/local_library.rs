@@ -272,6 +272,10 @@ const TRASH_OPERATION_MARKER_FILE_NAME: &str = "operation.json";
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TrashOperationMarker {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restore_identity: Option<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    restore_artifact_identities: HashMap<String, String>,
     transaction_id: String,
     operation: String,
     base_revision: u64,
@@ -497,7 +501,7 @@ fn metadata_only_entry_id(doi: Option<&str>, external_url: Option<&str>, title: 
     format!("entry-{}", hash_text(&identity))
 }
 
-fn hash_file_contents(path: &Path) -> Result<String, String> {
+pub(crate) fn hash_file_contents(path: &Path) -> Result<String, String> {
     let mut file =
         fs::File::open(path).map_err(|error| format!("无法读取 PDF 以计算指纹：{error}"))?;
     let mut hasher = Sha256::new();
@@ -745,7 +749,7 @@ fn metadata_entries_directory(root: &Path) -> PathBuf {
     internal_directory(root).join(METADATA_ENTRIES_DIRECTORY_NAME)
 }
 
-fn import_staging_directory(root: &Path) -> PathBuf {
+pub(crate) fn import_staging_directory(root: &Path) -> PathBuf {
     internal_directory(root).join(IMPORT_STAGING_DIRECTORY_NAME)
 }
 
@@ -1445,33 +1449,8 @@ fn publish_atomic_file(temporary_path: &Path, path: &Path) -> std::io::Result<()
 
 #[cfg(windows)]
 fn publish_atomic_file(temporary_path: &Path, path: &Path) -> std::io::Result<()> {
-    // std::fs accepts long paths, but the raw Win32 call below needs verbatim
-    // paths too. Canonicalize the parent because the destination may be new;
-    // do not canonicalize/follow an existing destination file itself.
-    let temporary_path = fs::canonicalize(temporary_path)?;
-    let parent = path.parent().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "missing destination parent",
-        )
-    })?;
-    let name = path.file_name().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "missing destination filename",
-        )
-    })?;
-    let path = fs::canonicalize(parent)?.join(name);
-    let temporary_wide = temporary_path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let path_wide = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
+    let temporary_wide = wide_rename_path(temporary_path)?;
+    let path_wide = wide_rename_path(path)?;
     let result = unsafe {
         MoveFileExW(
             temporary_wide.as_ptr(),
@@ -1484,6 +1463,22 @@ fn publish_atomic_file(temporary_path: &Path, path: &Path) -> std::io::Result<()
     } else {
         Ok(())
     }
+}
+
+#[cfg(windows)]
+fn wide_rename_path(path: &Path) -> std::io::Result<Vec<u16>> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "missing file name",
+        ));
+    };
+    Ok(fs::canonicalize(parent)?
+        .join(name)
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect())
 }
 
 fn collect_library_paths(
@@ -2039,29 +2034,65 @@ pub(crate) fn unique_pdf_target(directory: &Path, requested_name: &str) -> Resul
             format!("{stem} ({sequence}).pdf")
         };
         let candidate = directory.join(&name);
-        if !directory_contains_name(directory, &name, cfg!(windows))? {
+        if !destination_exists(&candidate)? {
             return Ok(candidate);
         }
         sequence += 1;
     }
 }
 
-fn directory_contains_name(
+fn destination_exists(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("无法检查目标位置：{error}")),
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn rename_exclusive(source: &Path, target: &Path) -> std::io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE).map_err(Into::into)
+}
+
+#[cfg(windows)]
+pub(crate) fn rename_exclusive(source: &Path, target: &Path) -> std::io::Result<()> {
+    let source = wide_rename_path(source)?;
+    let target = wide_rename_path(target)?;
+    // SAFETY: Both paths are live NUL-terminated UTF-16 buffers.
+    if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn move_verified(source: &Path, target: &Path, identity: &str) -> Result<(), String> {
+    if crate::note_files::store::operations::identity(source)? != identity {
+        return Err(format!("文件已被替换，已保留现场：{}", source.display()));
+    }
+    rename_exclusive(source, target).map_err(|error| {
+        format!(
+            "无法移动 {} 到 {}：{error}",
+            source.display(),
+            target.display()
+        )
+    })
+}
+
+pub(crate) fn publish_library_pdf(
+    source: &Path,
     directory: &Path,
-    requested_name: &str,
-    case_insensitive: bool,
-) -> Result<bool, String> {
-    for entry in fs::read_dir(directory).map_err(|error| format!("无法读取目标目录：{error}"))?
-    {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let existing_name = entry.file_name().to_string_lossy().to_string();
-        if existing_name == requested_name
-            || (case_insensitive && existing_name.eq_ignore_ascii_case(requested_name))
-        {
-            return Ok(true);
+    name: &str,
+) -> Result<PathBuf, String> {
+    loop {
+        let target = unique_pdf_target(directory, name)?;
+        match rename_exclusive(source, &target) {
+            Ok(()) => return Ok(target),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("无法发布 PDF：{error}")),
         }
     }
-    Ok(false)
 }
 
 fn resolve_import_session(root: &Path, import_id: &str) -> Result<PathBuf, String> {
@@ -2173,6 +2204,11 @@ pub fn finish_local_library_pdf_import(
         .open(&payload)
         .and_then(|file| file.sync_all())
         .map_err(|error| format!("无法落盘 PDF 暂存文件：{error}"))?;
+    let state: State<'_, LocalLibraryWatchState> = app.state();
+    let guard = state
+        .index_transaction
+        .lock()
+        .map_err(|_| "本地文献库索引事务状态不可用。")?;
     let content_hash = hash_file_contents(&payload)?;
     let index = read_index(&root)?;
     let existing_document_ids = index
@@ -2197,6 +2233,7 @@ pub fn finish_local_library_pdf_import(
         if action == "cancel" {
             fs::remove_dir_all(&session).map_err(|error| format!("无法取消 PDF 导入：{error}"))?;
         }
+        drop(guard);
         return Ok(LocalLibraryImportResult {
             duplicates,
             snapshot: load_local_library_snapshot(app)?,
@@ -2218,10 +2255,10 @@ pub fn finish_local_library_pdf_import(
     if !directory.starts_with(&root) || directory.starts_with(internal_directory(&root)) {
         return Err("PDF 导入目标目录已越过本地文献库边界。".to_string());
     }
-    let target = unique_pdf_target(&directory, &manifest.name)?;
-    fs::rename(&payload, &target).map_err(|error| format!("无法发布导入的 PDF：{error}"))?;
+    let identity = crate::note_files::store::operations::identity(&payload)?;
+    let target = publish_library_pdf(&payload, &directory, &manifest.name)?;
     if let Err(error) = sync_parent_directory(&target) {
-        let rollback = fs::rename(&target, &payload);
+        let rollback = move_verified(&target, &payload, &identity);
         return Err(match rollback {
             Ok(()) => format!("PDF 发布未能落盘，已回滚：{error}"),
             Err(rollback_error) => {
@@ -2231,6 +2268,7 @@ pub fn finish_local_library_pdf_import(
     }
     let _ = fs::remove_dir_all(&session);
     let _ = register_local_operation(&app, std::slice::from_ref(&target));
+    drop(guard);
     Ok(LocalLibraryImportResult {
         duplicates,
         snapshot: load_local_library_snapshot(app)?,
@@ -2354,6 +2392,126 @@ pub async fn local_library_pdf_info(
     Ok(LocalLibraryPdfInfo { byte_length })
 }
 
+struct PdfUploadRead {
+    file: fs::File,
+    path: PathBuf,
+    identity: String,
+    modified: SystemTime,
+    length: u64,
+    offset: u64,
+    epoch: u64,
+    last_read: std::time::Instant,
+}
+
+#[derive(Default)]
+pub struct PdfUploadReads(Mutex<HashMap<String, PdfUploadRead>>);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfUploadReadTicket {
+    id: String,
+    byte_length: u64,
+}
+
+#[tauri::command]
+pub async fn begin_library_pdf_upload_read(
+    app: AppHandle,
+    source_path: String,
+) -> Result<PdfUploadReadTicket, String> {
+    let epoch = crate::desktop_identity::authorization_epoch()?;
+    crate::webdav::ensure_webdav_file(app.clone(), source_path.clone()).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = library_root(&app)?;
+        let (path, length) = resolve_readable_library_pdf(&root, &source_path)?;
+        let file = fs::File::open(&path).map_err(|e| e.to_string())?;
+        let identity = crate::note_files::store::operations::opened_file_identity(&file)?;
+        let metadata = file.metadata().map_err(|e| e.to_string())?;
+        let modified = metadata.modified().map_err(|e| e.to_string())?;
+        let reader = PdfUploadRead {
+            file,
+            path,
+            identity,
+            modified,
+            length,
+            offset: 0,
+            epoch,
+            last_read: std::time::Instant::now(),
+        };
+        reader.check()?;
+        let id = ring::rand::generate::<[u8; 24]>(&ring::rand::SystemRandom::new())
+            .map_err(|_| "无法建立 PDF 读取会话。")?
+            .expose()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let state = app.state::<PdfUploadReads>();
+        let mut readers = state.0.lock().map_err(|e| e.to_string())?;
+        readers.retain(|_, value| {
+            value.epoch == epoch && value.last_read.elapsed() < Duration::from_secs(300)
+        });
+        if readers.len() >= 8 {
+            return Err("正在读取的 PDF 过多，请稍后重试。".into());
+        }
+        readers.insert(id.clone(), reader);
+        Ok(PdfUploadReadTicket {
+            id,
+            byte_length: length,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+impl PdfUploadRead {
+    fn check(&self) -> Result<(), String> {
+        let metadata = self.file.metadata().map_err(|e| e.to_string())?;
+        if self.epoch != crate::desktop_identity::authorization_epoch()?
+            || metadata.len() != self.length
+            || metadata.modified().ok() != Some(self.modified)
+            || crate::note_files::store::operations::identity(&self.path)? != self.identity
+        {
+            return Err("PDF 或账号在读取期间发生变化，请重新上传。".into());
+        }
+        Ok(())
+    }
+
+    fn next_chunk(&mut self) -> Result<Vec<u8>, String> {
+        self.check()?;
+        let limit = (self.length - self.offset).min(PDF_READ_CHUNK_BYTES as u64);
+        let mut bytes = vec![0; limit as usize];
+        self.file
+            .read_exact(&mut bytes)
+            .map_err(|e| format!("PDF 读取中断：{e}"))?;
+        self.check()?;
+        self.offset += limit;
+        self.last_read = std::time::Instant::now();
+        Ok(bytes)
+    }
+}
+
+#[tauri::command]
+pub fn read_library_pdf_upload_chunk(
+    state: State<'_, PdfUploadReads>,
+    id: String,
+) -> Result<tauri::ipc::Response, String> {
+    let mut readers = state.0.lock().map_err(|e| e.to_string())?;
+    let mut reader = readers
+        .remove(&id)
+        .ok_or("PDF 读取会话已结束，请重新上传。")?;
+    let bytes = reader.next_chunk()?;
+    if reader.offset < reader.length {
+        readers.insert(id, reader);
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub fn close_library_pdf_upload_read(state: State<'_, PdfUploadReads>, id: String) {
+    if let Ok(mut readers) = state.0.lock() {
+        readers.remove(&id);
+    }
+}
+
 #[tauri::command]
 pub fn read_local_library_pdf_chunk(
     app: AppHandle,
@@ -2393,7 +2551,7 @@ fn resolve_target_resource(root: &Path, requested_path: &str) -> Result<PathBuf,
         return Err("目标目录必须位于本地文献库中。".to_string());
     }
     let target = parent.join(file_name);
-    if directory_contains_name(&parent, &file_name.to_string_lossy(), cfg!(windows))? {
+    if destination_exists(&target)? {
         return Err("目标位置已经存在同名资源。".to_string());
     }
     Ok(target)
@@ -2406,43 +2564,48 @@ pub fn move_local_library_resource(
     target_path: String,
 ) -> Result<(), String> {
     let root = library_root(&app)?;
-    let source = resolve_existing_resource(&root, &source_path)?;
-    let target = resolve_target_resource(&root, &target_path)?;
-    if source.is_dir() && target.starts_with(&source) {
-        return Err("不能把目录移动到自身或其子目录中。".to_string());
-    }
-
-    let source_relative = relative_path(&root, &source)?;
-    let target_relative = relative_path(&root, &target)?;
-    fs::rename(&source, &target).map_err(|error| format!("移动磁盘资源失败：{error}"))?;
-
-    let update_result = (|| -> Result<(), String> {
-        let mut index = read_index(&root)?;
-        for entry in &mut index.entries {
-            if entry.relative_path == source_relative {
-                entry.relative_path = target_relative.clone();
-            } else if let Some(suffix) = entry
-                .relative_path
-                .strip_prefix(&format!("{source_relative}/"))
-            {
-                entry.relative_path = format!("{target_relative}/{suffix}");
-            }
+    with_local_library_index_transaction(&app, || {
+        let source = resolve_existing_resource(&root, &source_path)?;
+        let target = resolve_target_resource(&root, &target_path)?;
+        if source.is_dir() && target.starts_with(&source) {
+            return Err("不能把目录移动到自身或其子目录中。".to_string());
         }
-        index.revision = index.revision.saturating_add(1).max(1);
-        write_index(&root, &index)
-    })();
 
-    if let Err(error) = update_result {
-        let rollback = fs::rename(&target, &source);
-        return Err(match rollback {
-            Ok(_) => format!("索引更新失败，磁盘移动已回滚：{error}"),
-            Err(rollback_error) => {
-                format!("索引更新失败，且磁盘移动无法自动回滚：{error}；回滚错误：{rollback_error}")
+        let source_relative = relative_path(&root, &source)?;
+        let target_relative = relative_path(&root, &target)?;
+        let identity = crate::note_files::store::operations::identity(&source)?;
+        move_verified(&source, &target, &identity)?;
+
+        let update_result = (|| -> Result<(), String> {
+            let mut index = read_index(&root)?;
+            for entry in &mut index.entries {
+                if entry.relative_path == source_relative {
+                    entry.relative_path = target_relative.clone();
+                } else if let Some(suffix) = entry
+                    .relative_path
+                    .strip_prefix(&format!("{source_relative}/"))
+                {
+                    entry.relative_path = format!("{target_relative}/{suffix}");
+                }
             }
-        });
-    }
-    let _ = register_local_operation(&app, &[source, target]);
-    Ok(())
+            index.revision = index.revision.saturating_add(1).max(1);
+            write_index(&root, &index)
+        })();
+
+        if let Err(error) = update_result {
+            let rollback = move_verified(&target, &source, &identity);
+            return Err(match rollback {
+                Ok(_) => format!("索引更新失败，磁盘移动已回滚：{error}"),
+                Err(rollback_error) => {
+                    format!(
+                        "索引更新失败，且磁盘移动无法自动回滚：{error}；回滚错误：{rollback_error}"
+                    )
+                }
+            });
+        }
+        let _ = register_local_operation(&app, &[source, target]);
+        Ok(())
+    })
 }
 
 fn validate_folder_name(name: &str) -> Result<String, String> {
@@ -2486,23 +2649,26 @@ pub fn create_local_library_folder(
         }
         None => root.clone(),
     };
-    if directory_contains_name(&parent, &name, cfg!(windows))? {
-        return Err("当前目录已存在同名资源。".to_string());
-    }
-    let mut index = read_index(&root)?;
-    let target = parent.join(&name);
-    fs::create_dir(&target).map_err(|error| format!("无法创建文件夹：{error}"))?;
-    index.revision = index.revision.saturating_add(1).max(1);
-    if let Err(error) = write_index(&root, &index) {
-        let rollback = fs::remove_dir(&target);
-        return Err(match rollback {
-            Ok(()) => format!("索引更新失败，新建目录已回滚：{error}"),
-            Err(rollback_error) => {
-                format!("索引更新失败且新建目录无法自动回滚：{error}；回滚错误：{rollback_error}")
-            }
-        });
-    }
-    let _ = register_local_operation(&app, &[target]);
+    with_local_library_index_transaction(&app, || {
+        let target = parent.join(&name);
+        if destination_exists(&target)? {
+            return Err("当前目录已存在同名资源。".to_string());
+        }
+        let mut index = read_index(&root)?;
+        fs::create_dir(&target).map_err(|error| format!("无法创建文件夹：{error}"))?;
+        index.revision = index.revision.saturating_add(1).max(1);
+        if let Err(error) = write_index(&root, &index) {
+            let rollback = fs::remove_dir(&target);
+            return Err(match rollback {
+                Ok(()) => format!("索引更新失败，新建目录已回滚：{error}"),
+                Err(rollback_error) => format!(
+                    "索引更新失败且新建目录无法自动回滚：{error}；回滚错误：{rollback_error}"
+                ),
+            });
+        }
+        let _ = register_local_operation(&app, &[target]);
+        Ok(())
+    })?;
     load_local_library_snapshot(app)
 }
 
@@ -2512,19 +2678,21 @@ pub fn ensure_local_library_relative_folder(
     relative_path: String,
 ) -> Result<String, String> {
     let root = library_root(&app)?;
-    let mut index = read_index(&root)?;
-    let (current, created) = ensure_relative_folder(&root, Path::new(relative_path.trim()))?;
-    if !created.is_empty() {
-        index.revision = index.revision.saturating_add(1).max(1);
-        if let Err(error) = write_index(&root, &index) {
-            for directory in created.iter().rev() {
-                let _ = fs::remove_dir(directory);
+    with_local_library_index_transaction(&app, || {
+        let mut index = read_index(&root)?;
+        let (current, created) = ensure_relative_folder(&root, Path::new(relative_path.trim()))?;
+        if !created.is_empty() {
+            index.revision = index.revision.saturating_add(1).max(1);
+            if let Err(error) = write_index(&root, &index) {
+                for directory in created.iter().rev() {
+                    let _ = fs::remove_dir(directory);
+                }
+                return Err(format!("索引更新失败，新建目录层级已回滚：{error}"));
             }
-            return Err(format!("索引更新失败，新建目录层级已回滚：{error}"));
+            let _ = register_local_operation(&app, std::slice::from_ref(&current));
         }
-        let _ = register_local_operation(&app, std::slice::from_ref(&current));
-    }
-    Ok(current.to_string_lossy().to_string())
+        Ok(current.to_string_lossy().to_string())
+    })
 }
 
 fn ensure_relative_folder(
@@ -2696,7 +2864,8 @@ pub fn trash_local_library_resource(
     source_path: String,
 ) -> Result<LocalLibrarySnapshot, String> {
     let root = library_root(&app)?;
-    let source = trash_resource_at_root(&root, &source_path)?;
+    let source =
+        with_local_library_index_transaction(&app, || trash_resource_at_root(&root, &source_path))?;
     let _ = register_local_operation(&app, &[source]);
     with_local_library_index_transaction(&app, || scan_local_library_root(&root))
 }
@@ -2758,6 +2927,8 @@ fn trash_resource_at_root(root: &Path, source_path: &str) -> Result<PathBuf, Str
         base_revision: index.revision,
         target_revision: index.revision.saturating_add(1).max(1),
         trash_ids: vec![trash_id],
+        restore_artifact_identities: Default::default(),
+        restore_identity: None,
         restore_target_relative: None,
         payload_relative_path: Some("payload".to_string()),
         artifact_names,
@@ -2853,6 +3024,8 @@ fn trash_metadata_entry_at_root(root: &Path, document_id: &str) -> Result<String
         base_revision: index.revision,
         target_revision: index.revision.saturating_add(1).max(1),
         trash_ids: vec![trash_id.clone()],
+        restore_artifact_identities: Default::default(),
+        restore_identity: None,
         restore_target_relative: None,
         payload_relative_path: None,
         artifact_names: Vec::new(),
@@ -2889,19 +3062,8 @@ fn trash_metadata_entry_at_root(root: &Path, document_id: &str) -> Result<String
 }
 
 fn unique_restore_target(requested: &Path) -> Result<PathBuf, String> {
-    unique_restore_target_with_case_rule(requested, cfg!(windows))
-}
-
-fn unique_restore_target_with_case_rule(
-    requested: &Path,
-    case_insensitive: bool,
-) -> Result<PathBuf, String> {
     let parent = requested.parent().unwrap_or_else(|| Path::new(""));
-    let requested_name = requested
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("恢复的资源");
-    if !directory_contains_name(parent, requested_name, case_insensitive)? {
+    if !destination_exists(requested)? {
         return Ok(requested.to_path_buf());
     }
     let stem = requested
@@ -2915,11 +3077,11 @@ fn unique_restore_target_with_case_rule(
             None => format!("{stem} ({sequence})"),
         };
         let candidate = parent.join(&name);
-        if !directory_contains_name(parent, &name, case_insensitive)? {
+        if !destination_exists(&candidate)? {
             return Ok(candidate);
         }
     }
-    Ok(parent.join(format!("{stem} ({})", unix_timestamp())))
+    Err("同名恢复文件过多，请整理目标目录后再试。".into())
 }
 
 fn trash_id_is_valid(trash_id: &str) -> bool {
@@ -3319,7 +3481,24 @@ fn rollback_recovered_restore(
         let artifact = artifacts_directory(root).join(&relative);
         let staged = transaction.join("artifacts").join(&relative);
         match (artifact.exists(), staged.exists()) {
-            (true, false) => artifact_rollbacks.push((artifact, staged)),
+            (true, false) => {
+                let identity = marker
+                    .restore_artifact_identities
+                    .get(name)
+                    .ok_or_else(|| {
+                        format!(
+                            "旧恢复事务无法确认伴生文件身份，已保留现场：{}",
+                            transaction.display()
+                        )
+                    })?;
+                if crate::note_files::store::operations::identity(&artifact)? != *identity {
+                    return Err(format!(
+                        "伴生文件已被替换，已保留现场：{}",
+                        artifact.display()
+                    ));
+                }
+                artifact_rollbacks.push((artifact, staged, identity));
+            }
             (false, true) => {}
             (true, true) => {
                 return Err(
@@ -3359,20 +3538,25 @@ fn rollback_recovered_restore(
         if let Some(parent) = payload.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        fs::rename(&target, &payload)
-            .map_err(|error| format!("无法回滚未提交的回收站恢复正文：{error}"))?;
+        let identity = marker.restore_identity.as_deref().ok_or_else(|| {
+            format!(
+                "旧恢复事务无法确认文件身份，已保留现场：{}",
+                transaction.display()
+            )
+        })?;
+        move_verified(&target, &payload, identity)?;
     }
-    for (artifact, staged) in artifact_rollbacks {
+    for (artifact, staged, identity) in artifact_rollbacks {
         fs::create_dir_all(transaction.join("artifacts")).map_err(|error| error.to_string())?;
-        fs::rename(&artifact, &staged)
-            .map_err(|error| format!("无法回滚未提交的回收站恢复伴生数据：{error}"))?;
+        move_verified(&artifact, &staged, identity)?;
     }
     for path in metadata_rollbacks {
         fs::remove_file(path).map_err(|error| format!("无法回滚未提交的仅元数据恢复：{error}"))?;
     }
-    let _ = fs::remove_file(transaction.join(TRASH_OPERATION_MARKER_FILE_NAME));
-    fs::rename(transaction, destination)
-        .map_err(|error| format!("无法放回未提交的回收站恢复事务：{error}"))
+    rename_exclusive(transaction, &destination)
+        .map_err(|error| format!("无法放回未提交的回收站恢复事务：{error}"))?;
+    let _ = fs::remove_file(destination.join(TRASH_OPERATION_MARKER_FILE_NAME));
+    Ok(())
 }
 
 fn recover_trash_operations(root: &Path) -> Result<(), String> {
@@ -3494,14 +3678,19 @@ fn stage_trash_operation(
     ));
     fs::create_dir_all(trash_operation_directory(root))
         .map_err(|error| format!("无法创建回收站事务目录：{error}"))?;
-    fs::rename(trash_item, &transaction).map_err(|error| format!("无法暂存回收站条目：{error}"))?;
+    rename_exclusive(trash_item, &transaction)
+        .map_err(|error| format!("无法暂存回收站条目：{error}"))?;
     Ok(transaction)
 }
 
 fn rollback_trash_operation(staged: &Path, trash_item: &Path) {
-    let _ = fs::remove_file(staged.join(TRASH_OPERATION_MARKER_FILE_NAME));
-    if let Err(error) = fs::rename(staged, trash_item) {
-        eprintln!("Unable to roll back local trash transaction: {error}");
+    if let Err(error) = rename_exclusive(staged, trash_item) {
+        eprintln!(
+            "Unable to roll back local trash transaction {}: {error}",
+            staged.display()
+        );
+    } else {
+        let _ = fs::remove_file(trash_item.join(TRASH_OPERATION_MARKER_FILE_NAME));
     }
 }
 
@@ -3517,7 +3706,8 @@ pub fn restore_local_library_trash_item(
     trash_id: String,
 ) -> Result<LocalLibrarySnapshot, String> {
     let root = library_root(&app)?;
-    let restored = restore_trash_at_root(&root, &trash_id)?;
+    let restored =
+        with_local_library_index_transaction(&app, || restore_trash_at_root(&root, &trash_id))?;
     if let Some(target) = restored {
         let _ = register_local_operation(&app, &[target]);
     }
@@ -3551,6 +3741,8 @@ fn restore_trash_at_root(root: &Path, trash_id: &str) -> Result<Option<PathBuf>,
             base_revision,
             target_revision: base_revision.saturating_add(1).max(1),
             trash_ids: vec![trash_id.to_string()],
+            restore_artifact_identities: Default::default(),
+            restore_identity: None,
             restore_target_relative: None,
             payload_relative_path: None,
             artifact_names: Vec::new(),
@@ -3604,13 +3796,13 @@ fn restore_trash_at_root(root: &Path, trash_id: &str) -> Result<Option<PathBuf>,
     let parent_relative = requested_relative.parent().unwrap_or_else(|| Path::new(""));
     let (parent, _) = ensure_relative_folder(root, parent_relative)?;
     let requested = parent.join(file_name);
-    let target = unique_restore_target(&requested)?;
     let payload_name = manifest
         .payload_relative_path
         .as_deref()
         .unwrap_or("payload");
     let payload_relative = manifest_relative_path(payload_name)?;
-    let restored_relative = relative_path(&root, &target)?;
+    let identity =
+        crate::note_files::store::operations::identity(&trash_item.join(&payload_relative))?;
     let artifact_names = manifest
         .artifact_references
         .iter()
@@ -3627,23 +3819,32 @@ fn restore_trash_at_root(root: &Path, trash_id: &str) -> Result<Option<PathBuf>,
         }
     }
 
+    let mut restore_artifact_identities = HashMap::new();
+    for name in &artifact_names {
+        let source = trash_item.join("artifacts").join(name);
+        if destination_exists(&source)? {
+            let identity = crate::note_files::store::operations::identity(&source)?;
+            restore_artifact_identities.insert(name.to_string_lossy().into_owned(), identity);
+        }
+    }
     let staged = stage_trash_operation(root, &trash_item, "restore")?;
     let transaction_id = staged
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .ok_or_else(|| "回收站事务路径无效。".to_string())?;
-    let marker = TrashOperationMarker {
+    let mut recorded_artifacts: Vec<_> = restore_artifact_identities.keys().cloned().collect();
+    recorded_artifacts.sort();
+    let mut marker = TrashOperationMarker {
         transaction_id: transaction_id.clone(),
         operation: "restore".to_string(),
         base_revision: index.revision,
         target_revision: index.revision.saturating_add(1).max(1),
         trash_ids: vec![trash_id.to_string()],
-        restore_target_relative: Some(restored_relative.clone()),
+        restore_target_relative: None,
+        restore_identity: Some(identity.clone()),
+        restore_artifact_identities,
         payload_relative_path: Some(payload_relative.to_string_lossy().replace('\\', "/")),
-        artifact_names: artifact_names
-            .iter()
-            .map(|name| name.to_string_lossy().to_string())
-            .collect(),
+        artifact_names: recorded_artifacts,
         restored_document_ids: manifest
             .index_entries
             .iter()
@@ -3653,31 +3854,67 @@ fn restore_trash_at_root(root: &Path, trash_id: &str) -> Result<Option<PathBuf>,
         affected_document_ids: Vec::new(),
         affected_metadata_ids: Vec::new(),
     };
-    if let Err(error) = write_trash_operation_marker(&staged, &marker) {
-        rollback_trash_operation(&staged, &trash_item);
-        return Err(error);
-    }
     let payload = staged.join(payload_relative);
-    if let Err(error) = fs::rename(&payload, &target) {
-        rollback_trash_operation(&staged, &trash_item);
-        return Err(format!("无法恢复资源：{error}"));
-    }
+    let published = (|| -> Result<_, String> {
+        loop {
+            let target = unique_restore_target(&requested)?;
+            let relative = relative_path(root, &target)?;
+            marker.restore_target_relative = Some(relative.clone());
+            write_trash_operation_marker(&staged, &marker)?;
+            if crate::note_files::store::operations::identity(&payload)? != identity {
+                return Err("回收站正文在恢复期间发生变化。".into());
+            }
+            match rename_exclusive(&payload, &target) {
+                Ok(()) => return Ok((target, relative)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(format!("无法恢复资源：{error}")),
+            }
+        }
+    })();
+    let (target, restored_relative) = match published {
+        Ok(result) => result,
+        Err(error) => {
+            rollback_trash_operation(&staged, &trash_item);
+            return Err(error);
+        }
+    };
+    let rollback = |artifacts: &[(PathBuf, PathBuf, String)], error: String| {
+        let result = (|| {
+            move_verified(&target, &payload, &identity)?;
+            for (source, restored, identity) in artifacts.iter().rev() {
+                move_verified(restored, source, identity)?;
+            }
+            Ok::<_, String>(())
+        })();
+        match result {
+            Ok(()) => {
+                rollback_trash_operation(&staged, &trash_item);
+                error
+            }
+            Err(failure) => format!("{error}；已保留恢复事务 {}：{failure}", staged.display()),
+        }
+    };
     let mut restored_artifacts = Vec::new();
     for name in artifact_names {
         let source = staged.join("artifacts").join(&name);
         if !source.exists() {
             continue;
         }
-        let artifact_target = artifacts_directory(&root).join(name);
-        if let Err(error) = fs::rename(&source, &artifact_target) {
-            let _ = fs::rename(&target, &payload);
-            for (restored_source, restored_target) in restored_artifacts.iter().rev() {
-                let _ = fs::rename(restored_target, restored_source);
+        let artifact_target = artifacts_directory(&root).join(&name);
+        let result = marker
+            .restore_artifact_identities
+            .get(name.to_string_lossy().as_ref())
+            .ok_or_else(|| "回收站伴生文件在恢复期间发生变化。".to_string())
+            .and_then(|artifact_identity| {
+                move_verified(&source, &artifact_target, artifact_identity)?;
+                Ok(artifact_identity.clone())
+            });
+        match result {
+            Ok(artifact_identity) => {
+                restored_artifacts.push((source, artifact_target, artifact_identity))
             }
-            rollback_trash_operation(&staged, &trash_item);
-            return Err(format!("无法恢复文献伴生数据：{error}"));
+            Err(error) => return Err(rollback(&restored_artifacts, error)),
         }
-        restored_artifacts.push((source, artifact_target));
     }
     for mut entry in manifest.index_entries {
         if entry.relative_path == manifest.original_relative_path {
@@ -3694,12 +3931,10 @@ fn restore_trash_at_root(root: &Path, trash_id: &str) -> Result<Option<PathBuf>,
     record_committed_trash_operation(&mut index, &transaction_id);
     index.revision = index.revision.saturating_add(1).max(1);
     if let Err(error) = write_index(&root, &index) {
-        for (source, artifact_target) in restored_artifacts.iter().rev() {
-            let _ = fs::rename(artifact_target, source);
-        }
-        let _ = fs::rename(&target, &payload);
-        rollback_trash_operation(&staged, &trash_item);
-        return Err(format!("恢复后索引更新失败，资源已尝试放回回收站：{error}"));
+        return Err(rollback(
+            &restored_artifacts,
+            format!("恢复后索引更新失败：{error}"),
+        ));
     }
     cleanup_committed_trash_operation(&staged);
     Ok(Some(target))
@@ -3743,6 +3978,8 @@ where
         base_revision: index.revision,
         target_revision: index.revision.saturating_add(1).max(1),
         trash_ids,
+        restore_artifact_identities: Default::default(),
+        restore_identity: None,
         restore_target_relative: None,
         payload_relative_path: None,
         artifact_names: Vec::new(),
@@ -3801,28 +4038,32 @@ pub fn purge_local_library_trash_item(
     trash_id: String,
 ) -> Result<LocalLibrarySnapshot, String> {
     let root = library_root(&app)?;
-    let trash_item = resolve_trash_item(&root, &trash_id)?;
-    purge_trash_items_at_root(&root, vec![trash_item])?;
+    with_local_library_index_transaction(&app, || {
+        let trash_item = resolve_trash_item(&root, &trash_id)?;
+        purge_trash_items_at_root(&root, vec![trash_item])
+    })?;
     load_local_library_snapshot(app)
 }
 
 #[tauri::command]
 pub fn empty_local_library_trash(app: AppHandle) -> Result<LocalLibrarySnapshot, String> {
     let root = library_root(&app)?;
-    let trash = trash_directory(&root);
-    let mut trash_items = Vec::new();
-    for entry in fs::read_dir(&trash).map_err(|error| format!("无法读取本地回收站：{error}"))?
-    {
-        let entry = entry.map_err(|error| error.to_string())?;
-        if entry
-            .file_type()
-            .map_err(|error| error.to_string())?
-            .is_dir()
+    with_local_library_index_transaction(&app, || {
+        let trash = trash_directory(&root);
+        let mut trash_items = Vec::new();
+        for entry in fs::read_dir(&trash).map_err(|error| format!("无法读取本地回收站：{error}"))?
         {
-            trash_items.push(entry.path());
+            let entry = entry.map_err(|error| error.to_string())?;
+            if entry
+                .file_type()
+                .map_err(|error| error.to_string())?
+                .is_dir()
+            {
+                trash_items.push(entry.path());
+            }
         }
-    }
-    purge_trash_items_at_root(&root, trash_items)?;
+        purge_trash_items_at_root(&root, trash_items)
+    })?;
     load_local_library_snapshot(app)
 }
 
@@ -4089,7 +4330,7 @@ pub fn start_local_library_watcher(app: AppHandle) {
 mod tests {
     use super::{
         add_metadata_only_entry_at_root, append_pdf_import_chunk, artifacts_directory,
-        directory_contains_name, echo_paths_overlap, ensure_library_marker, ensure_relative_folder,
+        destination_exists, echo_paths_overlap, ensure_library_marker, ensure_relative_folder,
         export_library_backup_at_root, import_staging_directory, index_path,
         legacy_account_namespace, metadata_entries_directory, metadata_entry_path,
         metadata_only_entry_id, migrate_legacy_layout, non_empty, paper_artifact_directory_name,
@@ -4099,7 +4340,7 @@ mod tests {
         resolve_import_directory, restore_legacy_library_marker, restore_trash_at_root,
         scan_local_library_paths, scan_local_library_root, stage_trash_operation, trash_directory,
         trash_metadata_entry_at_root, trash_operation_directory, trash_resource_at_root,
-        trash_transaction_directory, unique_restore_target_with_case_rule, verified_tree_manifest,
+        trash_transaction_directory, unique_restore_target, verified_tree_manifest,
         write_bytes_atomically_with_publisher, write_index, write_metadata_entry,
         write_trash_manifest, write_trash_operation_marker, LocalLibraryIndex,
         LocalLibraryWatchBatch, LocalLibraryWatchSignal, LocalLibraryWatchState,
@@ -4837,13 +5078,34 @@ mod tests {
     }
 
     #[test]
-    fn applies_windows_case_insensitive_name_conflicts() {
+    fn checks_destination_volume_rules_and_never_overwrites() {
         let root = temporary_directory("case-insensitive-conflict");
-        fs::write(root.join("Paper.PDF"), b"%PDF-1.7\nbody").unwrap();
-        assert!(directory_contains_name(&root, "paper.pdf", true).unwrap());
-        assert!(!directory_contains_name(&root, "paper.pdf", false).unwrap());
-        let restored = unique_restore_target_with_case_rule(&root.join("paper.pdf"), true).unwrap();
-        assert_eq!(restored.file_name().unwrap(), "paper (2).pdf");
+        fs::write(root.join("Paper.pdf"), b"%PDF-1.7\noriginal").unwrap();
+        let source = root.join("incoming.part");
+        fs::write(&source, b"%PDF-1.7\nincoming").unwrap();
+        let different_case = root.join("paper.pdf");
+        let existing_alias = fs::symlink_metadata(&different_case).is_ok();
+        assert_eq!(destination_exists(&different_case).unwrap(), existing_alias);
+        let restored = unique_restore_target(&different_case).unwrap();
+        assert_eq!(
+            restored.file_name().unwrap(),
+            if existing_alias {
+                "paper (2).pdf"
+            } else {
+                "paper.pdf"
+            }
+        );
+        assert_eq!(
+            super::rename_exclusive(&source, &root.join("Paper.pdf"))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&source).unwrap(), b"%PDF-1.7\nincoming");
+        assert_eq!(
+            fs::read(root.join("Paper.pdf")).unwrap(),
+            b"%PDF-1.7\noriginal"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -5060,6 +5322,8 @@ mod tests {
             base_revision: index.revision,
             target_revision: index.revision + 1,
             trash_ids: vec![trash_id.to_string()],
+            restore_artifact_identities: Default::default(),
+            restore_identity: None,
             restore_target_relative: None,
             payload_relative_path: Some("payload".to_string()),
             artifact_names: vec![artifact_name.clone()],
@@ -5243,6 +5507,8 @@ mod tests {
             base_revision: index.revision,
             target_revision: index.revision + 1,
             trash_ids: vec!["trash_metadata_interrupted".to_string()],
+            restore_artifact_identities: Default::default(),
+            restore_identity: None,
             restore_target_relative: None,
             payload_relative_path: None,
             artifact_names: Vec::new(),
@@ -5288,6 +5554,8 @@ mod tests {
                 base_revision: index.revision,
                 target_revision: index.revision + 1,
                 trash_ids: vec![trash_id.to_string()],
+                restore_artifact_identities: Default::default(),
+                restore_identity: None,
                 restore_target_relative: None,
                 payload_relative_path: None,
                 artifact_names: Vec::new(),
@@ -5326,6 +5594,8 @@ mod tests {
                 base_revision: index.revision,
                 target_revision: index.revision + 1,
                 trash_ids: trash_ids.iter().map(|value| value.to_string()).collect(),
+                restore_artifact_identities: Default::default(),
+                restore_identity: None,
                 restore_target_relative: None,
                 payload_relative_path: None,
                 artifact_names: Vec::new(),
@@ -5389,6 +5659,11 @@ mod tests {
                 base_revision: index.revision,
                 target_revision: index.revision + 1,
                 trash_ids: vec![manifest.trash_id.clone()],
+                restore_artifact_identities: Default::default(),
+                restore_identity: Some(
+                    crate::note_files::store::operations::identity(&transaction.join("payload"))
+                        .unwrap(),
+                ),
                 restore_target_relative: Some("paper.pdf".to_string()),
                 payload_relative_path: Some("payload".to_string()),
                 artifact_names: Vec::new(),
@@ -5443,6 +5718,11 @@ mod tests {
                 base_revision: index.revision,
                 target_revision: index.revision + 1,
                 trash_ids: vec![manifest.trash_id.clone()],
+                restore_artifact_identities: Default::default(),
+                restore_identity: Some(
+                    crate::note_files::store::operations::identity(&transaction.join("payload"))
+                        .unwrap(),
+                ),
                 restore_target_relative: Some("paper.pdf".to_string()),
                 payload_relative_path: Some("payload".to_string()),
                 artifact_names: Vec::new(),

@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { useWindowControls } from "../app/controllers/useWindowControls";
 
@@ -12,12 +12,14 @@ vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => host.native }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => host }));
 beforeEach(() => {
   vi.clearAllMocks(); host.native = true; host.maximized = false;
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
   progress.flush.mockResolvedValue(undefined);
   host.isMaximized.mockImplementation(async () => host.maximized);
   host.onResized.mockImplementation(async (callback: () => void) => { host.resized = callback; return host.unlisten; });
   host.onCloseRequested.mockImplementation(async (callback: typeof host.closeRequested) => { host.closeRequested = callback; return host.unlistenClose; });
   host.toggleMaximize.mockImplementation(async () => { host.maximized = !host.maximized; });
 });
+afterEach(() => vi.restoreAllMocks());
 
 test("custom window controls use native commands and follow external resize state", async () => {
   const { result, unmount } = renderHook(useWindowControls);
@@ -61,7 +63,7 @@ test("native close and title-bar close wait for reading progress and can retry a
 test("browser preview does not send native IPC and rejected actions remain recoverable", async () => {
   host.native = false;
   const browser = renderHook(useWindowControls);
-  expect(browser.result.current.available).toBe(false);
+  expect(browser.result.current.customTitleBar).toBe(false);
   act(() => browser.result.current.close());
   expect(host.close).not.toHaveBeenCalled(); expect(host.onResized).not.toHaveBeenCalled();
   browser.unmount(); host.native = true;
@@ -71,6 +73,23 @@ test("browser preview does not send native IPC and rejected actions remain recov
   await waitFor(() => expect(native.result.current.error).toContain("未完成"));
   act(() => native.result.current.minimize());
   await waitFor(() => expect(native.result.current.error).toBe(""));
+});
+
+test("macOS uses native window controls and still saves reading progress on close", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const { result } = renderHook(useWindowControls);
+  await waitFor(() => expect(host.onCloseRequested).toHaveBeenCalledOnce());
+  expect(result.current.customTitleBar).toBe(false);
+  expect(host.onResized).not.toHaveBeenCalled();
+  const event = { preventDefault: vi.fn() };
+  progress.flush.mockRejectedValueOnce(new Error("disk busy"));
+  await act(async () => host.closeRequested(event));
+  expect(event.preventDefault).toHaveBeenCalledOnce();
+  expect(result.current.error).toContain("阅读进度尚未保存");
+  const retry = { preventDefault: vi.fn() };
+  await act(async () => host.closeRequested(retry));
+  expect(retry.preventDefault).not.toHaveBeenCalled();
+  expect(progress.flush).toHaveBeenCalledTimes(2);
 });
 
 test("cleans up an event subscription that resolves after unmount", async () => {

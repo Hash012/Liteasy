@@ -3,7 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
-use crate::local_library::{library_papers_directory, unique_pdf_target, MAX_PDF_BYTES};
+use crate::local_library::{
+    hash_file_contents, import_staging_directory, library_papers_directory, publish_library_pdf,
+    MAX_PDF_BYTES,
+};
 
 const CACHE_DIRECTORY_NAME: &str = "paper-cache";
 
@@ -82,16 +85,33 @@ fn resolve_cached_pdf(root: &Path, requested_path: &str) -> Result<PathBuf, Stri
     Ok(canonical)
 }
 
-/// Renaming is the fast path, but the cache and the library can sit on different
-/// volumes once the library root is user-configurable, so fall back to a copy.
-fn move_file_across_volumes(source: &Path, target: &Path) -> Result<(), String> {
-    if fs::rename(source, target).is_ok() {
-        return Ok(());
+fn promote_pdf(source: &Path, papers: &Path, name: &str) -> Result<PathBuf, String> {
+    // Keep staging on the destination volume, outside the library scan.
+    let staging_root = import_staging_directory(papers);
+    fs::create_dir_all(&staging_root).map_err(|e| e.to_string())?;
+    let staging = tempfile::tempdir_in(staging_root).map_err(|e| e.to_string())?;
+    let payload = staging.path().join("payload");
+    let identity = crate::note_files::store::operations::identity(source)?;
+    let expected = hash_file_contents(source)?;
+    fs::copy(source, &payload).map_err(|e| format!("无法暂存缓存 PDF：{e}"))?;
+    fs::File::options()
+        .write(true)
+        .open(&payload)
+        .and_then(|file| file.sync_all())
+        .map_err(|e| format!("无法落盘 PDF 暂存文件：{e}"))?;
+    if expected != hash_file_contents(&payload)? {
+        return Err("缓存 PDF 在转入过程中发生变化。".into());
     }
-    fs::copy(source, target).map_err(|error| format!("转入文献库失败：{error}"))?;
-    // A leftover cache copy is harmless — the cache is disposable by definition.
-    let _ = fs::remove_file(source);
-    Ok(())
+    let target = publish_library_pdf(&payload, papers, name)?;
+    if crate::note_files::store::operations::identity(source)
+        .ok()
+        .as_ref()
+        == Some(&identity)
+        && hash_file_contents(source).ok().as_ref() == Some(&expected)
+    {
+        let _ = fs::remove_file(source);
+    }
+    Ok(target)
 }
 
 #[tauri::command]
@@ -141,8 +161,9 @@ pub fn promote_cached_pdf_to_library(
 ) -> Result<String, String> {
     let source = resolve_cache_path(&app, &cache_path)?;
     let papers = library_papers_directory(&app)?;
-    let target = unique_pdf_target(&papers, &file_name)?;
-    move_file_across_volumes(&source, &target)?;
+    let target = crate::local_library::with_local_library_index_transaction(&app, || {
+        promote_pdf(&source, &papers, &file_name)
+    })?;
     Ok(target.to_string_lossy().to_string())
 }
 

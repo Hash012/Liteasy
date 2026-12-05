@@ -1,5 +1,9 @@
 //! Local report driver. Static HTML only; ephemeral WebView2 profile, no remote assets.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+#[cfg(target_os = "macos")]
+#[path = "document-pdf/macos.rs"]
+pub mod macos;
 use tauri::{AppHandle, Manager};
 
 #[derive(Serialize)]
@@ -9,14 +13,82 @@ pub struct RenderedPdf {
     renderer: String,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+pub enum PaperSize {
+    #[default]
+    A4,
+    A3,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Orientation {
+    #[default]
+    Portrait,
+    Landscape,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfPaper {
+    paper_size: PaperSize,
+    orientation: Orientation,
+}
+
+impl PdfPaper {
+    #[cfg(any(windows, target_os = "macos"))]
+    fn millimetres(self) -> (f64, f64) {
+        match self.paper_size {
+            PaperSize::A4 => (210.0, 297.0),
+            PaperSize::A3 => (297.0, 420.0),
+        }
+    }
+}
+
+const MAX_HTML: usize = 2 * 1024 * 1024;
+
+#[cfg(any(windows, target_os = "macos"))]
+const MAX_PDF: usize = 64 * 1024 * 1024;
+
+#[cfg(any(windows, target_os = "macos"))]
+fn verified_pdf(bytes: Vec<u8>, renderer: String) -> Result<RenderedPdf, String> {
+    use base64::Engine;
+    if bytes.len() > MAX_PDF
+        || !bytes.starts_with(b"%PDF-")
+        || !bytes
+            .windows(5)
+            .rev()
+            .take(1024)
+            .any(|window| window == b"%%EOF")
+    {
+        return Err("PDF 产物结构无效，未发布文件。".into());
+    }
+    Ok(RenderedPdf {
+        content: base64::engine::general_purpose::STANDARD.encode(bytes),
+        renderer,
+    })
+}
+
+fn validate_html(html: &str) -> Result<(), String> {
+    if html.len() > MAX_HTML || !html.starts_with("<!doctype html>") || !html.contains("<head>") {
+        return Err("PDF 需要有效的静态文档，且单次不能超过 2 MiB，请缩减图片或拆分导出。".into());
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+const OFFLINE_POLICY: &str = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';script-src 'none';img-src data:;style-src 'unsafe-inline';font-src data:;base-uri 'none';form-action 'none'\">";
+
 #[tauri::command]
 pub fn document_pdf_capability() -> bool {
-    cfg!(windows)
+    cfg!(any(windows, target_os = "macos"))
 }
 
 #[tauri::command]
 pub fn cancel_document_pdf(app: AppHandle, request_id: String) -> Result<(), String> {
     validate_id(&request_id)?;
+    #[cfg(target_os = "macos")]
+    macos::cancel(&request_id);
     if let Some(window) = app.get_webview_window(&format!("document-export-{request_id}")) {
         window.close().map_err(|e| e.to_string())?;
     }
@@ -34,27 +106,37 @@ pub async fn render_document_pdf(
     app: AppHandle,
     request_id: String,
     html: String,
+    paper: Option<PdfPaper>,
 ) -> Result<RenderedPdf, String> {
     validate_id(&request_id)?;
-    // NavigateToString has a documented 2 MiB limit. Refuse; never drop attachments to fit it.
-    if html.len() > 2 * 1024 * 1024 || !html.starts_with("<!doctype html>") {
-        return Err("此 PDF 驱动单次静态文档限制为 2 MiB，请缩减图片或拆分导出。".into());
-    }
-    #[cfg(not(windows))]
+    validate_html(&html)?;
+    #[cfg(target_os = "macos")]
     {
-        let _ = (app, request_id, html);
+        let _ = app;
+        macos::render(request_id, html, paper.unwrap_or_default()).await
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (app, request_id, html, paper);
         Err("此平台尚未提供后台 PDF 驱动，请使用系统打印或导出 HTML/DOCX。".into())
     }
     #[cfg(windows)]
     {
-        tauri::async_runtime::spawn_blocking(move || windows_render(app, request_id, html))
-            .await
-            .map_err(|_| "PDF 任务意外中断。".to_string())?
+        tauri::async_runtime::spawn_blocking(move || {
+            windows_render(app, request_id, html, paper.unwrap_or_default())
+        })
+        .await
+        .map_err(|_| "PDF 任务意外中断。".to_string())?
     }
 }
 
 #[cfg(windows)]
-fn windows_render(app: AppHandle, request_id: String, html: String) -> Result<RenderedPdf, String> {
+fn windows_render(
+    app: AppHandle,
+    request_id: String,
+    html: String,
+    paper: PdfPaper,
+) -> Result<RenderedPdf, String> {
     use base64::Engine;
     use std::{
         sync::{mpsc, Mutex},
@@ -82,7 +164,7 @@ fn windows_render(app: AppHandle, request_id: String, html: String) -> Result<Re
     let window_label = label.clone();
     let profile = root.join("webview");
     // Put the host CSP first. ExecuteScript below is trusted native readiness code, not document content.
-    let html = html.replacen("<head>", "<head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';script-src 'none';img-src data:;style-src 'unsafe-inline';font-src data:;base-uri 'none';form-action 'none'\">", 1);
+    let html = html.replacen("<head>", &format!("<head>{OFFLINE_POLICY}"), 1);
     let html = html.replacen(
         "<body>",
         &format!("<body data-liteasy-export-job=\"{request_id}\">"),
@@ -114,7 +196,12 @@ fn windows_render(app: AppHandle, request_id: String, html: String) -> Result<Re
                     settings.SetShouldPrintBackgrounds(true)?;
                     settings.SetShouldPrintHeaderAndFooter(false)?;
                     settings.SetScaleFactor(1.0)?;
-                    settings.SetPageWidth(210.0 / 25.4)?; settings.SetPageHeight(297.0 / 25.4)?;
+                    let (width, height) = paper.millimetres();
+                    settings.SetPageWidth(width / 25.4)?;
+                    settings.SetPageHeight(height / 25.4)?;
+                    if matches!(paper.orientation, Orientation::Landscape) {
+                        settings.SetOrientation(COREWEBVIEW2_PRINT_ORIENTATION_LANDSCAPE)?;
+                    }
                     // Paper margins live in the shared @page rule; do not apply them a second time here.
                     settings.SetMarginTop(0.0)?; settings.SetMarginBottom(0.0)?;
                     settings.SetMarginLeft(0.0)?; settings.SetMarginRight(0.0)?;
@@ -197,16 +284,7 @@ fn windows_render(app: AppHandle, request_id: String, html: String) -> Result<Re
                     .map_err(|e| e.to_string())?;
             }
         }
-        if bytes.len() > 64 * 1024 * 1024
-            || !bytes.starts_with(b"%PDF-")
-            || !bytes.windows(5).rev().take(1024).any(|w| w == b"%%EOF")
-        {
-            return Err("PDF 产物结构无效，未发布文件。".into());
-        }
-        Ok(RenderedPdf {
-            content: base64::engine::general_purpose::STANDARD.encode(bytes),
-            renderer,
-        })
+        verified_pdf(bytes, renderer)
     })();
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.close();

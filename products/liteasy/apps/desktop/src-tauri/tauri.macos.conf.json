@@ -1,5 +1,18 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "title": "Liteasy",
+        "width": 1440,
+        "height": 920,
+        "dragDropEnabled": false,
+        "resizable": true,
+        "decorations": true,
+        "titleBarStyle": "Visible"
+      }
+    ]
+  },
   "bundle": {
     "targets": ["app", "dmg"],
     "icon": ["icons/icon.icns"]

@@ -38,4 +38,6 @@
 .pdf-comment-share-popover, .pdf-annotation-settings-popover { max-width: min(24rem, calc(100vw - 24px)); max-height: min(70vh, 36rem); overflow: auto; font-size: var(--fontSizeBase300); }
 .pdf-comment-share-popover p { margin: 8px 0; overflow-wrap: anywhere; }
 .pdf-comment-share-popover h3 { margin: 0 0 8px; font-size: var(--fontSizeBase400); }
+.pdf-reader:has(> .pdf-comment-share-status) { grid-template-rows: auto minmax(0, 1fr); }
+.pdf-reader.has-quick-ask-resume:has(> .pdf-comment-share-status) { grid-template-rows: auto auto minmax(0, 1fr); }
 .pdf-reader > .pdf-comment-share-status { order: 0; flex: 0 0 auto; padding: 4px 8px; border-bottom: 1px solid var(--colorNeutralStroke2); }

@@ -48,10 +48,13 @@ export async function createLocalClientProfile(requested) {
   });
   await writeFile(join(root, "fixtures", "合成读物.epub"), epub, { flag: "wx", mode: 0o600 }).catch(error => { if (error.code !== "EEXIST") throw error; });
   const base = JSON.parse(await readFile(join(desktopDir, "src-tauri/tauri.conf.json"), "utf8"));
+  const windows = process.platform === "darwin"
+    ? JSON.parse(await readFile(join(desktopDir, "src-tauri/tauri.macos.conf.json"), "utf8")).app.windows
+    : base.app.windows;
   const config = {
     identifier: `com.liteasy.localdev.p${marker.id}`,
     build: { beforeDevCommand: "node scripts/dev-local.mjs --frontend", devUrl: "http://127.0.0.1:1420" },
-    app: { windows: base.app.windows.map(window => ({ ...window, title: "Liteasy · 本地开发" })),
+    app: { windows: windows.map(window => ({ ...window, title: "Liteasy · 本地开发" })),
       security: { devCsp: "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:1420 ws://127.0.0.1:1420; img-src 'self' asset: http://asset.localhost blob: data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; worker-src 'self' blob:; object-src 'none'" } },
     plugins: { "deep-link": { desktop: { schemes: [`liteasy-localdev-${marker.id}`] } } }
   };

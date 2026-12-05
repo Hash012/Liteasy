@@ -57,44 +57,54 @@ fn text<'a>(request: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("缺少文件任务参数：{key}"))
 }
 
-fn identity(path: &Path) -> Result<String, String> {
+pub(crate) fn identity(path: &Path) -> Result<String, String> {
     let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if link_like(&metadata) {
         return Err("拒绝符号链接或重解析路径，请重新选择普通文件夹。".into());
     }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Ok(format!("{}:{}", metadata.dev(), metadata.ino()))
-    }
+    return metadata_identity(&metadata);
     #[cfg(windows)]
     {
-        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
-        use windows_sys::Win32::Storage::FileSystem::{
-            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-        };
+        use std::os::windows::fs::OpenOptionsExt;
         let file = fs::OpenOptions::new()
             .read(true)
             .custom_flags(0x02000000 | 0x00200000) // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
             .open(path)
             .map_err(|e| e.to_string())?;
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        // SAFETY: a live owned handle and writable exact Win32 structure.
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-            return Err("无法确认文件身份，请重新选择。".into());
-        }
-        if info.dwFileAttributes & 0x400 != 0 {
-            return Err("拒绝重解析路径。".into());
-        }
-        Ok(format!(
-            "{}:{}:{}",
-            info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
-        ))
+        opened_file_identity(&file)
     }
-    #[cfg(not(any(unix, windows)))]
-    {
-        Err("此平台尚不支持受控文件复制。".into())
+}
+
+#[cfg(unix)]
+fn metadata_identity(metadata: &fs::Metadata) -> Result<String, String> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(format!("{}:{}", metadata.dev(), metadata.ino()))
+}
+
+#[cfg(unix)]
+pub(crate) fn opened_file_identity(file: &fs::File) -> Result<String, String> {
+    metadata_identity(&file.metadata().map_err(|e| e.to_string())?)
+}
+
+#[cfg(windows)]
+pub(crate) fn opened_file_identity(file: &fs::File) -> Result<String, String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: a live owned handle and writable exact Win32 structure.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err("无法确认文件身份，请重新选择。".into());
     }
+    if info.dwFileAttributes & 0x400 != 0 {
+        return Err("拒绝重解析路径。".into());
+    }
+    Ok(format!(
+        "{}:{}:{}",
+        info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
+    ))
 }
 
 impl FileStore {

@@ -1039,6 +1039,7 @@ mod tests {
             store.read(&mount.id, "Board.canvas").unwrap().text,
             "original canvas"
         );
+        drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 

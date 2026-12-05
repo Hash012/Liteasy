@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { createLocalClientProfile, localClientEnvironment } from "../../scripts/localClientProfile.mjs";
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); roots.length = 0; });
@@ -22,6 +22,21 @@ test("refuses an existing unmarked directory without overwriting its data", asyn
   await writeFile(join(root, "notes.md"), "Original");
   await expect(createLocalClientProfile(root)).rejects.toThrow("empty development profile");
   expect(await readFile(join(root, "notes.md"), "utf8")).toBe("Original");
+});
+test("preserves the native title bar in the isolated macOS profile", async () => {
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
+  try {
+    const profile = await createLocalClientProfile();
+    roots.push(profile.root);
+    const config = JSON.parse(await readFile(profile.configPath, "utf8"));
+    expect(config.app.windows[0]).toMatchObject({
+      title: "Liteasy · 本地开发",
+      decorations: true,
+      titleBarStyle: "Visible"
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 test("does not forward injected endpoints, API keys or existing profile settings", () => {
   const env = localClientEnvironment({ PATH: "system", VITE_LITEASY_CLOUD_URL: "https://private", OPENAI_API_KEY: "secret", LITEASY_AGENT_SOCKET: "original.sock" }, "/tmp/profile");

@@ -149,6 +149,15 @@ test("an imported note supplies document metadata and a long title without shift
 });
 
 
+test("macOS leaves window controls to the system and displays native close errors", async ({ page }) => {
+  await page.goto("/src/tests/browser/fixtures/workspace-shell.html?native&mac&search&close-error");
+  const toolbar = page.getByRole("toolbar", { name: "工作区命令栏" });
+  await expect(toolbar.getByRole("button", { name: "搜索工作区" })).toBeVisible();
+  await expect(toolbar.getByRole("group", { name: "窗口控制" })).toHaveCount(0);
+  await expect(toolbar.locator("[data-tauri-drag-region]")).toHaveCount(0);
+  await expect(toolbar.getByRole("alert")).toHaveText("阅读进度尚未保存");
+});
+
 test("native title-bar controls share one row with commands and never become drag targets", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 640, height: 460 });
   await page.goto("/src/tests/browser/fixtures/workspace-shell.html?native");

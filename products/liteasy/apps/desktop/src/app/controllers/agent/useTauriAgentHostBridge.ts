@@ -66,6 +66,7 @@ export function useTauriAgentHostBridge(api: AgentPublicApi) {
         stopListening();
       } else {
         unlisten = stopListening;
+        void invoke("set_agent_host_listener_ready", { ready: true }).catch(() => undefined);
       }
     }).catch(() => {
       // 浏览器/Vitest 环境没有 Tauri IPC；进程内 Agent client 仍可正常使用。
@@ -73,7 +74,10 @@ export function useTauriAgentHostBridge(api: AgentPublicApi) {
 
     return () => {
       disposed = true;
-      unlisten?.();
+      if (unlisten) {
+        unlisten();
+        void invoke("set_agent_host_listener_ready", { ready: false }).catch(() => undefined);
+      }
     };
   }, [api]);
 }

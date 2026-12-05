@@ -5,7 +5,10 @@ import type { Paper } from "../../app/features/workspace/workspace.types";
 const loadFolderFixture = async () => ({
   entries: [], libraryId: "folder-preview-library", revision: 1,
   rootPath: "D:\\Library", trashEntries: [],
-  folders: [{ name: "eBooks", path: "D:\\Library\\eBooks", parentPath: null }]
+  folders: [
+    { name: "eBooks", path: "D:\\Library\\eBooks", parentPath: null },
+    { name: "收藏", path: "D:\\Library\\收藏", parentPath: null }
+  ]
 });
 
 const aiPapers: Paper[] = [

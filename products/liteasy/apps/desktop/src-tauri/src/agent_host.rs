@@ -1,11 +1,24 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::BufRead;
+#[cfg(unix)]
+use std::io::{BufReader, BufWriter, Write};
+#[cfg(unix)]
 use std::path::PathBuf;
-use std::sync::{mpsc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Mutex,
+};
+
+#[cfg(windows)]
+#[path = "agent-host/windows-pipe.rs"]
+mod windows_pipe;
+
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(windows)]
+pub use windows_pipe::start;
 
 const HOST_EVENT: &str = "liteasy-agent-host-request";
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -13,13 +26,16 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
 #[derive(Default)]
 pub struct AgentHostState {
     pending: Mutex<HashMap<String, mpsc::Sender<Value>>>,
+    transport_ready: AtomicBool,
+    frontend_ready: AtomicBool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ExternalHostRequest {
     kind: String,
     payload: Value,
+    #[serde(alias = "request_id")]
     request_id: String,
 }
 
@@ -29,6 +45,16 @@ struct FrontendHostRequest {
     kind: String,
     payload: Value,
     request_id: String,
+}
+
+#[tauri::command]
+pub fn agent_host_status(state: State<'_, AgentHostState>) -> bool {
+    state.transport_ready.load(Ordering::Acquire) && state.frontend_ready.load(Ordering::Acquire)
+}
+
+#[tauri::command]
+pub fn set_agent_host_listener_ready(state: State<'_, AgentHostState>, ready: bool) {
+    state.frontend_ready.store(ready, Ordering::Release);
 }
 
 #[tauri::command]
@@ -48,6 +74,7 @@ pub fn agent_host_reply(
         .map_err(|_| "Agent host requester disconnected".to_string())
 }
 
+#[cfg(unix)]
 fn configured_socket_path() -> PathBuf {
     if let Some(path) = std::env::var_os("LITEASY_AGENT_SOCKET") {
         return PathBuf::from(path);
@@ -100,44 +127,8 @@ fn handle_connection(app: AppHandle, stream: std::os::unix::net::UnixStream) -> 
 
         let request: ExternalHostRequest = serde_json::from_str(line.trim_end())
             .map_err(|error| format!("Invalid Agent host request: {error}"))?;
-        let (sender, receiver) = mpsc::channel();
-        {
-            let state = app.state::<AgentHostState>();
-            let mut pending = state
-                .pending
-                .lock()
-                .map_err(|_| "Agent host pending map is poisoned".to_string())?;
-            if pending.contains_key(&request.request_id) {
-                return Err(format!(
-                    "Duplicate Agent host request id: {}",
-                    request.request_id
-                ));
-            }
-            pending.insert(request.request_id.clone(), sender);
-        }
-
-        let event = FrontendHostRequest {
-            kind: request.kind,
-            payload: request.payload,
-            request_id: request.request_id.clone(),
-        };
-        if let Err(error) = app.emit(HOST_EVENT, event) {
-            app.state::<AgentHostState>()
-                .pending
-                .lock()
-                .map_err(|_| "Agent host pending map is poisoned".to_string())?
-                .remove(&request.request_id);
-            return Err(format!("Could not emit Agent host request: {error}"));
-        }
-
-        let response = receiver.recv_timeout(RESPONSE_TIMEOUT).map_err(|error| {
-            app.state::<AgentHostState>()
-                .pending
-                .lock()
-                .ok()
-                .and_then(|mut pending| pending.remove(&request.request_id));
-            format!("Agent host response timeout: {error}")
-        })?;
+        let response =
+            dispatch(&app, request).unwrap_or_else(|error| json!({ "ok": false, "error": error }));
         serde_json::to_writer(&mut writer, &response)
             .map_err(|error| format!("Could not encode Agent host response: {error}"))?;
         writer
@@ -145,6 +136,52 @@ fn handle_connection(app: AppHandle, stream: std::os::unix::net::UnixStream) -> 
             .and_then(|_| writer.flush())
             .map_err(|error| format!("Could not write Agent host response: {error}"))?;
     }
+}
+
+fn dispatch(app: &AppHandle, request: ExternalHostRequest) -> Result<Value, String> {
+    let state = app.state::<AgentHostState>();
+    if !agent_host_status(state) {
+        return Err("Liteasy 连接尚未就绪，请打开工作区后重试。".into());
+    }
+    let (sender, receiver) = mpsc::channel();
+    {
+        let state = app.state::<AgentHostState>();
+        let mut pending = state
+            .pending
+            .lock()
+            .map_err(|_| "Agent host pending map is poisoned".to_string())?;
+        if pending.contains_key(&request.request_id) {
+            return Err(format!(
+                "Duplicate Agent host request id: {}",
+                request.request_id
+            ));
+        }
+        pending.insert(request.request_id.clone(), sender);
+    }
+
+    let event = FrontendHostRequest {
+        kind: request.kind,
+        payload: request.payload,
+        request_id: request.request_id.clone(),
+    };
+    if let Err(error) = app.emit(HOST_EVENT, event) {
+        app.state::<AgentHostState>()
+            .pending
+            .lock()
+            .map_err(|_| "Agent host pending map is poisoned".to_string())?
+            .remove(&request.request_id);
+        return Err(format!("Could not emit Agent host request: {error}"));
+    }
+
+    let response = receiver.recv_timeout(RESPONSE_TIMEOUT).map_err(|error| {
+        app.state::<AgentHostState>()
+            .pending
+            .lock()
+            .ok()
+            .and_then(|mut pending| pending.remove(&request.request_id));
+        format!("Agent host response timeout: {error}")
+    })?;
+    Ok(response)
 }
 
 #[cfg(unix)]
@@ -183,6 +220,9 @@ pub fn start(app: AppHandle) -> Result<(), String> {
     std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))
         .map_err(|error| format!("Could not secure Agent socket: {error}"))?;
 
+    app.state::<AgentHostState>()
+        .transport_ready
+        .store(true, Ordering::Release);
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             match stream {
@@ -198,12 +238,6 @@ pub fn start(app: AppHandle) -> Result<(), String> {
             }
         }
     });
-    Ok(())
-}
-
-#[cfg(not(unix))]
-pub fn start(_app: AppHandle) -> Result<(), String> {
-    eprintln!("Liteasy external Agent host is not yet available on this platform.");
     Ok(())
 }
 
@@ -240,9 +274,13 @@ fn send_external_request(kind: &str, payload: Value) -> Result<Value, String> {
         .map_err(|error| format!("Invalid Agent host response: {error}"))
 }
 
-#[cfg(not(unix))]
-fn send_external_request(_kind: &str, _payload: Value) -> Result<Value, String> {
-    Err("Liteasy external Agent host is not yet available on this platform".to_string())
+#[cfg(windows)]
+fn send_external_request(kind: &str, payload: Value) -> Result<Value, String> {
+    windows_pipe::send(ExternalHostRequest {
+        kind: kind.into(),
+        payload,
+        request_id: request_id(),
+    })
 }
 
 fn print_host_error(response: &Value) -> Option<i32> {
@@ -314,5 +352,20 @@ pub fn run_external_mode() -> Option<i32> {
         Some("--agent-cli") => Some(run_cli(args.collect())),
         Some("--agent-mcp") => Some(run_mcp()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ExternalHostRequest;
+
+    #[test]
+    fn accepts_legacy_review_wire_field() {
+        for field in ["requestId", "request_id"] {
+            let frame = format!(r#"{{"kind":"paper_review","payload":{{}},"{field}":"review-1"}}"#);
+            let request: ExternalHostRequest = serde_json::from_str(&frame).unwrap();
+            assert_eq!(request.kind, "paper_review");
+            assert_eq!(request.request_id, "review-1");
+        }
     }
 }

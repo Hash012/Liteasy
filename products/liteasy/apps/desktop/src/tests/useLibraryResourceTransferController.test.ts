@@ -22,12 +22,11 @@ const cloud = vi.hoisted(() => ({
   trashFolder: vi.fn(),
   updateDocument: vi.fn(),
   updateFolder: vi.fn(),
-  uploadDocument: vi.fn(),
-  uploadDocumentStream: vi.fn()
+  uploadDocument: vi.fn()
 }));
 const local = vi.hoisted(() => ({
   addMetadataOnlyLibraryEntry: vi.fn(),
-  createLocalLibraryPdfStream: vi.fn(),
+  createLocalLibraryPdfFile: vi.fn(),
   createLocalLibraryFolder: vi.fn(),
   persistDroppedPdfFiles: vi.fn(),
   persistPdfByteStream: vi.fn(),
@@ -165,10 +164,10 @@ beforeEach(() => {
     uploadPolicy: "all_members"
   });
   cloud.downloadDocumentStream.mockResolvedValue(new ReadableStream());
-  cloud.uploadDocumentStream.mockResolvedValue({ revision: 2, status: "imported" });
-  local.createLocalLibraryPdfStream.mockResolvedValue({
-    byteLength: 5,
-    stream: new ReadableStream()
+  cloud.uploadDocument.mockResolvedValue({ revision: 2, status: "imported" });
+  local.createLocalLibraryPdfFile.mockImplementation(async (_path, name, assertCurrent) => {
+    assertCurrent();
+    return new File(["%PDF-local"], name, { type: "application/pdf" });
   });
   local.persistDroppedPdfFiles.mockResolvedValue({});
   local.persistPdfByteStream.mockResolvedValue({});
@@ -263,7 +262,7 @@ test("a folder review counts both body and metadata entries and stops the next p
   const { result, refreshCloudTrees } = renderController(confirmTransfer);
   await expect(result.current(source, matrixTargets.collection)).rejects.toThrow("账号或云服务已变化");
   expect(confirmTransfer).toHaveBeenCalledWith(expect.objectContaining({ pdfCount: 1, metadataCount: 1, action: "copy" }));
-  expect(cloud.uploadDocumentStream).not.toHaveBeenCalled();
+  expect(cloud.uploadDocument).not.toHaveBeenCalled();
   expect(cloud.createMetadataEntry).not.toHaveBeenCalled();
   expect(cloud.trashFolder).not.toHaveBeenCalled();
   expect(refreshCloudTrees).not.toHaveBeenCalled();
@@ -331,15 +330,15 @@ test("saves an available recommendation PDF into the real collection tree before
 
   await act(() => result.current(source, matrixTargets.collection));
 
-  expect(cloud.uploadDocumentStream).toHaveBeenCalledWith(expect.objectContaining({
+  expect(cloud.uploadDocument).toHaveBeenCalledWith(expect.objectContaining({
     expectedRevision: 1,
-    fileName: "Recommended paper.pdf",
+    file: expect.objectContaining({ name: "Recommended paper.pdf", type: "application/pdf" }),
     scope: collectionScope
   }));
   expect(cloud.createMetadataEntry).not.toHaveBeenCalled();
   expect(onRecommendationSaved).toHaveBeenCalledWith(source.recommendation);
   expect(onRecommendationSaved.mock.invocationCallOrder[0])
-    .toBeGreaterThan(cloud.uploadDocumentStream.mock.invocationCallOrder[0]);
+    .toBeGreaterThan(cloud.uploadDocument.mock.invocationCallOrder[0]);
 });
 
 test("falls back to a traceable metadata entry only when no recommendation PDF is available", async () => {
@@ -353,7 +352,7 @@ test("falls back to a traceable metadata entry only when no recommendation PDF i
     scope: collectionScope,
     title: "Recommended paper"
   }));
-  expect(cloud.uploadDocumentStream).not.toHaveBeenCalled();
+  expect(cloud.uploadDocument).not.toHaveBeenCalled();
   expect(onRecommendationSaved).toHaveBeenCalledOnce();
 });
 
@@ -418,7 +417,7 @@ test("stops when the organization policy changed before submission", async () =>
   expect(cloud.copyEntry).not.toHaveBeenCalled();
 });
 
-test("streams a local PDF into cloud storage without reading the entire file", async () => {
+test("uploads a local PDF as a portable File using the bounded file reader", async () => {
   const { result } = renderController();
   await act(() => result.current({
     area: "local",
@@ -435,15 +434,25 @@ test("streams a local PDF into cloud storage without reading the entire file", a
     scope: collectionScope
   }));
 
-  expect(cloud.uploadDocumentStream).toHaveBeenCalledWith(expect.objectContaining({
+  expect(cloud.uploadDocument).toHaveBeenCalledWith(expect.objectContaining({
     expectedRevision: 1,
-    fileName: "Paper.pdf",
+    file: expect.objectContaining({ name: "Paper.pdf", type: "application/pdf", size: 10 }),
     scope: collectionScope
   }));
-  const { createBody } = cloud.uploadDocumentStream.mock.calls[0][0];
-  await createBody();
-  expect(local.createLocalLibraryPdfStream).toHaveBeenCalledWith("/library/Paper.pdf");
+  expect(local.createLocalLibraryPdfFile).toHaveBeenCalledWith("/library/Paper.pdf", "Paper.pdf", expect.any(Function));
   expect(local.readLocalLibraryPdf).not.toHaveBeenCalled();
+});
+
+test("refreshes the same cloud library once when a PDF upload loses its response", async () => {
+  cloud.uploadDocument.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  const { result, refreshCloudTrees } = renderController();
+  const source: LibraryResourceTransferSource = {
+    area: "local",
+    entry: { contentHash: "hash", id: "pdf", path: "/library/a.pdf", relativePath: "a.pdf", title: "a" }
+  };
+  await expect(result.current(source, matrixTargets.collection)).rejects.toThrow("Failed to fetch");
+  expect(cloud.uploadDocument).toHaveBeenCalledTimes(1);
+  expect(refreshCloudTrees).toHaveBeenCalledTimes(1);
 });
 
 test("cross-organization copies check source export and target upload before copying", async () => {

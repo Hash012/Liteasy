@@ -42,6 +42,10 @@ use tauri::Manager;
 mod local_dev;
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--document-pdf-renderer") {
+        std::process::exit(document_pdf::macos::run_worker(tauri::generate_context!()));
+    }
     if let Some(code) = research_host::cli_replay(&std::env::args().skip(1).collect::<Vec<_>>()) {
         std::process::exit(code);
     }
@@ -123,6 +127,7 @@ fn main() {
         .manage(paper_fulltext::FullTextState::default())
         .manage(semantic_index::SemanticIndexState::default())
         .manage(local_library::LocalLibraryWatchState::default())
+        .manage(local_library::PdfUploadReads::default())
         .setup(move |app| {
             data_location::initialize(app.handle()).map_err(std::io::Error::other)?;
             if let Some(output) = research_demo_setup {
@@ -271,6 +276,8 @@ fn main() {
                 direct_model::request_direct_model,
                 direct_model::cancel_direct_model_request,
                 agent_host::agent_host_reply,
+                agent_host::agent_host_status,
+                agent_host::set_agent_host_listener_ready,
                 local_mcp::local_mcp_info,
                 local_mcp::local_mcp_configure,
                 local_mcp::local_mcp_reply,
@@ -330,6 +337,9 @@ fn main() {
                 local_library::cancel_local_library_pdf_import,
                 local_library::read_local_library_pdf,
                 local_library::local_library_pdf_info,
+                local_library::begin_library_pdf_upload_read,
+                local_library::read_library_pdf_upload_chunk,
+                local_library::close_library_pdf_upload_read,
                 local_library::read_local_library_pdf_chunk,
                 local_library::move_local_library_resource,
                 local_library::purge_local_library_trash_item,

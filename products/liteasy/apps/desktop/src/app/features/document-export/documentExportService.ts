@@ -22,12 +22,16 @@ export async function renderExportDocument(document: ExportDocument, format: Doc
     bytes = await renderDocumentDocx(document); renderer = "docx/9.5.1";
   } else {
     if (!isTauri()) throw new Error("浏览器 PDF 请使用系统打印；无法确认后台生成或保存。");
-    if (!await invoke<boolean>("document_pdf_capability")) throw new Error("此平台尚不支持后台 PDF，请使用系统打印或 HTML/DOCX。");
+    if (!await invoke<boolean>("document_pdf_capability")) throw new Error("当前桌面环境无法生成 PDF。请选择 HTML 或 Word（DOCX）。");
     signal?.throwIfAborted();
     const cancel = () => { void invoke("cancel_document_pdf", { requestId }).catch(() => undefined); };
     signal?.addEventListener("abort", cancel, { once: true });
+    const paper = {
+      paperSize: document.spatialAtlas ? document.options.paperSize ?? "A4" : "A4",
+      orientation: document.spatialAtlas ? document.options.orientation ?? "portrait" : "portrait"
+    };
     try {
-      const result = await invoke<{ content: string; renderer: string }>("render_document_pdf", { requestId, html: renderDocumentHtml(document) });
+      const result = await invoke<{ content: string; renderer: string }>("render_document_pdf", { requestId, html: renderDocumentHtml(document), paper });
       bytes = Uint8Array.from(atob(result.content), char => char.charCodeAt(0)); renderer = result.renderer;
     } finally { signal?.removeEventListener("abort", cancel); }
     signal?.throwIfAborted();
@@ -38,10 +42,18 @@ export async function renderExportDocument(document: ExportDocument, format: Doc
     const parsed = await pdfjs.getDocument({ data: bytes.slice() }).promise;
     try {
       if (!parsed.numPages || parsed.numPages > 300) throw new Error("PDF 页数超过导出预算，请拆分文档。");
+      const dimensionsMm = paper.paperSize === "A3" ? [297, 420] : [210, 297];
+      if (paper.orientation === "landscape") dimensionsMm.reverse();
+      const [width, height] = dimensionsMm.map(mm => mm * 72 / 25.4);
       let content = "";
       for (let page = 1; page <= parsed.numPages; page++) {
         signal?.throwIfAborted();
-        content += (await (await parsed.getPage(page)).getTextContent()).items.map(item => "str" in item ? item.str : "").join("");
+        const parsedPage = await parsed.getPage(page);
+        const viewport = parsedPage.getViewport({ scale: 1 });
+        if (Math.abs(viewport.width - width) > 5 || Math.abs(viewport.height - height) > 5) {
+          throw new Error("PDF 纸张尺寸核验失败。请选择其他纸张或导出 HTML。");
+        }
+        content += (await parsedPage.getTextContent()).items.map(item => "str" in item ? item.str : "").join("");
       }
       const normalize = (value: string) => value.normalize("NFKC").replace(/\s+/g, "");
       const expected: string[] = [];

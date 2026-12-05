@@ -232,37 +232,28 @@ export const readLocalLibraryPdf: ReadLocalLibraryPdf = async (sourcePath) => {
 
 const localPdfReadChunkBytes = 512 * 1024;
 
-export async function createLocalLibraryPdfStream(sourcePath: string) {
-  const { byteLength } = await invoke<{ byteLength: number }>("local_library_pdf_info", {
-    sourcePath
-  });
-  let offset = 0;
-  return {
-    byteLength,
-    stream: new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        if (offset >= byteLength) {
-          controller.close();
-          return;
-        }
-        try {
-          const bytes = await invoke<number[]>("read_local_library_pdf_chunk", {
-            length: Math.min(localPdfReadChunkBytes, byteLength - offset),
-            offset,
-            sourcePath
-          });
-          if (bytes.length === 0) {
-            controller.error(new Error("PDF 在上传期间被截断。"));
-            return;
-          }
-          offset += bytes.length;
-          controller.enqueue(Uint8Array.from(bytes));
-        } catch (error) {
-          controller.error(error);
-        }
+export async function createLocalLibraryPdfFile(sourcePath: string, fileName: string, assertCurrent: () => void) {
+  const { id, byteLength } = await invoke<{ id: string; byteLength: number }>(
+    "begin_library_pdf_upload_read", { sourcePath }
+  );
+  try {
+    const chunks: ArrayBuffer[] = [];
+    for (let offset = 0; offset < byteLength;) {
+      assertCurrent();
+      const chunk = await invoke<ArrayBuffer>("read_library_pdf_upload_chunk", { id });
+      if (!(chunk instanceof ArrayBuffer) || chunk.byteLength !== Math.min(localPdfReadChunkBytes, byteLength - offset)) {
+        throw new Error("PDF 数据不完整，请重新上传。");
       }
-    })
-  };
+      chunks.push(chunk);
+      offset += chunk.byteLength;
+    }
+    assertCurrent();
+    return new File(chunks, fileName, { type: "application/pdf" });
+  } catch (error) {
+    throw tauriError(error);
+  } finally {
+    await invoke("close_library_pdf_upload_read", { id }).catch(() => undefined);
+  }
 }
 
 export const createLocalLibraryFolder = (

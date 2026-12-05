@@ -30,6 +30,12 @@ export function DocumentExportDialog({ title, open, sourceIdentity, jobScope, in
   }, [job, open]);
   useEffect(() => () => { activeView.current = { job, open: false }; }, []);
   const format = job.format, options = job.options, document = job.document, payload = job.payload, accepted = job.accepted;
+  const structurePreview = {
+    pdf: isTauri() ? "文档结构预览，PDF 尚未生成。" : "文档结构预览；尚未生成可核验 PDF，保存由系统打印管理。",
+    docx: "结构预览；最终分页由 Word/WPS 等软件决定。",
+    html: "文档结构预览",
+    markdown: "文档结构预览"
+  }[format];
   const busy = exportJobBusy(job) ? ({ compiling: "正在固定来源与预检…", rendering: "正在生成并核验文档…", saving: "正在保存…" } as Record<string, string>)[job.status] : "";
   const replaceJob = (nextFormat: DocumentFormat, nextOptions: ExportOptions) => {
     const next = createExportJob(nextFormat, nextOptions); retainExportJob(cacheKey, next); setSelection({ identity, job: next });
@@ -55,7 +61,7 @@ export function DocumentExportDialog({ title, open, sourceIdentity, jobScope, in
     {busy ? <Spinner label={busy} /> : null}{job.error ? <p role="alert">{job.error}</p> : null}
     {job.outcome && job.outcome.status !== "cancelled" ? <p role="status">{job.outcome.status === "saved" ? "本次文档已保存。" : "本次文档已交给浏览器下载。"}</p> : null}
     {document ? <><p>已固定 {document.sources.length} 个来源、{document.assets.length} 个附件。</p>{document.diagnostics.length ? <><ul>{document.diagnostics.map((issue, index) => <li key={`${issue.nodeId}-${issue.code}-${index}`}>{issue.message}</li>)}</ul><Checkbox label="我已了解缺失资源与格式降级，继续导出" disabled={Boolean(busy)} checked={accepted} onChange={(_, data) => { job.accepted = Boolean(data.checked); if (!data.checked) { job.payload = undefined; job.status = "review"; } notifyExportJob(job); }} /></> : null}
-      {payload?.format === "pdf" ? <Suspense fallback={<Spinner label="正在读取 PDF…" />}><ExportPdfPreview payload={payload} /></Suspense> : <><p>{format === "docx" ? "结构预览；最终分页由 Word/WPS 等软件决定。" : format === "pdf" ? "文档结构预览；尚未生成可核验 PDF，保存由系统打印管理。" : "文档结构预览"}</p><iframe className="document-export-structure" ref={frame} title="导出文档结构预览" sandbox="allow-same-origin allow-modals" srcDoc={renderDocumentHtml(document)} /></>}
+      {payload?.format === "pdf" ? <Suspense fallback={<Spinner label="正在读取 PDF…" />}><ExportPdfPreview payload={payload} /></Suspense> : <><p>{structurePreview}</p><iframe className="document-export-structure" ref={frame} title="导出文档结构预览" sandbox="allow-same-origin allow-modals" srcDoc={renderDocumentHtml(document)} /></>}
     </> : !busy ? <p>选择范围后生成预览。来源或选项变化后需要重新生成。</p> : null}
   </section></DialogContent><DialogActions className="document-export-actions">
     <Button onClick={onClose}>关闭</Button>

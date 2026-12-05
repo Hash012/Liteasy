@@ -317,6 +317,7 @@ function buildCorsHeaders(request) {
       "Content-Type",
       "X-Idempotency-Key",
       "X-Liteasy-Duplicate-Action",
+      "X-Liteasy-Expected-Revision",
       "X-Liteasy-File-Name",
       "X-Liteasy-Folder-Id",
       "X-Liteasy-Scope-Id",

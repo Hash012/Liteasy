@@ -2,6 +2,7 @@
 name = "liteasy-desktop"
 version = "0.1.65"
 edition = "2021"
+default-run = "liteasy-desktop"
 
 [build-dependencies]
 tauri-build = { version = "2.5.1", features = [] }
@@ -26,12 +27,23 @@ rfd = "0.15"
 url = "2.5.8"
 webbrowser = { version = "1.2.4", features = ["hardened"] }
 sqlite-vec = "=0.1.9"
+tempfile = "3"
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+rustix = { version = "1.1.4", features = ["fs"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.4"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPrintInfo", "NSPrintOperation", "NSView"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary", "NSGeometry", "NSString", "NSURL", "NSValue"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "WKWebView", "objc2-app-kit"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.38.2"
 windows = { version = "=0.61.3", features = ["Win32_Foundation"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_Security_Authorization", "Win32_System_Threading"] }
 winreg = "0.55"
+tokio = { version = "1", features = ["net", "io-util"] }
 
 [features]
 default = ["custom-protocol"]

@@ -54,7 +54,7 @@ export interface WorkspaceSurface {
 }
 
 export interface WindowControlsState {
-  available: boolean;
+  customTitleBar: boolean;
   maximized: boolean;
   error: string;
   minimize(): void;

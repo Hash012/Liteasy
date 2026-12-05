@@ -5,6 +5,7 @@ import { flushPdfReaderPositions } from "../features/pdf/pdfReaderPersistence";
 
 export function useWindowControls() {
   const available = isTauri();
+  const customTitleBar = available && !navigator.platform.startsWith("Mac");
   const [maximized, setMaximized] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -22,13 +23,16 @@ export function useWindowControls() {
         if (!disposed && request === revision) setMaximized(value);
       } catch { /* Controls remain available even if state cannot be read. */ }
     };
-    void refresh();
-    void window.onResized(() => { void refresh(); }).then((cleanup) => {
-      if (disposed) cleanup(); else unlisten = cleanup;
-    }).catch(() => {});
+    if (customTitleBar) {
+      void refresh();
+      void window.onResized(() => { void refresh(); }).then((cleanup) => {
+        if (disposed) cleanup(); else unlisten = cleanup;
+      }).catch(() => {});
+    }
     void window.onCloseRequested(async (event) => {
       if (closing) { event.preventDefault(); return; }
       closing = true;
+      if (!disposed) setError("");
       try {
         // Tauri awaits this handler before destroying the window (including Alt+F4).
         await flushPdfReaderPositions();
@@ -40,10 +44,10 @@ export function useWindowControls() {
       if (disposed) cleanup(); else unlistenClose = cleanup;
     }).catch(() => { if (!disposed) setError("退出保存未能就绪，请稍后重试。"); });
     return () => { disposed = true; unlisten?.(); unlistenClose?.(); };
-  }, [available]);
+  }, [available, customTitleBar]);
 
   async function run(action: "minimize" | "toggleMaximize" | "close") {
-    if (!available) return;
+    if (!customTitleBar) return;
     setError("");
     try {
       const window = getCurrentWindow();
@@ -54,5 +58,5 @@ export function useWindowControls() {
       setError("窗口操作未完成，请重试。");
     }
   }
-  return { available, maximized, error, minimize: () => void run("minimize"), toggleMaximize: () => void run("toggleMaximize"), close: () => void run("close") };
+  return { customTitleBar, maximized, error, minimize: () => void run("minimize"), toggleMaximize: () => void run("toggleMaximize"), close: () => void run("close") };
 }

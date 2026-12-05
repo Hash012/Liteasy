@@ -155,7 +155,7 @@ test("returns the authorized response stream without buffering the document", as
   }
 });
 
-test("reopens a local request stream when a duplicate is saved as a copy", async () => {
+test("reuses the portable File and revision when a duplicate is saved as a copy", async () => {
   const duplicate = {
     contentHash: "a".repeat(64),
     duplicates: [{ documentId: "document-1" }],
@@ -175,21 +175,25 @@ test("reopens a local request stream when a duplicate is saved as a copy", async
       headers: { "Content-Type": "application/json" },
       status: 200
     }));
-  const createBody = vi.fn(async () => new ReadableStream<Uint8Array>());
+  const file = new File(["%PDF-1.7"], "Paper.pdf", { type: "application/pdf" });
   const client = createCloudLibraryStorageClient({
     endpoint: "http://127.0.0.1:8787",
     fetchImpl: fetchImpl as unknown as typeof fetch
   });
 
-  await client.uploadDocumentStream({
-    createBody,
+  await client.uploadDocument({
+    file,
     expectedRevision: 1,
-    fileName: "Paper.pdf",
     onDuplicate: () => true,
     scope: { scopeId: "user:alice", scopeType: "user" }
   });
 
-  expect(createBody).toHaveBeenCalledTimes(2);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  for (const [, init] of fetchImpl.mock.calls) {
+    expect(init.body).toBe(file);
+    expect(init).not.toHaveProperty("duplex");
+    expect(init.headers["X-Liteasy-Expected-Revision"]).toBe("1");
+  }
   const retryHeaders = fetchImpl.mock.calls[1][1]?.headers as Record<string, string>;
   expect(retryHeaders.Authorization).toBe("Bearer ltsy_session");
   expect(retryHeaders["X-Liteasy-Duplicate-Action"]).toBe("save_copy");

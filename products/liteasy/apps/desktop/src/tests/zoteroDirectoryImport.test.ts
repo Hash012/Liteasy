@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import {
-  createLocalLibraryPdfStream,
+  createLocalLibraryPdfFile,
   persistPdfByteStream,
   persistZoteroPdfDirectory
 } from "../app/features/library/libraryFileSystemClient";
@@ -145,29 +145,39 @@ test("writes response streams in bounded chunks without constructing a File", as
   ]);
 });
 
-test("reads local upload sources from Tauri in bounded chunks", async () => {
-  invokeMock.mockImplementation(async (command: string, input: Record<string, unknown>) => {
-    if (command === "local_library_pdf_info") return { byteLength: 7 };
-    if (command === "read_local_library_pdf_chunk") {
-      const offset = Number(input.offset);
-      return offset === 0 ? [37, 80, 68, 70, 45] : [1, 2];
-    }
-    return undefined;
+test("assembles a portable PDF from bounded Tauri binary chunks and closes the handle", async () => {
+  const first = new Uint8Array(512 * 1024);
+  first.set([37, 80, 68, 70, 45]);
+  invokeMock.mockResolvedValue(undefined);
+  invokeMock.mockResolvedValueOnce({ id: "read-1", byteLength: first.length + 2 });
+  invokeMock.mockResolvedValueOnce(first.buffer);
+  invokeMock.mockResolvedValueOnce(new Uint8Array([1, 2]).buffer);
+  const assertCurrent = vi.fn();
+  const file = await createLocalLibraryPdfFile("/library/Paper.pdf", "Paper.pdf", assertCurrent);
+  const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(file);
   });
+  expect(file).toMatchObject({ name: "Paper.pdf", type: "application/pdf", size: first.length + 2 });
+  expect(new Uint8Array(bytes.slice(0, first.length))).toEqual(first);
+  expect(Array.from(new Uint8Array(bytes.slice(first.length)))).toEqual([1, 2]);
+  expect(assertCurrent).toHaveBeenCalledTimes(3);
+  expect(invokeMock.mock.calls).toEqual([
+    ["begin_library_pdf_upload_read", { sourcePath: "/library/Paper.pdf" }],
+    ["read_library_pdf_upload_chunk", { id: "read-1" }],
+    ["read_library_pdf_upload_chunk", { id: "read-1" }],
+    ["close_library_pdf_upload_read", { id: "read-1" }]
+  ]);
+});
 
-  const { byteLength, stream } = await createLocalLibraryPdfStream("/library/Paper.pdf");
-  const reader = stream.getReader();
-  const first = await reader.read();
-  const second = await reader.read();
-  const end = await reader.read();
-
-  expect(byteLength).toBe(7);
-  expect(Array.from(first.value ?? [])).toEqual([37, 80, 68, 70, 45]);
-  expect(Array.from(second.value ?? [])).toEqual([1, 2]);
-  expect(end.done).toBe(true);
-  expect(invokeMock.mock.calls.filter(([command]) => (
-    command === "read_local_library_pdf_chunk"
-  )).map(([, input]) => input.offset)).toEqual([0, 5]);
+test("closes a local PDF upload handle if a binary response is truncated", async () => {
+  invokeMock.mockResolvedValue(undefined);
+  invokeMock.mockResolvedValueOnce({ id: "read-2", byteLength: 7 });
+  invokeMock.mockResolvedValueOnce(new Uint8Array([37, 80, 68, 70, 45]).buffer);
+  await expect(createLocalLibraryPdfFile("/library/Paper.pdf", "Paper.pdf", vi.fn())).rejects.toThrow("PDF 数据不完整");
+  expect(invokeMock).toHaveBeenLastCalledWith("close_library_pdf_upload_read", { id: "read-2" });
 });
 
 test("cancels a streaming import when the response body fails", async () => {

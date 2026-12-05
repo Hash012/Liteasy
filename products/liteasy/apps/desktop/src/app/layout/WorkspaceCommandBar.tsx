@@ -55,13 +55,13 @@ export function WorkspaceCommandBar({ state, windowControls, onOpenAi, onOpenSea
   }, []);
   const actions = state.actions ?? [];
   // Reserve navigation, overflow, and a readable title before allocating commands.
-  const capacity = Math.max(0, Math.floor((width - (onOpenSearch ? 650 : 350) - (state.onOpenPageHistory ? 32 : 0) - (onOpenAi ? 64 : 0) - (windowControls?.available ? 138 : 0)) / 38));
+  const capacity = Math.max(0, Math.floor((width - (onOpenSearch ? 650 : 350) - (state.onOpenPageHistory ? 32 : 0) - (onOpenAi ? 64 : 0) - (windowControls?.customTitleBar ? 138 : 0)) / 38));
   const visibleIds = new Set([...actions].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0)).slice(0, capacity).map((action) => action.id));
   const overflow = [...actions.filter((action) => !visibleIds.has(action.id)), ...(state.overflowActions ?? [])];
   const recovery = getRecoveryRuntime();
   const title = [...(state.breadcrumb?.map((item) => item.label) ?? []), state.title].filter(Boolean).join(" / ");
   // Tauri hit-tests the event target, so each non-interactive surface needs the marker.
-  const dragRegion = windowControls?.available ? true : undefined;
+  const dragRegion = windowControls?.customTitleBar ? true : undefined;
   return (
     <Toolbar ref={root} data-tauri-drag-region={dragRegion} aria-label="工作区命令栏" className={`workspace-command-bar${onOpenSearch ? " has-global-search" : ""}`}>
       <div className="shell-command-wing shell-command-wing-start" data-tauri-drag-region={dragRegion}>
@@ -70,7 +70,7 @@ export function WorkspaceCommandBar({ state, windowControls, onOpenAi, onOpenSea
         <Tooltip content="前进" relationship="description"><Button className="shell-icon-button" appearance="subtle" aria-label="前进" disabled={!state.canGoForward} icon={<ArrowRightRegular />} onClick={state.onGoForward} /></Tooltip>
         {state.onOpenPageHistory ? <Tooltip content="页面历史 · Ctrl+H" relationship="description"><Button className="shell-icon-button" appearance="subtle" aria-label="页面历史" icon={<HistoryRegular />} onClick={state.onOpenPageHistory} /></Tooltip> : null}
       </div>
-      <div className="shell-workspace-title" data-tauri-drag-region={dragRegion} title={recovery ? `隔离恢复资料 · 离线 / ${title}` : title}>{recovery ? "隔离恢复资料 · 离线" : windowControls?.available && title ? `Liteasy · ${title}` : title || "Liteasy"}</div>
+      <div className="shell-workspace-title" data-tauri-drag-region={dragRegion} title={recovery ? `隔离恢复资料 · 离线 / ${title}` : title}>{recovery ? "隔离恢复资料 · 离线" : windowControls?.customTitleBar && title ? `Liteasy · ${title}` : title || "Liteasy"}</div>
       </div>
       {onOpenSearch ? <Tooltip content={`搜索工作区 · ${commandShortcut("global-search")}`} relationship="description"><Button {...restoreSearchFocus} appearance="outline" className="shell-global-search" data-tour="global-search" icon={<SearchRegular />} aria-label="搜索工作区" title={`搜索工作区 · ${commandShortcut("global-search")}`} onClick={onOpenSearch}><span className="shell-global-search-label">搜索工作区</span><kbd>{commandShortcut("global-search")}</kbd></Button></Tooltip> : null}
       <div className="shell-command-wing shell-command-wing-end" data-tauri-drag-region={dragRegion}>
@@ -84,8 +84,8 @@ export function WorkspaceCommandBar({ state, windowControls, onOpenAi, onOpenSea
           <MenuPopover><ActionMenuItems actions={overflow} /></MenuPopover>
         </Menu> : null}
       </div>
-      {windowControls?.available ? <div className="shell-window-controls" data-tauri-drag-region={dragRegion} role="group" aria-label="窗口控制">
-        {windowControls.error ? <span role="alert" className="shell-window-error" data-tauri-drag-region={dragRegion}>{windowControls.error}</span> : null}
+      {windowControls?.error ? <span role="alert" className="shell-window-error" data-tauri-drag-region={dragRegion}>{windowControls.error}</span> : null}
+      {windowControls?.customTitleBar ? <div className="shell-window-controls" data-tauri-drag-region={dragRegion} role="group" aria-label="窗口控制">
         <Tooltip content="最小化窗口" relationship="description"><Button appearance="subtle" aria-label="最小化窗口" icon={<SubtractRegular />} onClick={windowControls.minimize} /></Tooltip>
         <Tooltip content={windowControls.maximized ? "还原窗口" : "最大化窗口"} relationship="description"><Button appearance="subtle" aria-label={windowControls.maximized ? "还原窗口" : "最大化窗口"} icon={windowControls.maximized ? <SquareMultipleRegular /> : <SquareRegular />} onClick={windowControls.toggleMaximize} /></Tooltip>
         <Tooltip content="关闭窗口" relationship="description"><Button className="shell-window-close" appearance="subtle" aria-label="关闭窗口" icon={<DismissRegular />} onClick={windowControls.close} /></Tooltip>

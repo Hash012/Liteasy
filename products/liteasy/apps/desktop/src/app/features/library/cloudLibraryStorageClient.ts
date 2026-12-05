@@ -295,42 +295,6 @@ function createBoundCloudLibraryStorageClient({
     return jsonResponse<CloudLibraryUploadResult>(response);
   }
 
-  async function uploadStreamOnce(input: {
-    createBody: () => Promise<ReadableStream<Uint8Array>>;
-    duplicateAction?: "cancel" | "save_copy";
-    expectedRevision: number;
-    fileName: string;
-    folderId?: string;
-    scope: CloudLibraryScope;
-  }) {
-    const sessionId = requireSessionId();
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${sessionId}`,
-      "Content-Type": "application/pdf",
-      "X-Idempotency-Key": createIdempotencyKey(),
-      "X-Liteasy-Expected-Revision": String(input.expectedRevision),
-      "X-Liteasy-File-Name": encodeURIComponent(input.fileName),
-      "X-Liteasy-Scope-Id": input.scope.scopeId,
-      "X-Liteasy-Scope-Type": input.scope.scopeType,
-      "X-Liteasy-Session-Id": sessionId
-    };
-    if (input.folderId) headers["X-Liteasy-Folder-Id"] = input.folderId;
-    if (input.duplicateAction) {
-      headers["X-Liteasy-Duplicate-Action"] = input.duplicateAction;
-    }
-    const requestInit = {
-      body: await input.createBody(),
-      duplex: "half",
-      headers,
-      method: "POST"
-    } as RequestInit & { duplex: "half" };
-    const response = await request(
-      apiUrl(endpoint, "/v1/library/documents/upload"),
-      requestInit
-    );
-    return jsonResponse<CloudLibraryUploadResult>(response);
-  }
-
   return {
     downloadDocumentStream(
       scope: CloudLibraryScope,
@@ -451,23 +415,6 @@ function createBoundCloudLibraryStorageClient({
         "save_copy",
         input.expectedRevision
       );
-    },
-
-    async uploadDocumentStream(input: {
-      createBody: () => Promise<ReadableStream<Uint8Array>>;
-      expectedRevision: number;
-      fileName: string;
-      folderId?: string;
-      onDuplicate?: (result: CloudLibraryUploadResult) => boolean | Promise<boolean>;
-      scope: CloudLibraryScope;
-    }) {
-      const initial = await uploadStreamOnce(input);
-      if (initial.status !== "duplicate") return initial;
-      const saveCopy = input.onDuplicate ? await input.onDuplicate(initial) : false;
-      return uploadStreamOnce({
-        ...input,
-        duplicateAction: saveCopy ? "save_copy" : "cancel"
-      });
     },
 
     async listDocuments(scope: CloudLibraryScope, status: "active" | "all" | "trashed" = "active") {

@@ -279,15 +279,16 @@ test("allows CORS preflight from packaged and legacy Tauri desktop origins", asy
     const response = await invokeHandler({
       method: "OPTIONS",
       headers: {
-        "access-control-request-headers": "content-type",
+        "access-control-request-headers": "content-type, x-liteasy-expected-revision",
         "access-control-request-method": "POST",
         origin
       },
-      url: "/v1/research/external-knowledge"
+      url: "/v1/library/documents/upload"
     });
 
     assert.equal(response.statusCode, 204);
     assert.equal(response.headers["Access-Control-Allow-Origin"], origin);
+    assert.match(response.headers["Access-Control-Allow-Headers"], /X-Liteasy-Expected-Revision/);
   }
 });
 

@@ -4,7 +4,7 @@
 
 面向用户的完整步骤已收录到应用内 **帮助 → 文献与阅读 → 连接 ChatGPT Review 论文评论**，也可阅读 [用户手册正文](../../apps/desktop/src/app/features/help/articles/chatgpt-comment-review.md)。本文件保留服务配置和协议验证说明。
 
-首期支持 **Linux/macOS Tauri 桌面版 + Node.js 20+**。Windows 的现有 external Agent host 尚无传输实现；浏览器版没有本机 host。此目录可独立安装，不依赖 `development/` 或 `tmp/`。
+需要 **Windows、macOS 或 Linux 的 Liteasy Tauri 桌面版**和 **Node.js 20 或以上**。此目录可独立安装，不依赖 `development/` 或 `tmp/`。
 
 ## 架构与范围
 
@@ -37,7 +37,7 @@ npm test
 
 使用包含本次前端改动的 Liteasy 桌面版，并以同一操作系统用户运行连接进程。开发时可在另一个终端启动 `products/liteasy/apps/desktop` 下的 `npm run tauri dev`。
 
-默认 socket 与桌面宿主一致：Linux 为 `$XDG_DATA_HOME/com.liteasy.desktop/agent.sock`（未设置时使用 `~/.local/share`）；macOS 为 `~/Library/Application Support/com.liteasy.desktop/agent.sock`。自定义时给桌面与本服务设置同一个 `LITEASY_AGENT_SOCKET`。
+默认 socket 与桌面宿主一致：Linux 为 `$XDG_DATA_HOME/com.liteasy.desktop/agent.sock`（未设置时使用 `~/.local/share`）；macOS 为 `~/Library/Application Support/com.liteasy.desktop/agent.sock`。macOS 和 Linux 自定义时给桌面与本服务设置同一个 `LITEASY_AGENT_SOCKET`。Windows 使用当前登录会话的本地命名管道，连接服务自动从 `%LOCALAPPDATA%\com.liteasy.desktop\agent-pipe` 读取端点。
 
 ## 方式 A：私有 Secure MCP Tunnel + stdio
 
@@ -107,4 +107,4 @@ npx playwright test src/tests/browser/paperReview.browser.spec.ts
 
 自动化测试使用构造评论和受控桌面 socket；它们验证协议与隔离，不代表真实 ChatGPT 已完成评审。浏览器截图位于桌面 `test-results/paper-review-share.png`，是测试夹具界面，不包含用户数据。
 
-尚需以真实账号连接 ChatGPT，并在 Linux/macOS 桌面端验收完整链路；尤其核对隧道可用权限、每条评论覆盖率、PDF 无文本层提示和停止共享后的拒绝行为。Windows、团队评论、图片/手绘、多用户远程部署及评审写回不在本期实现范围。
+尚需以真实账号连接 ChatGPT，并在目标桌面平台验收完整链路；尤其核对隧道可用权限、每条评论覆盖率、PDF 无文本层提示和停止共享后的拒绝行为。共享范围为当前论文的个人文字评论。
