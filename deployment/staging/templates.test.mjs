@@ -112,34 +112,33 @@ test("maintenance scheduling reports success and failure to the system log", () 
   assert.match(timer, /Persistent=true/);
 });
 
-test("the beginner runbook keeps critical deployment and recovery steps explicit", () => {
+test("the staging runbook keeps deployment, migrations and recovery tied to the running project", () => {
   const runbook = fs.readFileSync(new URL("README.md", directory), "utf8");
   for (const expected of [
-    "本文当前是否完整",
-    "先确认公网 IP 不会在停机后变化",
-    "/opt/liteasy/repository",
-    "Settings -> Deploy keys -> Add deploy key",
-    "git checkout --detach <git-sha>",
-    "迁移前不能跳过手工备份",
+    "COMPOSE_PROJECT=liteasy-staging",
+    "COMPOSE_FILE=/opt/liteasy/deploy/compose.yaml",
+    "CONFIG_ENV=/etc/liteasy/staging/config.env",
+    'sudo docker compose -p "$COMPOSE_PROJECT" --env-file "$CONFIG_ENV" -f "$COMPOSE_FILE"',
+    "dc config --quiet",
+    "SELECT name, checksum_sha256 FROM schema_migrations ORDER BY name;",
+    "在迁移前为受影响的数据库建立可恢复备份",
+    "dc --profile migration run --rm --no-deps liteasy-migrate",
+    "dc --profile migration run --rm --no-deps intuecho-migrate",
     "liteasy-staging-maintenance.timer",
-    "result=failure test=true",
-    "执行一次隔离的 RDS 时间点恢复演练",
-    "后续版本如何更新部署",
-    "没有新迁移时的仅应用回滚",
-    "已应用新迁移时如何处理",
-    "Authenticode 是当前强制停止点",
-    "公开下载路径是当前强制停止点"
+    "没有新迁移时的应用回滚",
+    "用迁移前备份或 PITR 恢复到隔离实例",
+    "禁止删除 `schema_migrations` 记录或改写已应用的 SQL"
   ]) {
     assert.ok(runbook.includes(expected), `missing runbook requirement: ${expected}`);
   }
-  for (const databaseUser of [
-    "user=liteasy_app",
-    "user=liteasy_migrator",
-    "user=intuecho_app",
-    "user=intuecho_migrator",
-    "user=keycloak_app"
+  for (const [service, roles] of [
+    ["liteasy-api", ["liteasy_app", "liteasy_migrator"]],
+    ["intuecho-api", ["intuecho_app", "intuecho_migrator"]],
+    ["keycloak", ["keycloak_app"]]
   ]) {
-    assert.ok(runbook.includes(databaseUser), `missing RDS connection check: ${databaseUser}`);
+    assert.ok(runbook.includes(`(templates/${service}.env.example)`));
+    const template = fs.readFileSync(new URL(`templates/${service}.env.example`, directory), "utf8");
+    for (const role of roles) assert.ok(template.includes(role), `missing RDS role: ${role}`);
   }
   assert.doesNotMatch(runbook, /git clone <你的只读仓库地址>/);
 });
