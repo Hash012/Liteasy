@@ -13,6 +13,7 @@ import type {
   ThinReadingNodeV2,
   VisualizationIntentV1
 } from "../features/thin-reading/thinReading.types";
+import { resolveThinReadingVisualizationIntentRequest } from "../features/thin-reading/thinReadingPromptRegistry";
 import { parseVisualizationArtifact } from "../features/visualization/visualizationArtifact.schema";
 import type { VisualizationArtifactV1 } from "../features/visualization/visualizationArtifact.types";
 import { VisualizationOrchestrationClientError } from "../features/visualization/visualizationOrchestrationClient";
@@ -32,12 +33,13 @@ export type ThinReadingVisualizationCancellationReason =
 type ActiveRequest = {
   abortController: AbortController;
   artifactId: string;
-  intent: VisualizationIntentV1;
   nodeId: string;
-  requestId: string;
+  requestId?: string;
 };
 
 export type UseThinReadingVisualizationControllerInput = {
+  acknowledgeVisualization?: (requestId: string) => void;
+  pendingVisualizations?: () => readonly PendingVisualizationRequest[];
   cancelGeneration?: (input: {
     artifactId: string;
     nodeId: string;
@@ -51,6 +53,12 @@ export type UseThinReadingVisualizationControllerInput = {
   getThinReadingDocument: (artifactId: string) => ThinReadingDocumentV2 | undefined;
   initialReadyArtifacts?: readonly VisualizationArtifactV1[];
   onDocumentUpdated: (document: ThinReadingDocumentV2) => void;
+  planVisualization?: (
+    input: ThinReadingVisualizationNodeInput,
+    availableModalities: MultimodalVisualizationCapability["availableModalities"],
+    signal: AbortSignal
+  ) => Promise<VisualizationIntentV1 | null>;
+  automaticPlanningEnabled?: boolean;
   resumeVisualization?: (
     request: PendingVisualizationRequest,
     signal: AbortSignal
@@ -64,6 +72,13 @@ export type UseThinReadingVisualizationControllerInput = {
     enabled: boolean
   ) => Promise<MultimodalVisualizationCapability>;
 };
+
+function samePaperEvidence(before: ThinReadingNodeV2, after: ThinReadingNodeV2, ids: readonly string[]) {
+  const selected = (node: ThinReadingNodeV2) => (node.evidence.paperEvidenceSpans ?? [])
+    .filter(({ id }) => ids.includes(id))
+    .map(({ id, paperId, page, quote }) => [id, paperId, page, quote]);
+  return JSON.stringify(selected(before)) === JSON.stringify(selected(after));
+}
 
 function requestKey(artifactId: string, nodeId: string) {
   return `${artifactId}:${nodeId}`;
@@ -88,20 +103,21 @@ function intentsMatch(left: VisualizationIntentV1, right: VisualizationIntentV1)
 
 function omissionReason(
   capability: MultimodalVisualizationCapability,
-  intent: VisualizationIntentV1,
-  locallyEnabled: boolean
+  intent: Pick<VisualizationIntentV1, "requestedBy" | "candidateModalities">,
+  locallyEnabled: boolean,
+  requireAvailableQuota = true
 ): ThinReadingVisualizationOmissionReason | undefined {
   if (!capability.allowed) {
     return "capability_unavailable";
   }
-  if (!locallyEnabled || !capability.enabled) {
-    return "preference_disabled";
-  }
   if (!capability.serviceAvailable) {
     return "service_unavailable";
   }
-  if (!capability.quota.available) {
+  if (requireAvailableQuota && !capability.quota.available) {
     return "quota_unavailable";
+  }
+  if (!locallyEnabled || !capability.enabled) {
+    return "preference_disabled";
   }
   if (intent.requestedBy === "explicit_user_request" && !capability.explicitRequestsAllowed) {
     return "explicit_request_unavailable";
@@ -113,12 +129,16 @@ function omissionReason(
 }
 
 export function useThinReadingVisualizationController({
+  automaticPlanningEnabled = false,
+  acknowledgeVisualization,
+  pendingVisualizations,
   cancelGeneration,
   generateVisualization,
   getCapability,
   getThinReadingDocument,
   initialReadyArtifacts = [],
   onDocumentUpdated,
+  planVisualization,
   resumeVisualization,
   saveThinReadingDocument,
   setVisualizationPreference
@@ -143,6 +163,18 @@ export function useThinReadingVisualizationController({
       return;
     }
     setStatuses((current) => ({ ...current, [nodeId]: status }));
+  }
+
+  function omit(nodeId: string, reasonCode: ThinReadingVisualizationOmissionReason) {
+    const status = { reasonCode, status: "omitted" } as const;
+    setNodeStatus(nodeId, status);
+    return status;
+  }
+
+  function queueSave<T>(artifactId: string, save: () => Promise<T>) {
+    const pending = (saveQueuesRef.current.get(artifactId) ?? Promise.resolve()).then(save);
+    saveQueuesRef.current.set(artifactId, pending.then(() => undefined, () => undefined));
+    return pending;
   }
 
   function cancelRemoteGeneration(input: {
@@ -170,21 +202,17 @@ export function useThinReadingVisualizationController({
   ) {
     const requests = [...activeRequestsRef.current.values()];
     activeRequestsRef.current.clear();
-    requests.forEach((request) => {
-      request.abortController.abort();
-      setNodeStatus(request.nodeId, {
-        reasonCode: reason === "preference_disabled" ? "preference_disabled" : "stale_request",
-        status: "omitted"
-      });
-      cancelRemoteGeneration({
-        artifactId: request.artifactId,
-        nodeId: request.nodeId,
-        reason,
-        requestId: request.requestId
-      });
-    });
+    requests.forEach((request) => abortRequest(request, reason));
     if (options.resetStatuses && mountedRef.current) {
       setStatuses({});
+    }
+  }
+
+  function abortRequest(request: ActiveRequest, reason: ThinReadingVisualizationCancellationReason) {
+    request.abortController.abort();
+    omit(request.nodeId, reason === "preference_disabled" ? "preference_disabled" : "stale_request");
+    if (request.requestId) {
+      cancelRemoteGeneration({ artifactId: request.artifactId, nodeId: request.nodeId, reason, requestId: request.requestId });
     }
   }
 
@@ -218,7 +246,7 @@ export function useThinReadingVisualizationController({
     }
 
     const capability = currentCapability();
-    const reasonCode = omissionReason(capability, intent, locallyEnabledRef.current);
+    const reasonCode = omissionReason(capability, intent, locallyEnabledRef.current, !recovery);
     if (reasonCode || (recovery ? !resumeVisualization : !generateVisualization)) {
       if (recovery) {
         cancelRemoteGeneration({
@@ -247,7 +275,6 @@ export function useThinReadingVisualizationController({
     const activeRequest: ActiveRequest = {
       abortController,
       artifactId: input.artifactId,
-      intent,
       nodeId: input.node.id,
       requestId
     };
@@ -292,9 +319,11 @@ export function useThinReadingVisualizationController({
       if (
         abortController.signal.aborted ||
         latestRequest?.requestId !== requestId ||
-        !latestIntent ||
+        !latestIntent || !latestNode ||
+        !samePaperEvidence(input.node, latestNode, intent.evidenceIds) ||
         !intentsMatch(intent, latestIntent) ||
-        omissionReason(latestCapability, intent, locallyEnabledRef.current)
+        // The completed request can use the last available quota unit.
+        omissionReason(latestCapability, intent, locallyEnabledRef.current, false)
       ) {
         const status = { reasonCode: "stale_request", status: "omitted" } as const;
         if (latestRequest?.requestId === requestId) {
@@ -325,8 +354,7 @@ export function useThinReadingVisualizationController({
         return status;
       }
 
-      const previousSave = saveQueuesRef.current.get(input.artifactId) ?? Promise.resolve();
-      const persistResult = previousSave.then(async () => {
+      const didPersist = await queueSave(input.artifactId, async () => {
         const currentRequest = activeRequestsRef.current.get(key);
         const freshCapability = currentCapability();
         const currentDocument = getThinReadingDocument(input.artifactId);
@@ -340,16 +368,15 @@ export function useThinReadingVisualizationController({
           !currentDocument ||
           !currentNode ||
           !currentIntent ||
+          !samePaperEvidence(input.node, currentNode, intent.evidenceIds) ||
           !intentsMatch(intent, currentIntent) ||
-          omissionReason(freshCapability, intent, locallyEnabledRef.current)
+          omissionReason(freshCapability, intent, locallyEnabledRef.current, false)
         ) {
           return false;
         }
         const existingArtifactIds = new Set(currentNode.visualizations.map((artifact) => artifact.artifactId));
         const mergedArtifacts = artifacts.filter((artifact) => !existingArtifactIds.has(artifact.artifactId));
-        if (mergedArtifacts.length === 0) {
-          return false;
-        }
+        if (mergedArtifacts.length === 0) return true;
         const nextDocument: ThinReadingDocumentV2 = {
           ...currentDocument,
           nodes: {
@@ -371,18 +398,13 @@ export function useThinReadingVisualizationController({
           activeRequestsRef.current.get(key)?.requestId !== requestId ||
           !postSaveIntent ||
           !intentsMatch(intent, postSaveIntent) ||
-          omissionReason(currentCapability(), intent, locallyEnabledRef.current)
+          omissionReason(currentCapability(), intent, locallyEnabledRef.current, false)
         ) {
           return false;
         }
         onDocumentUpdated(nextDocument);
         return true;
       });
-      saveQueuesRef.current.set(
-        input.artifactId,
-        persistResult.then(() => undefined, () => undefined)
-      );
-      const didPersist = await persistResult;
       if (!didPersist) {
         if (activeRequestsRef.current.get(key)?.requestId === requestId) {
           activeRequestsRef.current.delete(key);
@@ -391,7 +413,8 @@ export function useThinReadingVisualizationController({
         return { reasonCode: "stale_request", status: "omitted" } as const;
       }
       activeRequestsRef.current.delete(key);
-      setReadyArtifacts((current) => [...current, ...artifacts]);
+      acknowledgeVisualization?.(requestId);
+      setReadyArtifacts((current) => [...current, ...artifacts.filter((item) => !current.some((saved) => saved.artifactId === item.artifactId))]);
       const status = { artifacts, status: "ready" } as const;
       setNodeStatus(input.node.id, status);
       return status;
@@ -416,6 +439,79 @@ export function useThinReadingVisualizationController({
 
   function startVisualization(input: ThinReadingVisualizationNodeInput) {
     return runVisualization(input);
+  }
+
+  async function visualizeSavedNode(input: ThinReadingVisualizationNodeInput, retry = false) {
+    const { artifactId } = input;
+    const document = getThinReadingDocument(artifactId);
+    const node = document?.nodes[input.node.id];
+    if (!document || !node) return;
+    const key = requestKey(artifactId, node.id);
+    if (node.visualizations.length > 0 || activeRequestsRef.current.has(key)) return;
+    if (node.visualizationDecision?.status === "accepted") {
+      const pending = pendingVisualizations?.().find((item) => item.artifactId === artifactId && item.nodeId === node.id);
+      await runVisualization({ artifactId, document, node }, pending);
+      return;
+    }
+    const explicit = resolveThinReadingVisualizationIntentRequest(node.source);
+    if (!explicit && (retry || !automaticPlanningEnabled || !node.evidence.readingReview)) return;
+
+    const capability = currentCapability();
+    const candidateModalities: VisualizationIntentV1["candidateModalities"] = explicit?.candidateModalities ?? capability.availableModalities;
+    const requestedBy = explicit ? "explicit_user_request" : "automatic";
+    const denied = omissionReason(capability, { candidateModalities, requestedBy }, locallyEnabledRef.current);
+    if (denied || !planVisualization || !generateVisualization) {
+      if (explicit) omit(node.id, denied ?? "service_unavailable");
+      return;
+    }
+
+    const abortController = new AbortController();
+    const planning = { abortController, artifactId, nodeId: node.id };
+    const signal = abortController.signal;
+    activeRequestsRef.current.set(key, planning);
+    setNodeStatus(node.id, { status: "planning" });
+    const isCurrent = () => !signal.aborted && activeRequestsRef.current.get(key) === planning;
+    try {
+      const intent = await planVisualization({ artifactId, document, node }, capability.availableModalities.filter((modality) =>
+        candidateModalities.includes(modality)
+      ), signal);
+      if (!isCurrent()) return;
+      if (!intent) {
+        if (explicit) omit(node.id, "intent_unavailable");
+        else setNodeStatus(node.id, { status: "idle" });
+        return;
+      }
+      const persisted = await queueSave(artifactId, async () => {
+        const reason = omissionReason(currentCapability(), intent, locallyEnabledRef.current);
+        const latest = getThinReadingDocument(artifactId);
+        const currentNode = latest?.nodes[node.id];
+        if (!isCurrent() || !latest || !currentNode || currentNode.evidence !== node.evidence) return;
+        if (reason) {
+          omit(node.id, reason);
+          return;
+        }
+        const plannedNode: ThinReadingNodeV2 = { ...currentNode, visualizationDecision: { intent, status: "accepted" } };
+        const document = { ...latest, nodes: { ...latest.nodes, [node.id]: plannedNode } };
+        await saveThinReadingDocument(artifactId, document, signal);
+        const savedAgainst = getThinReadingDocument(artifactId);
+        if (!isCurrent() || !savedAgainst || savedAgainst.nodes[node.id] !== currentNode) return;
+        const updated = { ...savedAgainst, nodes: { ...savedAgainst.nodes, [node.id]: plannedNode } };
+        onDocumentUpdated(updated);
+        return { artifactId, document: updated, node: plannedNode };
+      });
+      if (persisted && isCurrent()) {
+        activeRequestsRef.current.delete(key);
+        await startVisualization(persisted);
+      } else if (isCurrent()) {
+        setStatuses((current) => current[node.id]?.status === "planning"
+          ? { ...current, [node.id]: { status: "idle" } }
+          : current);
+      }
+    } catch {
+      if (isCurrent()) omit(node.id, "generation_failed");
+    } finally {
+      if (activeRequestsRef.current.get(key) === planning) activeRequestsRef.current.delete(key);
+    }
   }
 
   async function resumePendingVisualization(request: PendingVisualizationRequest) {
@@ -445,20 +541,10 @@ export function useThinReadingVisualizationController({
     const matches = [...activeRequestsRef.current.entries()].filter(([, request]) => (
       request.nodeId === nodeId
     ));
-    await Promise.all(matches.map(async ([key, request]) => {
+    matches.forEach(([key, request]) => {
       activeRequestsRef.current.delete(key);
-      request.abortController.abort();
-      setNodeStatus(request.nodeId, {
-        reasonCode: reason === "preference_disabled" ? "preference_disabled" : "stale_request",
-        status: "omitted"
-      });
-      cancelRemoteGeneration({
-        artifactId: request.artifactId,
-        nodeId: request.nodeId,
-        reason,
-        requestId: request.requestId
-      });
-    }));
+      abortRequest(request, reason);
+    });
   }
 
   async function setEnabled(enabled: boolean) {
@@ -501,6 +587,7 @@ export function useThinReadingVisualizationController({
     resumePendingVisualization,
     setEnabled,
     startVisualization,
+    visualizeSavedNode,
     statuses
   };
 }

@@ -202,6 +202,8 @@
   "settings.section.archive.description": "将选定文献、关联笔记和批注归档，校验并还原到新的文件夹。",
   "settings.section.library.title": "文献库与备份",
   "settings.section.library.description": "管理文献库目录、导入旧库或创建本地备份。",
+  "settings.section.artifactBackup.title": "AI 产物云备份",
+  "settings.section.artifactBackup.description": "可选的 Liteasy 自动备份和历史产物恢复。",
   "settings.section.webdav.title": "WebDAV 同步",
   "settings.section.webdav.description": "选择同步文献、笔记、白板、画像、外部目录与密钥。",
   "settings.section.devices.title": "手机与设备",

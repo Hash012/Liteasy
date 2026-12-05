@@ -36,7 +36,7 @@ function subject(value) {
 }
 
 function startInput(value) {
-  const input = record(value, new Set(["artifactId", "nodeId", "requestId", "requestedArtifactCount"]), "visualization_request_invalid");
+  const input = record(value, new Set(["artifactId", "nodeId", "requestId", "requestedArtifactCount", "source"]), "visualization_request_invalid");
   if (!Number.isSafeInteger(input.requestedArtifactCount) || input.requestedArtifactCount < 1 || input.requestedArtifactCount > 2) {
     throw new VisualizationServiceError("visualization_requested_count_invalid");
   }
@@ -44,6 +44,7 @@ function startInput(value) {
     artifactId: identifier(input.artifactId, "visualization_artifact_id_invalid", 160),
     nodeId: identifier(input.nodeId, "visualization_node_id_invalid", 160),
     requestId: identifier(input.requestId, "visualization_request_id_invalid"),
+    ...(input.source !== undefined ? { source: input.source } : {}),
     requestedArtifactCount: input.requestedArtifactCount
   };
 }
@@ -65,7 +66,7 @@ export function visualizationOrchestrationReason(error) {
   }
   if (code === "visualization_preference_disabled") return "preference_disabled";
   if (code === "visualization_quota_exceeded" || code === "visualization_quota_unconfigured") return "quota_exhausted";
-  if (code === "visualization_source_access_revoked" ||
+  if (code === "visualization_source_access_revoked" || code === "thin_reading_visualization_source_access_revoked" ||
     (typeof code === "string" && (code.includes("external_grant") || code.includes("external_source_expired")))) {
     return "source_access_revoked";
   }
@@ -135,7 +136,8 @@ export class VisualizationOrchestrationService {
       source = await this.sourceResolver.resolve({
         artifactId: input.artifactId,
         nodeId: input.nodeId,
-        subjectId
+        subjectId,
+        ...(input.source !== undefined ? { source: input.source } : {})
       });
     } catch (error) {
       throw sourceError(error);
@@ -151,7 +153,11 @@ export class VisualizationOrchestrationService {
     let projection;
     try {
       projection = await this.generationRepository.create(subjectId, {
-        ...input,
+        artifactId: input.artifactId,
+        nodeId: input.nodeId,
+        requestId: input.requestId,
+        requestedArtifactCount: input.requestedArtifactCount,
+        ...(input.source !== undefined && !reasonCode ? { submittedSource: input.source } : {}),
         artifactRevision: source.artifactRevision,
         intentHash: source.intentHash,
         traceId

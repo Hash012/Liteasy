@@ -68,6 +68,7 @@ export type LeftPaneProps = {
   cloudTreeRevision?: number;
   documentMetadataSyncMessage?: string;
   documentMetadataSyncResult: DocumentMetadataSyncResult | null;
+  artifactBackupPanel?: import("react").ReactNode;
   documentMetadataSyncStatus: DocumentMetadataSyncStatus;
   exportError?: string;
   exportRecords: ArtifactExportRecord[];
@@ -229,6 +230,7 @@ export function LeftPane({
   cloudTreeRevision,
   documentMetadataSyncMessage,
   documentMetadataSyncResult,
+  artifactBackupPanel,
   documentMetadataSyncStatus,
   exportError,
   exportRecords,
@@ -428,6 +430,7 @@ export function LeftPane({
         ) : leftRailView === "settings" ? (
           <SettingsPane
             accountSession={accountSession}
+            artifactBackupPanel={artifactBackupPanel}
             navigationRequest={settingsNavigationRequest}
             localScope={contextScopeId ?? (accountScopeId ? `user:${accountScopeId}` : "local")}
             documentMetadataSyncMessage={documentMetadataSyncMessage}

@@ -33,6 +33,7 @@ import {
   resolvePaperIdentityMap
 } from "../paper-identity/paperIdentity";
 import { describeDeepDiveTarget } from "./thinReadingDeepDiveTarget";
+import { canonicalResourceJson } from "../resource-filesystem/resourceFileContent";
 
 export type ThinReadingBranchOption = {
   child: ThinReadingNode;
@@ -927,10 +928,11 @@ export function findThinReadingChildBySource(
   if (!parent) {
     return null;
   }
-  const sourceKey = JSON.stringify(source);
-  const childId = parent.childIds.find((candidateId) =>
-    JSON.stringify(document.nodes[candidateId]?.source) === sourceKey
-  );
+  const sourceKey = canonicalResourceJson(source);
+  const childId = parent.childIds.find((candidateId) => {
+    const child = document.nodes[candidateId];
+    return child && canonicalResourceJson(child.source) === sourceKey;
+  });
   return childId ? document.nodes[childId] ?? null : null;
 }
 

@@ -1,5 +1,6 @@
 import { evidenceAnswerRevision } from "../evidence/evidenceReport";
 import { thinReadingEvidenceReport } from "./thinReadingEvidenceReport";
+import { resolveThinReadingVisualizationIntentRequest } from "./thinReadingPromptRegistry";
 import type { ThinReadingGenerationContext, ThinReadingNodeSeed } from "./thinReading.types";
 import type { PreparedMultiPaperAnalysis } from "../paper-analysis/analysis.types";
 import type { GenerateAnswerInput, ModelGenerationResult } from "../models/modelGateway";
@@ -87,6 +88,9 @@ export async function generateAdaptiveThinReading(input: {
       "请生成简短、可逐层展开的结构化薄读讲解。",
       mode === "rigorous" ? "严谨模式：在当前层范围内核对关键结论和条件，区分证据、推断和不确定项，避免扩展成全文审阅。" : "快速模式：直接讲清问题、核心思路和价值；不确定之处直接说明。",
       "正文放在 summary，可用 Markdown 段落与标题。paperEvidence 只使用下列真实证据 ID，不编造引用；omittedSections 提供可继续深入的主题。",
+      ...(resolveThinReadingVisualizationIntentRequest(input.context.source) ? [
+        "用户请求了可视化。在正文中说明原文支持的步骤、部件或关系，并在 paperEvidence 保留支撑这些关系的原文证据 ID。图形由后续步骤处理。"
+      ] : []),
       "recommendedFigures 最多选择 1 张有助理解本层的原论文插图；无必要则返回空数组。正文已有 [[[...]]] 深入入口时 omittedSections 返回空数组，否则最多给 2 个未展开主题。",
       `阅读上下文（数据）：${JSON.stringify(promptContext(input.context))}`,
       ...input.prepared.evidence.map((item) => `[${item.id}] ${item.paperTitle} 第 ${item.page} 页\n${item.quote}`)

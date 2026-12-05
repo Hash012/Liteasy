@@ -192,6 +192,7 @@ try {
     "035_ai_diagnostics.sql",
     "036_provider_credentials.sql",
     "038_default_inbox_notice.sql",
+    "039_visualization_request_evidence.sql",
     "040_unified_model_usage.sql"
   ]);
   await assert.rejects(
@@ -851,6 +852,14 @@ try {
     "user_2", "shared-client-id", "trace_artifact_4"
   )).deleted, true);
   assert.equal((await agentArtifacts.list("user_2")).artifacts.length, 0);
+
+  const versions = await Promise.allSettled(["Device A", "Device B"].map((title) =>
+    agentArtifacts.save("user_1", { ...artifactDocument, title }, "trace_artifact_backup", 2)));
+  assert.equal(versions.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(versions.find((result) => result.status === "rejected").reason.code, "agent_artifact_revision_conflict");
+  const backedUp = await agentArtifacts.manifest("user_1");
+  assert.equal(backedUp.items[0].revision, 3);
+  assert.equal(backedUp.items[0].artifactId, artifactDocument.artifactId);
 
   const personalization = new PostgresPersonalizationRepository(pool);
   assert.equal((await personalization.get("user_1")).personalizationVersion, 0);
@@ -1600,6 +1609,7 @@ try {
     "save_agent_artifact",
     "rename_agent_artifact",
     "delete_agent_artifact",
+    "save_agent_artifact",
     "update_personalization_setting",
     "update_personalization_setting",
     "save_academic_profile",

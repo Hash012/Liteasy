@@ -6,7 +6,7 @@ import type { GenerateAnswerInput, ModelGenerationResult } from "../app/features
 
 afterEach(() => { vi.useRealTimers(); });
 function fixture(mode: "fast" | "rigorous" = "fast") {
-  const paper = { id: "paper", title: "Test paper", sourcePath: "C:\\Library\\paper.pdf" };
+  const paper = { id: "paper", title: "Test paper", sourcePath: "C:\\Library\\paper.pdf", contentHash: "a".repeat(64) };
   return {
     context: { artifactId: crypto.randomUUID(), source: { kind: "root_overview" as const }, paperIds: [paper.id], depth: 0, targetLanguage: "zh-CN", generationMode: mode },
     prepared: prepareMultiPaperAnalysis({ selectedPapers: [paper], importedChunksByPaperId: { paper: [{ paperId: paper.id, paperTitle: paper.title, page: 2, snippet: "The experiment compares memory usage and throughput.", summary: "Experiment", tags: [] }] }, query: "experiment" }),
@@ -58,6 +58,7 @@ test("interrupt saves draft and resume uses the original model, mode, evidence a
   expect(resumed.mock.calls[0][0].prompt).toContain("已经解释的方法");
   expect(resumed.mock.calls[0][0].prompt).toContain("公开推理");
   expect(reading.rootSeed.evidence.paperEvidenceSpans?.[0].quote).toBe(input.prepared.evidence[0].quote);
+  expect(reading.rootSeed.evidence.paperEvidenceSpans?.[0].paperAnchor?.source.documentHash).toBe("a".repeat(64));
   expect(reading.rootSeed.evidence.readingReview?.mode).toBe("fast");
 });
 

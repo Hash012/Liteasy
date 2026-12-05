@@ -3,7 +3,7 @@ import { researchDocumentSchema, researchDocumentMarkdown } from "../research-sk
 import { artifactMetadataIssueCount, isArtifactPaperRef, projectArtifactMetadata } from "./artifactMetadataProjection";
 import type { AgentArtifactResult } from "./artifact.types";
 import { IntuitionGraphDocumentSchema } from "../intuition-graph/intuitionGraph.schema";
-import { getAccountSessionGeneration, loadStoredAccountSession } from "../account/accountSessionStorage";
+import { getAccountSessionGeneration, isCurrentAccountSessionToken, loadStoredAccountSession } from "../account/accountSessionStorage";
 import { parseAuthoredArtifact } from "../artifact-workflow/authoredArtifact";
 import { contextRefSchema } from "../context/objectContext";
 import { paperAnchorEntitySchema } from "../paper-anchors/paperAnchorEntity";
@@ -79,7 +79,9 @@ export function createArtifactResultClient(input: {
     const base = input.getBaseEndpoint();
     const generation = getAccountSessionGeneration();
     return { base, headers: { Authorization: `Bearer ${token}` }, assertCurrent() {
-      if (generation !== getAccountSessionGeneration() || token !== getAccessToken()?.trim() || base !== input.getBaseEndpoint()) {
+      const currentToken = getAccessToken()?.trim();
+      const renewed = isCurrentAccountSessionToken(token) && currentToken === loadStoredAccountSession()?.sessionId;
+      if (generation !== getAccountSessionGeneration() || (!renewed && token !== currentToken) || base !== input.getBaseEndpoint()) {
         throw new Error("账号或服务已变化，原账号的产物结果未载入当前工作区。");
       }
     } };

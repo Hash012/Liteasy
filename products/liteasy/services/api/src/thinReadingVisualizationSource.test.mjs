@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveThinReadingVisualizationSource } from "./thinReadingVisualizationSource.mjs";
+import { resolveSubmittedVisualizationSource, resolveThinReadingVisualizationSource } from "./thinReadingVisualizationSource.mjs";
 
 const contentHash = "a".repeat(64);
 
@@ -173,6 +173,47 @@ test("rejects paper evidence when current source access is missing", async () =>
   );
 });
 
+test("resolves desktop evidence to an authorized personal cloud PDF by recorded hash", async (t) => {
+  const paperId = "local-1234-1";
+  const artifact = thinReadingArtifact({ document: { paperIds: [paperId] } });
+  const [span] = artifact.thinReadingDocument.nodes["node-1"].evidence.paperEvidenceSpans;
+  span.paperId = paperId;
+  span.paperAnchor = { id: span.id, snapshot: { quote: span.quote }, source: { documentHash: contentHash, paperId } };
+  const row = { content_hash: contentHash, document_id: "document-own", scope_id: "user-1", scope_type: "user" };
+  const input = { artifactId: "artifact-1", nodeId: "node-1", subjectId: "user-1" };
+
+  const harness = dependencies(artifact, { paperRows: [row] });
+  const result = await resolveThinReadingVisualizationSource(input, harness.value);
+  const [, sql, values] = harness.calls[1];
+  assert.match(sql, /entry.scope_type = 'user' AND entry.scope_id = \$2 AND reference.content_hash = ANY\(\$3::text\[\]\)/);
+  assert.deepEqual(values, [[paperId], "user-1", [contentHash]]);
+  assert.deepEqual(result.documents, [{ documentId: "document-own", isPrimary: true, scopeId: "user-1", scopeType: "user", sourceIdentityHash: contentHash }]);
+  assert.equal(result.evidence[0].paperId, paperId);
+  const rebound = await resolveThinReadingVisualizationSource(input, dependencies(artifact, {
+    paperRows: [{ ...row, document_id: "document-copy" }]
+  }).value);
+  assert.notEqual(rebound.intentHash, result.intentHash);
+
+  for (const [name, paperRows] of [
+    ["another account copy", [{ ...row, scope_id: "other-user" }]],
+    ["organization copy", [{ ...row, scope_id: "org-1", scope_type: "organization" }]],
+    ["a changed document", [{ ...row, document_id: paperId, content_hash: "b".repeat(64) }]],
+    ["local-only PDF", []]
+  ]) {
+    await t.test(name, async () => {
+      await assert.rejects(() => resolveThinReadingVisualizationSource(input, dependencies(artifact, { paperRows }).value),
+        /thin_reading_visualization_source_access_revoked/);
+    });
+  }
+
+  const legacyId = `paper-${contentHash}`;
+  artifact.thinReadingDocument.paperIds = [legacyId];
+  span.paperId = legacyId;
+  delete span.paperAnchor;
+  const legacy = await resolveThinReadingVisualizationSource(input, dependencies(artifact, { paperRows: [row] }).value);
+  assert.equal(legacy.documents[0].documentId, row.document_id);
+});
+
 test("requires an unexpired subject-bound grant for external full-text evidence", async () => {
   const externalHash = "b".repeat(64);
   const externalSource = {
@@ -270,4 +311,23 @@ test("requires a current subject cache record for external metadata evidence", a
     artifactId: "artifact-1", nodeId: "node-1", subjectId: "user-1"
   }, dependencies(artifact, { metadataRows: [{ cache_key: "c".repeat(64), cached_source: source }] }).value);
   assert.equal(resolved.evidence[0].abstract, "External abstract.");
+});
+
+test("accepts only the selected local evidence without a cloud artifact and scopes identity by account", async () => {
+  const intent = thinReadingArtifact().thinReadingDocument.nodes["node-1"].visualizationDecision.intent;
+  const input = { subjectId: "account-a", nodeId: "node-1", source: {
+    kind: "local_pdf", locale: "zh-CN", intent, documentHash: contentHash, paperId: "paper-local",
+    evidence: [{ id: "evidence-1", page: 2, quote: "Synthetic evidence." }]
+  }};
+  const pool = { async query(sql) {
+    assert.match(sql, /entry.scope_type = 'organization'/);
+    return { rows: [] };
+  }};
+  const first = await resolveSubmittedVisualizationSource(input, pool);
+  const second = await resolveSubmittedVisualizationSource({ ...input, subjectId: "account-b" }, pool);
+  assert.equal(first.documents[0].kind, "user_supplied");
+  assert.equal(first.evidence[0].quote, "Synthetic evidence.");
+  assert.notEqual(first.documents[0].documentId, second.documents[0].documentId);
+  await assert.rejects(() => resolveSubmittedVisualizationSource(input, { async query() { return { rows: [{}] }; } }), /source_access_revoked/);
+  await assert.rejects(() => resolveSubmittedVisualizationSource({ ...input, source: { ...input.source, pdf: "bytes" } }, pool), /source_invalid/);
 });

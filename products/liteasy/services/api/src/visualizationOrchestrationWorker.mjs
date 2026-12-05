@@ -96,10 +96,14 @@ export class VisualizationOrchestrationWorker {
   }
 
   async #currentSource(claim) {
+    if (claim.sourceExpiresAt && (!claim.submittedSource || new Date(claim.sourceExpiresAt).getTime() <= Date.now())) {
+      throw failure("stale_artifact");
+    }
     const source = await this.sourceResolver.resolve({
       artifactId: claim.artifactId,
       nodeId: claim.nodeId,
-      subjectId: claim.subjectId
+      subjectId: claim.subjectId,
+      ...(claim.submittedSource ? { source: claim.submittedSource } : {})
     });
     if (source.artifactRevision !== claim.artifactRevision || source.intentHash !== claim.intentHash ||
       source.nodeId !== claim.nodeId) {
@@ -207,7 +211,7 @@ export class VisualizationOrchestrationWorker {
         reservationId: primaryGeneration.reservation.reservationId,
         routeId: primaryGeneration.reservation.routeId,
         routeRevision: primaryGeneration.reservation.routeRevision
-      }, { signal, traceId: claim.traceId });
+      }, { signal, traceId: claim.traceId, generationRequestId: claim.requestId });
       return publication.artifact?.artifactId ?? artifact.artifactId;
     } catch (error) {
       if (!submissionStarted) {

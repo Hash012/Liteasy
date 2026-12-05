@@ -263,6 +263,10 @@ export async function startCloudRuntime(config, dependencies = {}) {
     const storageWorkflows = await pdfUploadService.repairPendingWorkflows();
     const pdfSecurity = await pdfUploadService.assertNoUnverifiedObjects();
     visualizationOrchestrationWorker.scheduleRecovery?.();
+    const evidenceCleanup = setInterval(() => {
+      void visualizationGenerationRepository.expireSubmittedSources?.().catch(() => {});
+    }, 60_000);
+    evidenceCleanup.unref();
     const directorySync = setInterval(() => cloudUsageStatistics.startDirectorySync(), 60 * 60 * 1000);
     directorySync.unref();
     // Keep external directory calls out of readiness.
@@ -274,6 +278,7 @@ export async function startCloudRuntime(config, dependencies = {}) {
       deviceControlService,
       cloudUsageStatistics,
       close: async () => {
+        clearInterval(evidenceCleanup);
         clearInterval(directorySync);
         clearTimeout(initialDirectorySync);
         try {

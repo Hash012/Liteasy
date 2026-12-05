@@ -62,6 +62,7 @@ export function collectPaperAnchors(...groups: readonly (readonly unknown[])[]):
 export type PaperAnchorEvidence = {
   id: string;
   paperId: string;
+  documentHash?: string;
   paperTitle?: string;
   page?: number;
   pageTextStart?: number;
@@ -85,7 +86,9 @@ export function paperAnchorFromEvidence(evidence: PaperAnchorEvidence): PaperAnc
     stored.data.source.paperId === evidence.paperId && stored.data.snapshot.quote === evidence.quote &&
     stored.data.locator.page === evidence.page && stored.data.locator.pageTextStart === evidence.pageTextStart &&
     stored.data.locator.pageTextEnd === evidence.pageTextEnd && stored.data.locator.textExtraction === evidence.textExtraction) {
-    return stored.data;
+    return evidence.documentHash && !stored.data.source.documentHash
+      ? { ...stored.data, source: { ...stored.data.source, documentHash: evidence.documentHash } }
+      : stored.data;
   }
   const page = Number.isInteger(evidence.page) && evidence.page! > 0 ? evidence.page : undefined;
   const hasRange = Number.isInteger(evidence.pageTextStart) && evidence.pageTextStart! >= 0 &&
@@ -94,7 +97,7 @@ export function paperAnchorFromEvidence(evidence: PaperAnchorEvidence): PaperAnc
     schema: "liteasy.paper-anchor/v1",
     id: evidence.id,
     evidenceIds: [evidence.id],
-    source: { paperId: evidence.paperId },
+    source: { paperId: evidence.paperId, ...(evidence.documentHash ? { documentHash: evidence.documentHash } : {}) },
     locator: {
       ...(page ? { page } : {}),
       ...(hasRange ? { pageTextStart: evidence.pageTextStart, pageTextEnd: evidence.pageTextEnd } : {}),

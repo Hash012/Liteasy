@@ -74,7 +74,7 @@ test("authenticates before reading a strict bounded start body and returns 202 w
   assert.equal((await instance.handle("POST", "/v1/account/visualization/requests")).handled, true);
   assert.deepEqual(instance.calls.map(([name]) => name), ["identity", "readJsonBody", "start", "sendJson"]);
   assert.deepEqual(instance.calls[0], ["identity", "Bearer desktop", "liteasy-desktop"]);
-  assert.deepEqual(instance.calls[1], ["readJsonBody", 16 * 1024]);
+  assert.deepEqual(instance.calls[1], ["readJsonBody", 160 * 1024]);
   assert.deepEqual(instance.calls[2], ["start", "user-1", body, "trace-1"]);
   assert.equal(instance.calls[3][1], 202);
 });

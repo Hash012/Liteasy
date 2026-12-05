@@ -1,3 +1,6 @@
+import { useArtifactStorageController } from "../controllers/useArtifactStorageController";
+import { persistRasterAssets } from "../features/visualization/rasterAssetClient";
+import { prepareVisualizationSource } from "../features/visualization/prepareVisualizationSource";
 import { useWorkspaceTrash } from "../controllers/useWorkspaceTrash";
 import { WorkspaceTrashDialog } from "../features/notes/WorkspaceTrashDialog";
 import { usePdfProcessingController } from "../controllers/usePdfProcessingController";
@@ -7,7 +10,6 @@ import { InboxPanel } from "../features/inbox/InboxPanel";
 import { usePickerReaderActivity } from "../controllers/useContextPickerCatalog";
 import { useResearchSkillsController } from "../controllers/useResearchSkillsController";
 import { ResearchSkillsContext } from "../features/research-skills/researchSkillsPort";
-import { withLocalResearchDocuments } from "../features/research-skills/researchArtifactClient";
 import { SurfaceErrorBoundary, SurfaceRenderer } from "../shared/ui/SurfaceErrorBoundary";
 import { projectLibraryPaperInventory } from "../controllers/libraryPaperInventory";
 import { DocumentExportContext } from "../features/document-export/documentExportPort";
@@ -149,8 +151,8 @@ import type {
 import type { PendingVisualizationRequest } from "../features/visualization/visualizationPendingRequestStore";
 import type { VisualizationArtifactV1 } from "../features/visualization/visualizationArtifact.types";
 import { createAssistantHistoryPersistence, createScopedAssistantHistoryPersistence } from "../features/assistant/assistantHistoryPersistence";
-import { createLocalArtifactResultClient } from "../features/artifacts/localArtifactResultClient";
-import { createArtifactResultClient } from "../features/artifacts/artifactResultClient";
+import type { ArtifactResultClient } from "../features/artifacts/artifactResultClient";
+import { ArtifactBackupPanel } from "../features/artifacts/ArtifactBackupPanel";
 import { createArtifactExportClient } from "../features/artifacts/artifactExportClient";
 import type { AgentArtifactGenerationOptions } from "../features/artifacts/useArtifactActions";
 import type { AgentRun } from "../features/agent-api/agentApi.types";
@@ -334,19 +336,7 @@ export function AppShell({
   );
   const assistantHistoryRef = useRef(createAssistantHistoryPersistence());
   const assistantHistoryScopeRef = useRef<string>();
-  const localArtifactResultClientRef = useRef(createLocalArtifactResultClient());
-  const artifactResultClientRef = useRef<ReturnType<typeof createArtifactResultClient> | null>(null);
-  if (!artifactResultClientRef.current) {
-    const cloud = createArtifactResultClient({
-      getBaseEndpoint() {
-        const configured = settingsStoreRef.current.getState()["models.cloud_proxy_endpoint"];
-        return resolveCloudEndpoint(configured, localDevCloudEnv);
-      }
-    });
-    const local = localArtifactResultClientRef.current;
-    const client = () => settingsStoreRef.current.getState()["models.connection_mode"] === "direct" || !loadStoredAccountSession()?.sessionId ? local : cloud;
-    artifactResultClientRef.current = withLocalResearchDocuments({ current: client, local, scope: () => localWorkspaceScope(loadStoredAccountSession()?.userId) });
-  }
+  const artifactResultClientRef = useRef<ArtifactResultClient | null>(null);
   const artifactExportClientRef = useRef<ReturnType<typeof createArtifactExportClient> | null>(null);
   if (!artifactExportClientRef.current) {
     artifactExportClientRef.current = createArtifactExportClient();
@@ -517,7 +507,14 @@ export function AppShell({
   const mineruFiguresByPaperId = Object.fromEntries(
     Object.entries(importJobsByDocumentId).map(([paperId, job]) => [paperId, job.mineruFigures ?? []])
   ) as Record<string, MineruFigure[]>;
-  const artifactAccountId = loadStoredAccountSession()?.userId;
+  const { client: artifactClient, artifactDisk, artifactScopeKey, artifactLibraryKey,
+    artifactBackup, artifactBackupStatus, flushArtifactBackup, restoreArtifact } = useArtifactStorageController({
+    controlPlaneEndpoint: settingsState["models.control_plane_endpoint"],
+    cloudEndpoint: settingsState["models.control_plane_endpoint"],
+    libraryRoot: localLibrarySnapshot?.rootPath
+  });
+  artifactResultClientRef.current = artifactClient;
+
   const multimodalVisualizationCapabilityRef = useRef<MultimodalVisualizationCapability>(
     unavailableMultimodalVisualizationCapability
   );
@@ -533,6 +530,7 @@ export function AppShell({
   ) => Promise<readonly VisualizationArtifactV1[]>>(async () => {
     throw new Error("visualization_account_session_required");
   });
+  const acknowledgeVisualizationRef = useRef<(id: string) => void>(() => undefined);
   const pendingVisualizationRequestsRef = useRef<() => readonly PendingVisualizationRequest[]>(() => []);
   const resumeVisualizationGenerationRef = useRef<(
     request: PendingVisualizationRequest,
@@ -543,11 +541,12 @@ export function AppShell({
 
   const artifactWorkflow = useArtifactWorkflowController({
     artifactStore,
+    automaticThinReadingVisualization: import.meta.env.VITE_LITEASY_AUTOMATIC_THIN_READING_VISUALIZATION === "1",
+    modelTransport: effectiveModelTransport,
     artifactResultClient: artifactResultClientRef.current,
     loadLocalArtifactResults: () => artifactResultClientRef.current!.list(),
-    artifactResultScopeKey: artifactAccountId && settingsState["models.connection_mode"] !== "direct"
-      ? JSON.stringify([settingsState["models.cloud_proxy_endpoint"], loadStoredAccountSession()?.issuer ?? "unverified", artifactAccountId])
-      : undefined,
+    artifactResultScopeKey: artifactScopeKey,
+    artifactLibraryKey,
     cancelAgentRun: (runId, reason) => agentCancelRunnerRef.current(runId, reason),
     cancelThinReadingVisualization: (input) => cancelVisualizationGenerationRef.current(input),
     generateThinReadingVisualization: (request) => generateVisualizationRef.current(request),
@@ -598,6 +597,7 @@ export function AppShell({
     getSelectedPapers: workspaceActions.getSelectedPapers,
     isAgentModelAccessAvailable: () => Boolean(settingsStoreRef.current.getState()["models.connection_mode"] === "direct" || modelTransport || cloudAccessTokenRef.current),
     onAnalysisHint: setAnalysisHint,
+    acknowledgeVisualization: (id) => acknowledgeVisualizationRef.current(id),
     pendingThinReadingVisualizations: () => pendingVisualizationRequestsRef.current(),
     queueImportForPapers: workspaceActions.queueImportForPapers,
     runAgentAnalysis: (artifactType, onProgress, options) =>
@@ -839,6 +839,7 @@ export function AppShell({
   }, []);
 
   const cloudAccount = useCloudAccountController({
+    visualizationWorkspace: artifactLibraryKey,
     accountCapabilitiesTransport,
     accountTransport,
     getSettings: () => settingsStoreRef.current.getState(),
@@ -858,9 +859,24 @@ export function AppShell({
   updateMultimodalVisualizationCapabilityRef.current =
     cloudAccount.actions.setMultimodalVisualizationCapability;
   cancelVisualizationGenerationRef.current = cloudAccount.actions.cancelVisualizationGeneration;
-  generateVisualizationRef.current = cloudAccount.actions.generateVisualization;
+  generateVisualizationRef.current = async (request) => {
+    const source = await prepareVisualizationSource(request, {
+      list: artifactDisk.list,
+      getPaper: (id) => workspaceStoreRef.current.getState().papers.find((paper) => paper.id === id),
+      readPdf: loadPaperPdfBytes,
+      getChunks: (id) => importStoreRef.current.getParsedChunksByDocumentId(id)
+    });
+    const result = await cloudAccount.actions.generateVisualization({ ...request, source });
+    await persistRasterAssets(artifactLibraryKey, result, request.signal);
+    return result;
+  };
+  acknowledgeVisualizationRef.current = cloudAccount.actions.acknowledgeVisualization;
   pendingVisualizationRequestsRef.current = cloudAccount.actions.pendingVisualizationRequests;
-  resumeVisualizationGenerationRef.current = cloudAccount.actions.resumeVisualizationGeneration;
+  resumeVisualizationGenerationRef.current = async (request, signal) => {
+    const result = await cloudAccount.actions.resumeVisualizationGeneration(request, signal);
+    await persistRasterAssets(artifactLibraryKey, result, signal);
+    return result;
+  };
   const assistantScopeId = localWorkspaceScope(accountSession?.userId);
   const externalPapers = useExternalPaperController({
     addExternalPdfToLibrary: workspaceActions.addExternalPdfToLibrary,
@@ -1171,8 +1187,7 @@ export function AppShell({
   const agentRecentState = profileActions.agentRecentStateOverride.trim() || generatedAgentRecentState;
   const objectAgentApiRef = useRef<import("../features/agent-api/agentApi.types").AgentPublicApi>();
   const objectWorkbench = useObjectWorkbenchController({
-    artifactScopeId: artifactResourceScope(artifactAccountId && settingsState["models.connection_mode"] !== "direct"
-      ? JSON.stringify([settingsState["models.cloud_proxy_endpoint"], loadStoredAccountSession()?.issuer ?? "unverified", artifactAccountId]) : undefined).id,
+    artifactScopeId: artifactResourceScope(artifactScopeKey).id,
     scopeId: localWorkspaceScope(accountSession?.userId),
     getApi: () => objectAgentApiRef.current!,
     readPaperBytes: loadPaperPdfBytes,
@@ -1884,7 +1899,15 @@ export function AppShell({
     setAnalysisHint(`正在打开《${paper.title}》第 ${request.page} 页的引用证据。`);
   }
 
+  const artifactBackupPanel = artifactBackup && <ArtifactBackupPanel
+    key={artifactLibraryKey} backup={artifactBackup} status={artifactBackupStatus} flush={flushArtifactBackup}
+    restore={async (entry) => {
+      const message = await restoreArtifact(entry);
+      await artifactWorkflow.actions.reloadArtifactCatalog();
+      return message;
+    }} />;
   const leftPaneProps: Omit<LeftPaneProps, "leftRailView"> = {
+    artifactBackupPanel,
     organizationOpenRequest,
     organizationPanel: <OrganizationSidebarPanel
       accountSession={accountSession}

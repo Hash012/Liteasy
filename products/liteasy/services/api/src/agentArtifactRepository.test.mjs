@@ -89,3 +89,17 @@ test("rejects invalid Agent artifacts before opening a transaction", async () =>
   );
   assert.equal(connected, false);
 });
+
+test("a competing cloud revision cannot be overwritten by a device backup", async () => {
+  const statements = [];
+  const client = {
+    async query(sql) {
+      statements.push(sql);
+      return { rows: /SELECT revision FROM agent_artifacts/.test(sql) ? [{ revision: "3" }] : [] };
+    },
+    release() {}
+  };
+  const repository = new PostgresAgentArtifactRepository({ async connect() { return client; } });
+  await assert.rejects(() => repository.save("user_1", document(), "trace_1", 2), /agent_artifact_revision_conflict/);
+  assert.equal(statements.some((sql) => /INSERT INTO agent_artifacts/.test(sql)), false);
+});

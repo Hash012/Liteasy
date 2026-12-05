@@ -4,12 +4,10 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { Button, Tooltip } from "@fluentui/react-components";
 import type { Root } from "mdast";
 import { type Components } from "react-markdown";
-import {
-  
-  normalizeMarkdownMathDelimiters
-} from "../markdown/MarkdownContent";
+import { normalizeMarkdownMathDelimiters } from "../markdown/MarkdownContent";
 import type { ThinReadingAnchor, ThinReadingSummarySentence } from "./thinReading.types";
 import type { PaperAnchorEntity } from "../paper-anchors/paperAnchorEntity";
+import { buildThinReadingMarkdownRanges, remarkThinReadingBold, thinReadingInlineTerm } from "./thinReadingSummaryMarkup";
 
 type SentenceRange = { end: number; sentence: ThinReadingSummarySentence; start: number };
 type AnchorRange = { anchor: ThinReadingAnchor; end: number; start: number };
@@ -34,32 +32,6 @@ type ThinReadingMarkdownProps = {
   sentences: readonly ThinReadingSummarySentence[];
   summary: string;
 };
-
-/** Preserve the original Markdown separators instead of flattening its lists, tables and math. */
-function buildMarkdownRanges(summary: string, sentences: readonly ThinReadingSummarySentence[]) {
-  let markdown = normalizeMarkdownMathDelimiters(summary);
-  let cursor = 0;
-  let ranges: SentenceRange[] = [];
-  for (const sentence of sentences) {
-    const text = normalizeMarkdownMathDelimiters(sentence.text);
-    const start = markdown.indexOf(text, cursor);
-    if (start < 0) {
-      // Old artifacts sometimes store an edited summary alongside the authoritative evidence text.
-      markdown = sentences.map((entry) => normalizeMarkdownMathDelimiters(entry.text)).join("\n\n");
-      cursor = 0;
-      ranges = sentences.map((entry) => {
-        const length = normalizeMarkdownMathDelimiters(entry.text).length;
-        const range = { end: cursor + length, sentence: entry, start: cursor };
-        cursor += length + 2;
-        return range;
-      });
-      return { markdown, ranges };
-    }
-    ranges.push({ end: start + text.length, sentence, start });
-    cursor = start + text.length;
-  }
-  return { markdown, ranges };
-}
 
 function spanNode(children: MarkdownNode[], properties: Record<string, unknown>): MarkdownNode {
   return { children, data: { hName: "span", hProperties: properties }, type: "thinReadingSpan" };
@@ -114,7 +86,7 @@ function readingMarkupPlugin(ranges: SentenceRange[], anchors: AnchorRange[]) {
             const marks = exactOffsets && !inLink
               ? anchors.filter((range) => range.start >= start && range.end <= start + text.length)
               : [];
-            const terms = !inLink ? [...text.matchAll(/\[\[\[([^\[\]\r\n]{1,240})\]\]\]/gu)] : [];
+            const terms = !inLink ? [...text.matchAll(thinReadingInlineTerm)] : [];
             const cuts = new Set([0, text.length]);
             if (exactOffsets) {
               nodeRanges.forEach((range) => {
@@ -260,7 +232,7 @@ export function ThinReadingMarkdown({
   activeAnchorId, anchors, generating, locale, marksVisible, onDeepen, onSelectAnchor,
   paperAnchors, renderReferences, sentences, summary
 }: ThinReadingMarkdownProps) {
-  const { markdown, ranges } = useMemo(() => buildMarkdownRanges(summary, sentences), [summary, sentences]);
+  const { markdown, ranges } = useMemo(() => buildThinReadingMarkdownRanges(summary, sentences), [summary, sentences]);
   const sentenceById = new Map(sentences.map((sentence) => [sentence.id, sentence]));
   const anchorById = new Map(anchors.map((anchor) => [anchor.id, anchor]));
   const plugin = useMemo(() => readingMarkupPlugin(ranges, anchors.flatMap((anchor) => {
@@ -277,7 +249,7 @@ export function ThinReadingMarkdown({
         components={components}
         normalizeMath={false}
         paperAnchors={paperAnchors}
-        remarkPlugins={[plugin]}
+        remarkPlugins={[remarkThinReadingBold, plugin]}
         streaming={generating}
         content={legacyContent(markdown)}
       />

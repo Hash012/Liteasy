@@ -11,6 +11,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { useArtifactWorkflowController } from "../app/controllers/useArtifactWorkflowController";
 import { createThinReadingDocument } from "../app/features/thin-reading/thinReadingProjection";
+import { createSettingsStore } from "../app/features/settings/settings.store";
+import type { ThinReadingBranchSource, ThinReadingNodeSeed } from "../app/features/thin-reading/thinReading.types";
+import type { ModelTransportRequest } from "../app/features/models/modelHttpClient";
+import type { ThinReadingVisualizationGenerationRequest } from "../app/features/artifacts/artifact.types";
 import { createThinReadingBranchRecoverySnapshot } from "../app/features/artifacts/artifactTaskRecovery";
 import { createArtifactStore } from "../app/features/artifacts/artifact.store";
 import { putDurableEntry } from "../app/features/persistence/durableJsonStore";
@@ -126,7 +130,7 @@ function completedRun(options: {
   };
 }
 
-function completedThinReadingRun(): AgentRun {
+function completedThinReadingRun(seed?: ThinReadingNodeSeed): AgentRun {
   const run = completedRun();
   const answer = run.events.find((event) => event.type === "assistant.message");
   if (!answer || answer.type !== "assistant.message") {
@@ -135,7 +139,7 @@ function completedThinReadingRun(): AgentRun {
   answer.metadata = {
     ...answer.metadata,
     thinReading: {
-      rootSeed: {
+      rootSeed: seed ?? {
         evidence: { externalKnowledge: [], paperEvidence: ["evidence-1"] },
         omittedSections: [],
         recommendations: [],
@@ -425,6 +429,73 @@ describe("useArtifactWorkflowController", () => {
     await waitFor(() => expect(generateThinReadingVisualization).toHaveBeenCalledTimes(1));
     expect(client.save).toHaveBeenCalledBefore(generateThinReadingVisualization);
     await act(async () => { settleGeneration(); });
+  });
+
+  test.each(["fast", "rigorous"] as const)("hands off saved %s prose to the explicit visualization workflow", async (mode) => {
+    vi.useRealTimers();
+    const client = artifactResultClient();
+    const artifactStore = createArtifactStore();
+    const settings = { ...createSettingsStore().getState(), "models.cloud_proxy_endpoint": "http://127.0.0.1:8787", "thin_reading.mode": mode };
+    const evidence = { id: "evidence-1", confidence: 0.9, paperId: paper.id, page: 2, quote: "An encoder processes tokens, attention connects them, and a decoder reads the result." };
+    const sourcePaper = { ...paper, contentHash: "a".repeat(64) };
+    const chunks = [{ paperId: paper.id, paperTitle: paper.title, page: evidence.page, snippet: evidence.quote, summary: evidence.quote, tags: [] }];
+    let enabled = mode === "fast";
+    const seed: ThinReadingNodeSeed = {
+      evidence: { externalKnowledge: [], paperEvidence: [evidence.id], paperEvidenceSpans: [evidence], readingReview: { mode, note: "Review", status: "unverified" } },
+      omittedSections: [], recommendations: [], summary: evidence.quote, withinPaperClosure: true
+    };
+    const runAgentAnalysis = vi.fn(async () => completedThinReadingRun(seed));
+    const modelTransport = vi.fn(async (request: ModelTransportRequest) => {
+      expect(JSON.parse(request.body)).toMatchObject({ outputFormat: { name: "liteasy_visualization_decision_v1", strict: true } });
+      expect(JSON.parse(request.body).prompt).toContain(evidence.quote);
+      return { ok: true, status: 200, json: async () => ({
+        answer: JSON.stringify({ basis: "semantic_structure", decision: "generate", evidenceIds: [evidence.id], rationale: "The three components and relationships are grounded in the paper." }),
+        execution: { backend: "service", mode: "live", provider: "openai" }
+      }) };
+    });
+    const generateThinReadingVisualization = vi.fn(async (request: ThinReadingVisualizationGenerationRequest) => [{ ...readyArtifact, nodeId: request.nodeId }]);
+    const result = renderHook(() => useArtifactWorkflowController({
+      artifactResultClient: client, artifactResultScopeKey: "test-account", artifactStore,
+      generateThinReadingVisualization, modelTransport,
+      getGenerationSettings: () => settings,
+      getImportedChunksByPaperId: () => ({ [paper.id]: chunks }),
+      getMultimodalVisualizationCapability: () => ({ ...availableCapability, enabled }),
+      getSelectedDocumentSet: () => ({ documentIds: [paper.id], locked: true }), getSelectedPapers: () => [sourcePaper],
+      onAnalysisHint: vi.fn(), queueImportForPapers: vi.fn(() => "already_imported"), runAgentAnalysis
+    })).result;
+    await waitFor(() => expect(result.current.model.artifactCatalogLoadState.status).toBe("ready"));
+    act(() => { result.current.actions.startAnalysis("thin_reading"); });
+    await waitFor(() => expect(result.current.model.artifactCatalog).toHaveLength(1));
+    const initial = result.current.model.artifactCatalog[0].thinReadingDocument!;
+    expect(modelTransport).not.toHaveBeenCalled();
+
+    const source: ThinReadingBranchSource = mode === "fast"
+      ? { kind: "selected_text", excerpt: evidence.quote, quickCommand: "visualize_flow", requestedOutput: "visualization_intent" }
+      : { kind: "selected_text", excerpt: evidence.quote, quickCommand: "visualize_structure", requestedOutput: "visualization_intent" };
+    await act(async () => { await result.current.actions.generateThinReadingBranch({ artifactId: initial.artifactId, document: initial, source }); });
+    const reordered = { requestedOutput: source.requestedOutput, quickCommand: source.quickCommand, excerpt: source.excerpt, kind: source.kind };
+    if (!enabled) {
+      expect(modelTransport).not.toHaveBeenCalled();
+      expect(client.save).toHaveBeenCalledTimes(2);
+      const withOldBranch = result.current.model.artifactCatalog[0].thinReadingDocument!;
+      enabled = true;
+      await act(async () => { await result.current.actions.generateThinReadingBranch({ artifactId: withOldBranch.artifactId, document: { ...withOldBranch, activeNodeId: withOldBranch.rootNodeId }, source: reordered }); });
+    }
+    await waitFor(() => expect(generateThinReadingVisualization).toHaveBeenCalledTimes(1));
+    const request = generateThinReadingVisualization.mock.calls[0][0];
+    expect(request).toMatchObject({ candidateModalities: ["semantic_graph"], evidenceIds: [evidence.id], purpose: mode === "fast" ? "show_process" : "explain_structure", requestedArtifactCount: 2 });
+    await waitFor(() => expect(result.current.model.thinReadingVisualizationStatuses[request.nodeId]?.status).toBe("ready"));
+    const saved = client.save.mock.calls.map(([document]) => document as AgentArtifactResult);
+    expect(saved[1].thinReadingDocument?.nodes[request.nodeId]).not.toHaveProperty("visualizationDecision");
+    expect(saved[2].thinReadingDocument?.nodes[request.nodeId]).toMatchObject({ visualizationDecision: { status: "accepted", intent: { requestedBy: "explicit_user_request" } } });
+    if (mode === "rigorous") expect(saved[2].thinReadingDocument?.nodes[request.nodeId].evidence.paperEvidenceSpans?.[0].paperAnchor?.source.documentHash).toBe(sourcePaper.contentHash);
+    expect(client.save.mock.invocationCallOrder[2]).toBeLessThan(generateThinReadingVisualization.mock.invocationCallOrder[0]);
+    expect(saved[3].thinReadingDocument?.nodes[request.nodeId]).toMatchObject({ summary: evidence.quote, visualizations: [expect.objectContaining({ nodeId: request.nodeId })] });
+
+    const final = result.current.model.artifactCatalog[0].thinReadingDocument!;
+    await act(async () => { await result.current.actions.generateThinReadingBranch({ artifactId: final.artifactId, document: { ...final, activeNodeId: final.rootNodeId }, source: reordered }); });
+    expect(runAgentAnalysis).toHaveBeenCalledTimes(2);
+    expect(generateThinReadingVisualization).toHaveBeenCalledTimes(1);
   });
 
   test("marks a persisted in-flight thin-reading task as interrupted after restart", async () => {

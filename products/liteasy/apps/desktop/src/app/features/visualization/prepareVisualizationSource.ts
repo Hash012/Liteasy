@@ -1,0 +1,46 @@
+import type { AgentArtifactResult, ThinReadingSubmittedSource, ThinReadingVisualizationGenerationRequest } from "../artifacts/artifact.types";
+import type { RetrievalChunk } from "../retrieval/retrieval.types";
+import type { Paper } from "../workspace/workspace.types";
+import { sha256Hex } from "./validators/rasterValidators";
+import { VisualizationOrchestrationClientError } from "./visualizationOrchestrationClient";
+
+export async function prepareVisualizationSource(request: ThinReadingVisualizationGenerationRequest, input: {
+  list(): Promise<AgentArtifactResult[]>;
+  getPaper(id: string): Paper | undefined;
+  readPdf(path: string): Promise<Uint8Array>;
+  getChunks(id: string): RetrievalChunk[];
+}): Promise<ThinReadingSubmittedSource> {
+  const artifact = (await input.list()).find((entry) => entry.artifactId === request.artifactId);
+  const document = artifact?.thinReadingDocument;
+  if (document?.version !== "liteasy.thin-reading/v2") throw new VisualizationOrchestrationClientError("source_unavailable");
+  const node = document.nodes[request.nodeId];
+  const decision = node?.visualizationDecision;
+  const spans = node?.evidence.paperEvidenceSpans?.filter((span) => request.evidenceIds.includes(span.id)) ?? [];
+  const paper = input.getPaper(document.paperIds[0]);
+  if (decision?.status !== "accepted" || !paper?.sourcePath || paper.sourcePath.startsWith("org://") ||
+      paper.libraryReference?.scopeType === "organization" || spans.length !== request.evidenceIds.length ||
+      spans.some((span) => span.paperId !== paper.id || !span.page)) {
+    throw new VisualizationOrchestrationClientError("source_unavailable");
+  }
+  const bytes = await input.readPdf(paper.sourcePath).catch(() => {
+    throw new VisualizationOrchestrationClientError("source_unavailable");
+  });
+  const hash = await sha256Hex(bytes);
+  const recordedHash = paper.contentHash ?? /^paper-([a-f0-9]{64})$/.exec(paper.id)?.[1];
+  if (recordedHash && recordedHash !== hash) throw new VisualizationOrchestrationClientError("source_unavailable");
+  const chunks = input.getChunks(paper.id);
+  const normalize = (value: string) => value.normalize("NFKC").replace(/\s+/g, " ").trim();
+  if (spans.some((span) => {
+    const anchor = span.paperAnchor;
+    return anchor?.source.documentHash
+      ? anchor.source.documentHash !== hash || normalize(anchor.snapshot.quote ?? "") !== normalize(span.quote)
+      : !recordedHash || !chunks.some((chunk) => chunk.page === span.page && normalize(chunk.snippet).includes(normalize(span.quote)));
+  })) throw new VisualizationOrchestrationClientError("source_unavailable");
+  request.signal.throwIfAborted();
+  return {
+    kind: paper.libraryReference ? "managed_pdf" : "local_pdf",
+    documentHash: hash, paperId: paper.id, locale: document.targetLanguage,
+    intent: { ...decision.intent, candidateModalities: request.candidateModalities },
+    evidence: spans.map(({ id, page, quote }) => ({ id, page: page!, quote }))
+  };
+}

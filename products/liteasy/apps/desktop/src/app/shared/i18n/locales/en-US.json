@@ -202,6 +202,8 @@
   "settings.section.archive.description": "Archive selected papers, linked notes, and annotations; verify and restore them to a new folder.",
   "settings.section.library.title": "Library and backups",
   "settings.section.library.description": "Manage the library directory, import an older library, or create a local backup.",
+  "settings.section.artifactBackup.title": "AI artifact cloud backup",
+  "settings.section.artifactBackup.description": "Optional Liteasy backup and recovery of saved artifacts.",
   "settings.section.webdav.title": "WebDAV sync",
   "settings.section.webdav.description": "Choose whether to sync papers, notes, canvases, profiles, external folders, and credentials.",
   "settings.section.devices.title": "Phones and devices",

@@ -45,6 +45,7 @@ type SettingsPaneProps = {
   onOpenLibraryInFileManager?: () => Promise<void>;
   onSelectLegacyLibraryRoot?: (legacyRootPath: string) => Promise<void>;
   documentMetadataSyncResult: DocumentMetadataSyncResult | null;
+  artifactBackupPanel?: import("react").ReactNode;
   documentMetadataSyncStatus: DocumentMetadataSyncStatus;
   onOpenSkillDocument?: (entry: AgentCoreCatalogEntry) => void;
   onRetryDocumentMetadataSync?: () => void;
@@ -111,6 +112,7 @@ export function SettingsPane(props: SettingsPaneProps) {
       loadLegacyRoots={props.loadLegacyLibraryRoots} onBackup={props.onBackupLibrary}
       onChangeRoot={props.onChangeLibraryRoot} onOpenInFileManager={props.onOpenLibraryInFileManager}
       onSelectLegacyRoot={props.onSelectLegacyLibraryRoot} rootPath={props.libraryRootPath} />,
+    "artifact-backup": props.artifactBackupPanel ?? <p>登录 Liteasy 并打开本地文献库后，可管理和恢复产物备份。</p>,
     webdav: <WebDavSettingsPanel key={props.libraryRootPath ?? "default"} embedded />,
     devices: <DeviceControlPanel />,
     metadata: <DocumentMetadataSyncPanel lastResult={props.documentMetadataSyncResult}

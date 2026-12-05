@@ -1058,22 +1058,23 @@ describe("ThinReadingTab", () => {
   test("launches a quick command with structured output requirements from selected text", async () => {
     const document = makeDocument();
     const onGenerateBranch = vi.fn(async () => undefined);
-    render(
-      <ThinReadingTab
-        artifactId={document.artifactId}
-        document={document}
-        onGenerateBranch={onGenerateBranch}
-        onUpdateDocument={vi.fn()}
-        papers={createThinReadingFixture().papers}
-      />
-    );
+    const onUpdateDocument = vi.fn();
+    const fixture = createThinReadingFixture();
+    const props = { artifactId: document.artifactId, onGenerateBranch, onUpdateDocument, papers: fixture.papers };
+    const { rerender } = render(<ThinReadingTab {...props} document={document} />);
     const paragraph = screen.getByTestId("thin-reading-summary");
+    const selection = window.document.createDocumentFragment();
+    const reference = window.document.createElement("span");
+    reference.setAttribute("data-thin-reading-references", "sentence");
+    reference.textContent = "原文 1";
+    selection.append("被选中的摘要", reference);
 
     vi.spyOn(window, "getSelection").mockReturnValue({
       rangeCount: 1,
-      toString: () => "被选中的摘要",
+      toString: () => "被选中的摘要原文 1",
       getRangeAt: () =>
         ({
+          cloneContents: () => selection.cloneNode(true),
           commonAncestorContainer: paragraph,
           getBoundingClientRect: () => ({ bottom: 120, left: 80, right: 180, top: 100 })
         }) as Range
@@ -1092,19 +1093,36 @@ describe("ThinReadingTab", () => {
 
     expect(onGenerateBranch).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "开始生成" }));
+    const source = {
+      evidenceIds: ["evidence-attention-self-attention"],
+      excerpt: "被选中的摘要",
+      kind: "selected_text" as const,
+      prompt: "请生成受控的流程可视化：只使用论文证据支持的步骤和关系，并配 2-3 句简短说明。\n\n用户补充：强调并行化收益",
+      quickCommand: "visualize_flow" as const,
+      requestedOutput: "visualization_intent" as const
+    };
     await waitFor(() => expect(onGenerateBranch).toHaveBeenCalledWith({
       systemPrompt: generationPromptTasks.thin_reading.prompt,
       artifactId: document.artifactId,
       document,
-      source: {
-        evidenceIds: ["evidence-attention-self-attention"],
-        excerpt: "被选中的摘要",
-        kind: "selected_text",
-        prompt: "请生成受控的流程可视化：只使用论文证据支持的步骤和关系，并配 2-3 句简短说明。\n\n用户补充：强调并行化收益",
-        quickCommand: "visualize_flow",
-        requestedOutput: "visualization_intent"
-      }
+      source
     }));
+
+    const generated = advanceThinReadingDocument(document, {
+      parentNodeId: document.rootNodeId, seed: fixture.rootSeed, source, title: "流程"
+    });
+    const rootActive = { ...generated, activeNodeId: document.rootNodeId };
+    rerender(<ThinReadingTab {...props} document={rootActive} />);
+    fireEvent.mouseUp(paragraph);
+    fireEvent.change(screen.getByRole("textbox", { name: "深入提示（可选）" }), {
+      target: { value: "强调并行化收益" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "生成流程可视化" }));
+    await waitFor(() => expect(onGenerateBranch).toHaveBeenLastCalledWith({
+      artifactId: document.artifactId, document: rootActive, source, systemPrompt: ""
+    }));
+    expect(onGenerateBranch).toHaveBeenCalledTimes(2);
+    expect(onUpdateDocument).not.toHaveBeenCalled();
   });
 
   test("closes the selection menu immediately and locks duplicate generation while the model is running", async () => {

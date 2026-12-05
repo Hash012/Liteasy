@@ -982,8 +982,8 @@ test("publication locks and rechecks governance before atomically saving and set
   assert.equal(artifactInsert.values[3], "document-1");
   const sourceInserts = harness.calls.filter((call) => call.sql.startsWith("INSERT INTO visualization_artifact_sources"));
   assert.deepEqual(sourceInserts.map(({ values }) => values.slice(2)), [
-    ["document-1", "c".repeat(64), true],
-    ["document-2", "d".repeat(64), false]
+    ["document-1", "c".repeat(64), true, "managed_pdf"],
+    ["document-2", "d".repeat(64), false, "managed_pdf"]
   ]);
   assert.ok(calls.indexOf(calls.find((sql) => sql.startsWith("INSERT INTO visualization_artifacts"))) <
     calls.indexOf(calls.find((sql) => sql.startsWith("UPDATE visualization_quota_reservations"))));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { VisualizationOrchestrationService } from "./visualizationOrchestrationService.mjs";
+import { VisualizationOrchestrationService, visualizationOrchestrationReason } from "./visualizationOrchestrationService.mjs";
 
 const defaultInput = {
   artifactId: "artifact-1",
@@ -139,6 +139,10 @@ test("persists fail-closed omissions without scheduling provider work", async (t
       assert.deepEqual(instance.workerCalls, []);
     });
   }
+});
+
+test("reports missing thin-reading PDF access as a source failure", () => {
+  assert.equal(visualizationOrchestrationReason({ code: "thin_reading_visualization_source_access_revoked" }), "source_access_revoked");
 });
 
 test("enforces automatic and explicit artifact limits from the authoritative intent", async () => {

@@ -9,6 +9,8 @@ const purposes = new Set(["explain_structure", "compare", "show_process", "show_
 const requestedByValues = new Set(["automatic", "explicit_user_request"]);
 const learningGains = new Set(["low", "medium", "high"]);
 const identifierPattern = /^[A-Za-z0-9._:-]+$/;
+const desktopPaperIdPattern = /^paper-([a-f0-9]{64})$/;
+const contentHashPattern = /^[a-f0-9]{64}$/;
 const maximumEvidenceBytes = 128 * 1024;
 
 export class ThinReadingVisualizationSourceError extends Error {
@@ -90,6 +92,12 @@ function paperEvidence(spans, requestedEvidenceIds) {
       paperId: identifier(span.paperId, 160),
       quote: boundedText(span.quote, 16_384)
     };
+    const anchor = span.paperAnchor;
+    const recordedHash = anchor?.source?.documentHash;
+    if (anchor?.id === span.id && anchor.source?.paperId === span.paperId &&
+        anchor.snapshot?.quote === span.quote && typeof recordedHash === "string" && contentHashPattern.test(recordedHash)) {
+      evidence.documentHash = recordedHash;
+    }
     if (span.page !== undefined) {
       if (!Number.isSafeInteger(span.page) || span.page < 1 || span.page > 1_000_000) fail();
       evidence.page = span.page;
@@ -137,14 +145,24 @@ function externalEvidence(sources, requestedEvidenceIds) {
   return evidence;
 }
 
-async function loadPaperSources(pool, subjectId, paperIds) {
-  if (paperIds.length === 0) return new Map();
+async function loadPaperSources(pool, subjectId, evidence) {
+  if (evidence.length === 0) return new Map();
+  const papers = new Map();
+  for (const { paperId, documentHash } of evidence) {
+    const hashFromId = desktopPaperIdPattern.exec(paperId)?.[1];
+    const hash = documentHash ?? hashFromId;
+    const previous = papers.get(paperId);
+    if (hash && ((previous && previous !== hash) || (hashFromId && hashFromId !== hash))) fail();
+    papers.set(paperId, hash ?? previous);
+  }
+  const contentHashes = [...new Set([...papers.values()].filter(Boolean))];
   const result = await pool.query(`
     SELECT entry.document_id, entry.scope_id, entry.scope_type, reference.content_hash
       FROM library_entries entry
       JOIN storage_object_references reference USING(document_id)
       JOIN storage_objects object ON object.content_hash = reference.content_hash
-     WHERE entry.document_id = ANY($1::text[])
+     WHERE (entry.document_id = ANY($1::text[]) OR
+            (entry.scope_type = 'user' AND entry.scope_id = $2 AND reference.content_hash = ANY($3::text[])))
        AND entry.entry_kind = 'pdf' AND entry.status = 'active'
        AND entry.availability = 'available' AND object.status = 'available'
        AND object.security_scan_hash = object.content_hash
@@ -158,12 +176,24 @@ async function loadPaperSources(pool, subjectId, paperIds) {
                AND organization.status = 'active'
                AND (organization.owner_subject = $2 OR member.status = 'active')
             ))
-  `, [paperIds, subjectId]);
-  return new Map(result.rows.map((row) => [row.document_id, {
-    scopeId: row.scope_id,
-    scopeType: row.scope_type,
-    sourceIdentityHash: row.content_hash
-  }]));
+     ORDER BY entry.created_at, entry.document_id
+  `, [[...papers.keys()], subjectId, contentHashes]);
+  const byId = new Map(result.rows.map((row) => [row.document_id, row]));
+  const byContentHash = new Map();
+  for (const row of result.rows) {
+    if (row.scope_type === "user" && row.scope_id === subjectId && !byContentHash.has(row.content_hash)) {
+      byContentHash.set(row.content_hash, row);
+    }
+  }
+  return new Map([...papers].flatMap(([id, hash]) => {
+    const row = byId.get(id) ?? byContentHash.get(hash);
+    return row && (!hash || row.content_hash === hash) ? [[id, {
+      documentId: row.document_id,
+      scopeId: row.scope_id,
+      scopeType: row.scope_type,
+      sourceIdentityHash: row.content_hash
+    }]] : [];
+  }));
 }
 
 async function loadMetadataSources(pool, subjectId, sourceIds) {
@@ -191,6 +221,60 @@ async function loadFullTextGrants(pool, subjectId, grantIds) {
 function sameExternalIdentity(stored, current) {
   return record(stored) && stored.id === current.id && stored.sourceId === current.sourceId &&
     stored.provider === current.provider && stored.sourceRecordUrl === current.sourceRecordUrl;
+}
+
+export async function resolveSubmittedVisualizationSource(request, pool) {
+  const { nodeId, subjectId } = request;
+  const input = exactFields(request.source, new Set(["kind", "locale", "intent", "evidence", "documentHash", "paperId"]));
+  if (input.kind !== "local_pdf" && input.kind !== "managed_pdf") fail();
+  const intent = normalizeIntent(input.intent, nodeId);
+  const locale = boundedText(input.locale, 35);
+  const paperId = identifier(input.paperId);
+  if (!contentHashPattern.test(input.documentHash ?? "")) fail();
+  if (!Array.isArray(input.evidence) || input.evidence.length !== intent.evidenceIds.length ||
+      Buffer.byteLength(JSON.stringify(input.evidence)) > maximumEvidenceBytes) fail();
+  const evidence = input.evidence.map((value) => {
+    const span = exactFields(value, new Set(["id", "page", "quote"]));
+    if (!Number.isSafeInteger(span.page) || span.page < 1 || span.page > 1_000_000) fail();
+    return { id: identifier(span.id), kind: "paper", paperId, page: span.page, quote: boundedText(span.quote, 16_384) };
+  });
+  if (new Set(evidence.map(({ id }) => id)).size !== evidence.length ||
+      intent.evidenceIds.some((id) => !evidence.some((span) => span.id === id))) fail();
+  evidence.sort((left, right) => intent.evidenceIds.indexOf(left.id) - intent.evidenceIds.indexOf(right.id));
+  let document;
+  if (input.kind === "managed_pdf") {
+    const sources = await loadPaperSources(pool, subjectId, [{ paperId, documentHash: input.documentHash }]);
+    document = sources.get(paperId);
+    if (!document) fail("thin_reading_visualization_source_access_revoked", 403);
+  } else {
+    if (paperId.startsWith("org:")) fail("thin_reading_visualization_source_access_revoked", 403);
+    const protectedSource = await pool.query(`
+      SELECT 1 FROM library_entries entry
+      JOIN storage_object_references reference USING(document_id)
+      WHERE entry.scope_type = 'organization'
+        AND (entry.document_id = $1 OR reference.content_hash = $2)
+        AND entry.status = 'active'
+        AND NOT EXISTS (
+          SELECT 1 FROM library_entries personal
+          JOIN storage_object_references personal_reference USING(document_id)
+          WHERE personal.scope_type = 'user' AND personal.scope_id = $3
+            AND personal.status = 'active' AND personal_reference.content_hash = $2
+        ) LIMIT 1
+    `, [paperId, input.documentHash, subjectId]);
+    if (protectedSource.rows.length) fail("thin_reading_visualization_source_access_revoked", 403);
+    const sourceIdentityHash = digest({ subjectId, documentHash: input.documentHash, kind: "user_supplied" });
+    document = { documentId: `local:${sourceIdentityHash}`, sourceIdentityHash, kind: "user_supplied" };
+  }
+  const normalized = evidence.map((span) => ({ ...span, sourceIdentityHash: document.sourceIdentityHash }));
+  return {
+    artifactRevision: 1,
+    documents: [{ ...document, isPrimary: true }],
+    evidence: normalized,
+    intent,
+    intentHash: digest({ locale, intent, evidence: normalized, document }),
+    locale,
+    nodeId
+  };
 }
 
 export async function resolveThinReadingVisualizationSource(input, dependencies) {
@@ -222,8 +306,8 @@ export async function resolveThinReadingVisualizationSource(input, dependencies)
     intent.evidenceIds.some((id) => !allIds.includes(id))) fail();
 
   const paperIds = [...new Set(paper.map((item) => item.paperId))];
-  const paperSources = await loadPaperSources(dependencies.pool, subjectId, paperIds);
-  if (paperIds.some((id) => !/^[a-f0-9]{64}$/.test(paperSources.get(id)?.sourceIdentityHash ?? ""))) {
+  const paperSources = await loadPaperSources(dependencies.pool, subjectId, paper);
+  if (paperIds.some((id) => !contentHashPattern.test(paperSources.get(id)?.sourceIdentityHash ?? ""))) {
     fail("thin_reading_visualization_source_access_revoked", 403);
   }
   const metadataIds = [...new Set(external.filter((item) => item.kind === "external_metadata").map((item) => item.source.id))];
@@ -238,7 +322,7 @@ export async function resolveThinReadingVisualizationSource(input, dependencies)
   }
 
   const normalizedEvidence = [
-    ...paper.map((item) => ({ ...item, sourceIdentityHash: paperSources.get(item.paperId).sourceIdentityHash })),
+    ...paper.map(({ documentHash: _documentHash, ...item }) => ({ ...item, sourceIdentityHash: paperSources.get(item.paperId).sourceIdentityHash })),
     ...external.map((item) => {
       if (item.kind === "external_metadata") {
         const cached = metadataSources.get(item.source.id);
@@ -271,19 +355,22 @@ export async function resolveThinReadingVisualizationSource(input, dependencies)
     sourceIdentityHash: normalizedEvidence.find((evidence) => evidence.id === item.id).sourceIdentityHash
   }));
   const uniqueDocuments = new Map([
-    ...paperIds.map((documentId) => [documentId, { documentId, ...paperSources.get(documentId) }]),
+    ...[...paperSources.values()].map((source) => [source.documentId, source]),
     ...externalDocuments.map((document) => [document.documentId, document])
   ]);
   const documents = [...uniqueDocuments.values()];
   if (documents.length === 0) fail();
-  const primaryDocumentId = paperIds.includes(document.paperIds?.[0]) ? document.paperIds[0] : documents[0].documentId;
+  const primaryDocumentId = paperSources.get(document.paperIds?.[0])?.documentId ?? documents[0].documentId;
   const projectedDocuments = documents.map((source) => ({ ...source, isPrimary: source.documentId === primaryDocumentId }));
   if (projectedDocuments.filter((source) => source.isPrimary).length !== 1) fail();
 
   const locale = boundedText(document.targetLanguage, 35);
   const intentHash = digest({
     artifactRevision: stored.revision,
-    evidence: normalizedEvidence.map(({ id, sourceIdentityHash }) => ({ id, sourceIdentityHash })),
+    evidence: normalizedEvidence.map(({ id, paperId, sourceIdentityHash }) => {
+      const documentId = paperSources.get(paperId)?.documentId;
+      return { id, sourceIdentityHash, ...(documentId && documentId !== paperId ? { documentId } : {}) };
+    }),
     intent,
     nodeId
   });
@@ -304,6 +391,7 @@ export class ThinReadingVisualizationSourceResolver {
   }
 
   resolve(input) {
+    if (input.source !== undefined) return resolveSubmittedVisualizationSource(input, this.dependencies.pool);
     return resolveThinReadingVisualizationSource(input, this.dependencies);
   }
 }

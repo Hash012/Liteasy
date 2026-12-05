@@ -87,6 +87,20 @@ export class PostgresAgentArtifactRepository {
     return { artifacts: result.rows.map((row) => artifact(row.body)) };
   }
 
+  async manifest(subjectInput, after = "") {
+    const subjectId = subject(subjectInput);
+    if (after) artifactId(after);
+    const result = await this.pool.query(`
+      SELECT artifact_id, title, artifact_type, revision FROM agent_artifacts
+       WHERE subject_id = $1 AND artifact_id > $2
+       ORDER BY artifact_id LIMIT 51
+    `, [subjectId, after]);
+    const items = result.rows.slice(0, 50).map((row) => ({
+      artifactId: row.artifact_id, title: row.title, type: row.artifact_type, revision: Number(row.revision)
+    }));
+    return { items, next: result.rows.length > 50 ? items.at(-1).artifactId : null };
+  }
+
   async get(subjectInput, artifactIdInput) {
     const subjectId = subject(subjectInput);
     const id = artifactId(artifactIdInput);
@@ -101,10 +115,21 @@ export class PostgresAgentArtifactRepository {
     };
   }
 
-  async save(subjectInput, input, traceId) {
+  async save(subjectInput, input, traceId, expectedRevision) {
     const subjectId = subject(subjectInput);
     const body = artifact(input);
+    if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) {
+      throw new LibraryRepositoryError("agent_artifact_revision_invalid");
+    }
     return withAccountWriteTransaction(this.pool, subjectId, async (client) => {
+      if (expectedRevision !== undefined) {
+        const current = (await client.query(`
+          SELECT revision FROM agent_artifacts WHERE subject_id = $1 AND artifact_id = $2 FOR UPDATE
+        `, [subjectId, body.artifactId])).rows[0];
+        if (Number(current?.revision ?? 0) !== expectedRevision) {
+          throw new LibraryRepositoryError("agent_artifact_revision_conflict", 409);
+        }
+      }
       const result = await client.query(`
         INSERT INTO agent_artifacts(
           subject_id, artifact_id, artifact_type, title, body, created_at
@@ -115,6 +140,7 @@ export class PostgresAgentArtifactRepository {
           body = excluded.body,
           revision = agent_artifacts.revision + 1,
           updated_at = now()
+        WHERE $7::bigint IS NULL OR agent_artifacts.revision = $7
         RETURNING revision
       `, [
         subjectId,
@@ -122,8 +148,10 @@ export class PostgresAgentArtifactRepository {
         body.artifactType,
         body.title,
         JSON.stringify(body),
-        body.createdAt
+        body.createdAt,
+        expectedRevision ?? null
       ]);
+      if (!result.rows[0]) throw new LibraryRepositoryError("agent_artifact_revision_conflict", 409);
       const revision = Number(result.rows[0].revision);
       await appendAudit(client, {
         action: "save_agent_artifact",

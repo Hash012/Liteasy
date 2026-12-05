@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import { createArtifactResultClient, isArtifactResult } from "../app/features/artifacts/artifactResultClient";
 import { paperAnchorFromEvidence } from "../app/features/paper-anchors/paperAnchorEntity";
+import { clearStoredAccountSession, getAccountSessionGeneration, replaceRefreshedAccountSession, storeAccountSession } from "../app/features/account/accountSessionStorage";
 
 const document = {
   agent: {
@@ -208,6 +209,25 @@ test("does not return a prior account's artifact response after an account or en
   await expect(pending).rejects.toThrow("账号或服务已变化");
 });
 
+test("keeps a catalog response when the same account renews its access token", async () => {
+  const session = storeAccountSession({
+    endpoint: "https://cloud.example.test", issuer: "https://identity.example.test", userId: "reader",
+    sessionId: "access-before-renewal", email: "reader@example.test", name: "Reader",
+    expiresAt: new Date(Date.now() + 300_000).toISOString()
+  });
+  try {
+    const client = createArtifactResultClient({ getBaseEndpoint: () => session.endpoint!,
+      transport: async () => {
+        replaceRefreshedAccountSession({ ...session, sessionId: "renewed-access" }, getAccountSessionGeneration());
+        return { ok: true, status: 200, json: async () => ({ artifacts: [document] }) };
+      }
+    });
+    await expect(client.list()).resolves.toEqual([document]);
+  } finally {
+    clearStoredAccountSession();
+  }
+});
+
 
 test.each([{}, [null], [{ id: "valid", title: "Readable" }, { id: "invalid", title: 42 }]])("cloud list admission keeps bad metadata read-only: %j", async (papers) => {
   const raw = { ...document, papers };
@@ -220,4 +240,34 @@ test.each([{}, [null], [{ id: "valid", title: "Readable" }, { id: "invalid", tit
   await expect(client.save(results[0])).rejects.toThrow("只读");
   expect(transport).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(raw)).toBe(bytes);
+});
+
+test("cloud backup is off by default and retries a lost receipt without overwriting the cloud revision", async () => {
+  const { artifactCloudBackup } = await import("../app/features/artifacts/artifactCloudBackup");
+  storeAccountSession({
+    email: "artifact@example.test", name: "Test", userId: "a", sessionId: "token",
+    issuer: "https://login.example.test", endpoint: "https://api.example.test", expiresAt: "2099-01-01T00:00:00Z"
+  });
+  const fetch = vi.fn().mockResolvedValueOnce(new Response("{}", { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ artifact: document, revision: 4 }));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const backup = artifactCloudBackup({ scope: "backup-test", preferenceScope: "backup-test", endpoint: "https://api.example.test", issuer: "https://login.example.test", subject: "a", active: () => true });
+    expect(backup.enabled()).toBe(false);
+    backup.queue(document);
+    await backup.flush(async () => [document]);
+    expect(fetch).not.toHaveBeenCalled();
+    backup.setEnabled(true);
+    backup.queue(document);
+    await backup.flush(async () => [document]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[0][0]).toContain("expectedRevision=0");
+    await backup.flush(async () => [document]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    localStorage.removeItem("liteasy.artifact-backup.v1.backup-test");
+    localStorage.removeItem("liteasy.artifact-backup.enabled.v1.backup-test");
+    clearStoredAccountSession();
+    vi.unstubAllGlobals();
+  }
 });

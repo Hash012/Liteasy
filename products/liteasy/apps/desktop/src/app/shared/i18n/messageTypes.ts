@@ -245,6 +245,8 @@ export interface MessageParameters {
   "settings.section.appearance.description": undefined;
   "settings.section.archive.description": undefined;
   "settings.section.archive.title": undefined;
+  "settings.section.artifactBackup.description": undefined;
+  "settings.section.artifactBackup.title": undefined;
   "settings.section.assistant.description": undefined;
   "settings.section.assistant.title": undefined;
   "settings.section.data.description": undefined;

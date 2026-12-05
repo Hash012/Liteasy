@@ -1274,9 +1274,12 @@ describe("useArtifactActions", () => {
     expect(runAgentAnalysis).not.toHaveBeenCalled();
   });
 
-  test("reuses an existing branch without retaining legacy multi-paper refs", async () => {
+  test("reuses a branch selected from rendered Markdown without retaining legacy multi-paper refs", async () => {
     const fixture = createThinReadingFixture();
-    const root = createThinReadingDocument(fixture);
+    const root = createThinReadingDocument({
+      ...fixture,
+      rootSeed: { ...fixture.rootSeed, summary: "**Transformer** 用 [[[self-attention]]] 聚合词元。" }
+    });
     const generated = advanceThinReadingDocument(root, {
       parentNodeId: root.rootNodeId,
       seed: fixture.rootSeed,

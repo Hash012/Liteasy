@@ -6,6 +6,9 @@ import type { ResourceScope } from "../resource-filesystem/resourceFile.types";
 import { parseAuthoredArtifact, type AuthoredArtifact } from "../artifact-workflow/authoredArtifact";
 import type { ContextRef } from "../context/objectContext";
 import { removeThinReadingCheckpoint } from "../thin-reading/adaptiveThinReading";
+import { paperAnchorFromEvidence } from "../paper-anchors/paperAnchorEntity";
+import { resolveThinReadingVisualizationIntentRequest } from "../thin-reading/thinReadingPromptRegistry";
+import { isThinReadingBodyExcerpt } from "../thin-reading/thinReadingSummaryMarkup";
 import type { RetrievalChunk } from "../retrieval/retrieval.types";
 import type { AgentCoreCatalogEntry } from "../agent-core/agentCoreConfig";
 import type { Paper, SelectedDocumentSet } from "../workspace/workspace.types";
@@ -172,6 +175,7 @@ type UseArtifactActionsInput = {
     artifactId: string;
     document: Extract<ThinReadingDocument, { version: "liteasy.thin-reading/v2" }>;
     nodeId: string;
+    retryVisualization?: boolean;
   }) => void;
   queueImportForPapers: (
     papers: Paper[],
@@ -390,12 +394,6 @@ function toThinReadingFigureCandidates(figures: readonly MineruFigure[] | undefi
     ))
     .slice(0, 24);
   return candidates.length > 0 ? candidates : undefined;
-}
-
-function isThinReadingBodyExcerpt(summary: string, excerpt: string) {
-  const normalizedSummary = summary.replace(/\s+/g, "").trim();
-  const normalizedExcerpt = excerpt.replace(/\s+/g, "").trim();
-  return normalizedExcerpt.length > 0 && normalizedSummary.includes(normalizedExcerpt);
 }
 
 function isThinReadingOmittedSectionSource(
@@ -1386,11 +1384,6 @@ export function useArtifactActions({
       onAnalysisHint("薄读生成已经在运行，请等待当前任务完成，系统不会重复提交同一页面的生成请求。");
       throw new Error("该薄读页面已有生成任务正在运行，请勿重复点击。");
     }
-    const accessFailure = modelAccessFailureMessage();
-    if (accessFailure) {
-      onAnalysisHint(accessFailure);
-      throw new Error(accessFailure);
-    }
     const existing = artifactStore.getOpenTabs().find((tab) => tab.artifactId === artifactId) ??
       artifactStore.getCatalog().find((tab) => tab.artifactId === artifactId);
     if (!existing || existing.type !== "thin_reading") {
@@ -1400,7 +1393,7 @@ export function useArtifactActions({
     if (!primaryPaperId) {
       throw new Error("该薄读产物缺少主论文，无法继续生成下一层。");
     }
-    const scopedDocument: ThinReadingDocument = {
+    const scopedDocument = {
       ...document,
       literatureRecords: document.literatureRecords?.[primaryPaperId]
         ? { [primaryPaperId]: document.literatureRecords[primaryPaperId] }
@@ -1411,8 +1404,14 @@ export function useArtifactActions({
         : undefined
     };
     const activeNode = scopedDocument.nodes[scopedDocument.activeNodeId] ?? scopedDocument.nodes[scopedDocument.rootNodeId];
-    const validBodySelection = source.kind === "selected_text" &&
-      isThinReadingBodyExcerpt(activeNode.summary, source.excerpt);
+    const validBodySelection = source.kind === "selected_text" && isThinReadingBodyExcerpt(
+      activeNode,
+      source.excerpt,
+      activeNode.evidence.paperEvidenceSpans?.map((span) => paperAnchorFromEvidence({
+        ...span,
+        paperTitle: existing.papers?.find((paper) => paper.id === span.paperId)?.title
+      }))
+    );
     const validVisualizationTarget = source.kind === "visualization_target" && isValidThinReadingVisualizationTarget(
       scopedDocument,
       activeNode,
@@ -1424,11 +1423,36 @@ export function useArtifactActions({
     }
     const existingChild = findThinReadingChildBySource(scopedDocument, activeNode.id, source);
     if (existingChild) {
-      updateThinReadingDocument(artifactId, {
-        ...scopedDocument,
-        activeNodeId: existingChild.id
-      });
+      const next = { ...scopedDocument, activeNodeId: existingChild.id };
+      if (!resolveThinReadingVisualizationIntentRequest(source)) {
+        updateThinReadingDocument(artifactId, next);
+        return;
+      }
+      // Changing the stored revision while a request is running invalidates that request.
+      // Only persist the navigation when there is a new visualization decision or result.
+      const child = next.nodes[existingChild.id];
+      const paper = getPaperById?.(primaryPaperId) ?? getSelectedPapers().find(({ id }) => id === primaryPaperId);
+      const contentHash = paper?.contentHash;
+      if (contentHash && /^[a-f0-9]{64}$/.test(contentHash) && !child.visualizations.length && !child.visualizationDecision) {
+        const normalize = (text: string) => text.normalize("NFKC").replace(/\s+/gu, " ").trim();
+        const chunks = importedChunksForPaper(primaryPaperId);
+        const adopted = new Set(child.evidence.paperEvidence);
+        const spans = child.evidence.paperEvidenceSpans?.map((span) => {
+          if (!adopted.has(span.id) || span.paperId !== primaryPaperId || span.paperAnchor?.source.documentHash) return span;
+          const quote = normalize(span.quote);
+          if (!quote || !chunks.some((chunk) => chunk.page === span.page && normalize(chunk.snippet).includes(quote))) return span;
+          return { ...span, paperAnchor: paperAnchorFromEvidence({ ...span, documentHash: contentHash, paperTitle: paper.title }) };
+        });
+        next.nodes = { ...next.nodes, [child.id]: { ...child, evidence: { ...child.evidence, paperEvidenceSpans: spans } } };
+      }
+      applyThinReadingDocument(artifactId, next);
+      onThinReadingDocumentPersisted?.({ artifactId, document: next, nodeId: existingChild.id, retryVisualization: true });
       return;
+    }
+    const accessFailure = modelAccessFailureMessage();
+    if (accessFailure) {
+      onAnalysisHint(accessFailure);
+      throw new Error(accessFailure);
     }
     const persistedPaper = (existing.papers ?? []).find((paper) => paper.id === primaryPaperId);
     if (!persistedPaper) {

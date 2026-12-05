@@ -26,9 +26,11 @@ type ClientInput = {
   getAccessToken: () => string | undefined;
   getCapability: () => MultimodalVisualizationCapability;
   now?: () => Date;
+  retainUntilSaved?: boolean;
   setTimeoutImpl?: typeof setTimeout;
   storage?: Storage;
   subjectId: string;
+  workspace?: string;
 };
 
 type VisualizationCancellationReason = "preference_disabled" | "user_cancelled" | "workflow_disposed";
@@ -43,6 +45,7 @@ export class VisualizationOrchestrationClientError extends Error {
 }
 
 function reason(code: unknown): ThinReadingVisualizationOmissionReason {
+  if (code === "source_access_revoked") return "source_unavailable";
   if (code === "capability_unauthorized") return "capability_unavailable";
   if (code === "quota_exhausted") return "quota_unavailable";
   if (code === "stale_artifact" || code === "cancelled") return "stale_request";
@@ -104,12 +107,14 @@ export function createVisualizationOrchestrationClient({
   getCapability,
   issuer,
   now = () => new Date(),
+  retainUntilSaved = false,
   setTimeoutImpl = setTimeout,
   storage,
-  subjectId
+  subjectId,
+  workspace
 }: ClientInput) {
   const baseUrl = endpoint(endpointInput);
-  const store = createVisualizationPendingRequestStore({ endpoint: baseUrl, issuer, now, storage, subjectId });
+  const store = createVisualizationPendingRequestStore({ endpoint: baseUrl, issuer, now, storage, subjectId, workspace });
 
   async function request(path: string, init: RequestInit, signal?: AbortSignal) {
     const token = getAccessToken()?.trim();
@@ -129,7 +134,7 @@ export function createVisualizationOrchestrationClient({
       const code = typeof data?.code === "string" ? data.code : "unknown";
       const traceId = typeof data?.traceId === "string" && tracePattern.test(data.traceId) ? data.traceId : undefined;
       const diagnostic = new AiDiagnosticError("", [401, 403].includes(response.status) && code === "unknown" ? "desktop_auth" : code, response.status, traceId);
-      if (response.status === 401 || response.status === 403) {
+      if (response.status === 401 || (response.status === 403 && code !== "source_access_revoked")) {
         throw new VisualizationOrchestrationClientError("capability_unavailable", diagnostic);
       }
       throw new VisualizationOrchestrationClientError(reason(code), diagnostic);
@@ -145,8 +150,10 @@ export function createVisualizationOrchestrationClient({
       !terminalStates.has(payload.status)) {
       throw new VisualizationOrchestrationClientError("result_invalid");
     }
-    store.remove(pending.requestId);
-    if (payload.status !== "succeeded") throw new VisualizationOrchestrationClientError(reason(payload.reasonCode), undefined, true);
+    if (payload.status !== "succeeded") {
+      store.remove(pending.requestId);
+      throw new VisualizationOrchestrationClientError(reason(payload.reasonCode), undefined, true);
+    }
     if (!Array.isArray(payload.artifacts) || !Array.isArray(payload.resultArtifactIds) ||
       payload.artifacts.length < 1 || payload.artifacts.length > pending.requestedArtifactCount ||
       payload.resultArtifactIds.length !== payload.artifacts.length ||
@@ -165,6 +172,7 @@ export function createVisualizationOrchestrationClient({
     ))) {
       throw new VisualizationOrchestrationClientError("result_invalid");
     }
+    if (!retainUntilSaved) store.remove(pending.requestId);
     return artifacts;
   }
 
@@ -208,6 +216,7 @@ export function createVisualizationOrchestrationClient({
   }
 
   return {
+    acknowledge(requestId: string) { store.remove(requestId); },
     async cancel(input: {
       artifactId: string;
       nodeId: string;
@@ -232,7 +241,12 @@ export function createVisualizationOrchestrationClient({
       return store.list();
     },
     async resumeAndWait(pending: PendingVisualizationRequest, signal: AbortSignal) {
-      return diagnosed("poll", signal, () => poll(pending, signal), beginAiOperation("visualization", "visualization"));
+      try {
+        return await diagnosed("poll", signal, () => poll(pending, signal), beginAiOperation("visualization", "visualization"));
+      } catch (error) {
+        if (error instanceof VisualizationOrchestrationClientError && error.diagnostic?.status === 404) store.remove(pending.requestId);
+        throw error;
+      }
     },
     async startAndWait(generation: ThinReadingVisualizationGenerationRequest) {
       const denied = preflightCapability(getCapability(), generation);
@@ -251,10 +265,15 @@ export function createVisualizationOrchestrationClient({
           artifactId: generation.artifactId,
           nodeId: generation.nodeId,
           requestId: generation.requestId,
-          requestedArtifactCount: generation.requestedArtifactCount
+          requestedArtifactCount: generation.requestedArtifactCount,
+          ...(generation.source ? { source: generation.source } : {})
         }),
         method: "POST"
-      }, generation.signal), operation);
+      }, generation.signal), operation).catch((error: unknown) => {
+        if (error instanceof VisualizationOrchestrationClientError && error.diagnostic?.status &&
+            [400, 401, 403, 404, 409, 413, 422, 429].includes(error.diagnostic.status)) store.remove(pending.requestId);
+        throw error;
+      });
       return diagnosed("poll", generation.signal, () => poll(pending, generation.signal, initial), operation);
     }
   };

@@ -127,11 +127,13 @@ const intentByBasis: Partial<Record<VisualizationDecisionOutput["basis"], Omit<
 };
 
 export function buildVisualizationDecisionPrompt(input: {
+  availableModalities?: readonly GeneratedVisualizationModality[];
   evidence: readonly DecisionEvidence[];
   question: string;
   requestedBy: "automatic" | "explicit_user_request";
   title: string;
 }) {
+  const { availableModalities } = input;
   const evidence = input.evidence.map((item) => (
     `[${item.id}] 第 ${item.page} 页\n${item.quote}`
   )).join("\n\n");
@@ -139,6 +141,11 @@ export function buildVisualizationDecisionPrompt(input: {
     "你是 Liteasy 的可视化必要性门。独立判断是否需要受控可视化，不生成薄读正文，也不生成图形源码。",
     "只根据下列任务和 evidence 判断。一张图必须比准确、简洁的正文显著改善结构、过程、几何或证据关系的理解，才能选择 generate。",
     "先选择一个 basis，再给出 decision。basis 与受控模态的唯一映射由系统代码完成，不得自行发明模态。",
+    ...(availableModalities ? [
+      `本轮可用的 basis：${Object.entries(intentByBasis).filter(([, intent]) =>
+        intent.candidateModalities.some((modality) => availableModalities.includes(modality))
+      ).map(([basis]) => basis).join(", ")}。如证据只适合其他图形，请选择 omit。`
+    ] : []),
     "生成判据：",
     "- semantic_structure：至少三个已证实组件、类别或节点及其依赖、层级或因果边。",
     "- bounded_function_relationship：证据给出函数、定义域以及顶点、极值、端点或其他关键点，读者需要看出形状与边界关系。",
@@ -220,6 +227,7 @@ function buildVisualizationDecisionRepairPrompt(input: {
 }
 
 export async function runVisualizationDecisionPlanner(input: {
+  availableModalities?: readonly GeneratedVisualizationModality[];
   evidence: readonly DecisionEvidence[];
   generate: (request: {
     prompt: string;
@@ -230,6 +238,7 @@ export async function runVisualizationDecisionPlanner(input: {
   requestedBy: "automatic" | "explicit_user_request";
   title: string;
 }) {
+  const { availableModalities } = input;
   const basePrompt = buildVisualizationDecisionPrompt(input);
   const attempts: VisualizationDecisionPlannerAttempt[] = [];
   let prompt = basePrompt;
@@ -243,12 +252,16 @@ export async function runVisualizationDecisionPlanner(input: {
       const decision = parseVisualizationDecisionOutput(response.text, {
         allowedEvidenceIds: input.evidence.map(({ id }) => id)
       });
+      const intent = materializeVisualizationIntent(decision, input.requestedBy);
+      if (intent && availableModalities && !intent.candidateModalities.some((modality) => availableModalities.includes(modality))) {
+        throw new Error("visualization_decision_modality_unavailable");
+      }
       attempts.push({ accepted: true, prompt, response: response.text });
       return {
         attempts,
         basePrompt,
         decision,
-        intent: materializeVisualizationIntent(decision, input.requestedBy)
+        intent
       };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);

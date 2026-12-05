@@ -12,6 +12,7 @@ type PendingRequestStoreInput = {
   now?: () => Date;
   storage?: Storage;
   subjectId: string;
+  workspace?: string;
 };
 
 const maximumAgeMs = 24 * 60 * 60 * 1000;
@@ -49,7 +50,8 @@ export function createVisualizationPendingRequestStore({
   issuer,
   now = () => new Date(),
   storage = globalThis.localStorage,
-  subjectId
+  subjectId,
+  workspace
 }: PendingRequestStoreInput) {
   if (!subjectId.trim() || subjectId.length > 300) throw new Error("visualization_subject_invalid");
   if (!issuer?.trim() || issuer.length > 2_048) throw new Error("visualization_issuer_invalid");
@@ -59,7 +61,7 @@ export function createVisualizationPendingRequestStore({
     throw new Error("visualization_issuer_invalid");
   }
   // v1 did not bind issuer. Leave its coordinates intact and unclaimed.
-  const storageKey = `liteasy.visualization.pending.v2:${encodeURIComponent(normalizedEndpoint(endpoint))}:${encodeURIComponent(issuer)}:${encodeURIComponent(subjectId)}`;
+  const storageKey = `liteasy.visualization.pending.v2:${encodeURIComponent(normalizedEndpoint(endpoint))}:${encodeURIComponent(issuer)}:${encodeURIComponent(subjectId)}${workspace ? `:${encodeURIComponent(workspace)}` : ""}`;
 
   function read() {
     let values: unknown = [];

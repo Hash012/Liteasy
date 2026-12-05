@@ -578,7 +578,10 @@ export function createCloudRequestHandler(runtime, config) {
           ? url.pathname.slice("/v1/agent-artifacts/".length)
           : undefined;
         if (request.method === "GET" && artifactId === undefined) {
-          sendJson(response, 200, await runtime.agentArtifactRepository.list(identity.subject));
+          const result = url.searchParams.get("view") === "manifest"
+            ? await runtime.agentArtifactRepository.manifest(identity.subject, url.searchParams.get("after") ?? "")
+            : await runtime.agentArtifactRepository.list(identity.subject);
+          sendJson(response, 200, result);
           return;
         }
         if (request.method === "GET" && artifactId !== undefined) {
@@ -590,7 +593,8 @@ export function createCloudRequestHandler(runtime, config) {
           sendJson(response, 201, await runtime.agentArtifactRepository.save(
             identity.subject,
             body,
-            traceId
+            traceId,
+            url.searchParams.has("expectedRevision") ? Number(url.searchParams.get("expectedRevision") || NaN) : undefined
           ));
           return;
         }

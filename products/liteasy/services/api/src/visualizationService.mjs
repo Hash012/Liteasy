@@ -596,7 +596,9 @@ export class VisualizationService {
       const documents = publicationDocuments(input);
       const authorizedDocuments = [];
       for (const document of documents) {
-        const access = await this.authorizeDocument({ document, subjectId });
+        const access = document.kind === "user_supplied" && context.generationRequestId
+          ? { allowed: true, scopeType: "user", scopeId: subjectId, sourceIdentityHash: document.sourceIdentityHash }
+          : await this.authorizeDocument({ document, subjectId });
         if (access?.allowed !== true || access.sourceIdentityHash !== document.sourceIdentityHash) {
           throw new VisualizationServiceError("visualization_source_access_revoked", 403);
         }
@@ -607,6 +609,7 @@ export class VisualizationService {
         artifact: input.artifact,
         ...(auxiliaryReservationIds.length > 0 ? { auxiliaryReservationIds } : {}),
         documents: authorizedDocuments,
+        ...(context.generationRequestId ? { generationRequestId: context.generationRequestId } : {}),
         reservationId,
         routeId: input.routeId,
         routeRevision: input.routeRevision,

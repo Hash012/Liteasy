@@ -291,12 +291,22 @@ describe("useCloudAccountController", () => {
         signal
       })
     );
-    expect(result.current.actions.pendingVisualizationRequests()).toEqual([]);
+    expect(result.current.actions.pendingVisualizationRequests()).toEqual([
+      expect.objectContaining({
+        artifactId: "thin-1",
+        nodeId: "node-root",
+        requestId: "visualization-account-request",
+        requestedArtifactCount: 1
+      })
+    ]);
     expect([...Array(window.localStorage.length)].map((_, index) => (
       window.localStorage.key(index)
     )).filter(Boolean)).not.toEqual(expect.arrayContaining([
       expect.stringContaining("ltsy_session_visualization")
     ]));
+
+    act(() => result.current.actions.acknowledgeVisualization("visualization-account-request"));
+    expect(result.current.actions.pendingVisualizationRequests()).toEqual([]);
   });
 
   test("fails closed without an authenticated visualization account", async () => {

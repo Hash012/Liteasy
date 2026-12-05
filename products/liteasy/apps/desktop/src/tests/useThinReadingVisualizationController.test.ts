@@ -21,8 +21,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function renderController(overrides: Record<string, unknown> = {}) {
-  let currentDocument = documentWithNode();
+function renderController(overrides: Record<string, unknown> = {}, initialDocument = documentWithNode()) {
+  let currentDocument = initialDocument;
   const onDocumentUpdated = vi.fn((document) => {
     currentDocument = document;
   });
@@ -41,6 +41,51 @@ function renderController(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   resetVisualizationControllerSpies();
+});
+
+test("turning off visualization during planning prevents intent saves and remote generation", async () => {
+  const node = {
+    ...nodeWithIntent, visualizationDecision: undefined,
+    source: { kind: "selected_text", excerpt: "a passage", quickCommand: "visualize_flow" } as const
+  };
+  const document = documentWithNode(node);
+  const planning = deferred<typeof nodeWithIntent.visualizationDecision>();
+  const planVisualization = vi.fn(() => planning.promise.then((decision) => decision!.intent));
+  const { result } = renderController({ planVisualization }, document);
+  const start = () => result.current.visualizeSavedNode({ artifactId: document.artifactId, document, node });
+  let running!: Promise<void>;
+  await act(async () => {
+    running = start();
+    await start();
+  });
+  expect(planVisualization).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await result.current.setEnabled(false);
+    planning.resolve(nodeWithIntent.visualizationDecision);
+    await running;
+  });
+  expect(saveThinReadingDocument).not.toHaveBeenCalled();
+  expect(generateVisualization).not.toHaveBeenCalled();
+  expect(cancelGeneration).not.toHaveBeenCalled();
+  expect(result.current.statuses[node.id]).toEqual({ status: "omitted", reasonCode: "preference_disabled" });
+});
+
+test.each(["generate", "omit", "quota_exhausted"] as const)("automatic visualization obeys the decision and quota (%s)", async (outcome) => {
+  const node = {
+    ...nodeWithIntent, visualizationDecision: undefined,
+    evidence: { ...nodeWithIntent.evidence, readingReview: { mode: "fast", note: "Review", status: "unverified" } as const }
+  };
+  const document = documentWithNode(node);
+  const planVisualization = vi.fn(async () => outcome === "generate" ? nodeWithIntent.visualizationDecision!.intent : null);
+  const { result } = renderController({
+    automaticPlanningEnabled: true,
+    getCapability: () => ({ ...availableCapability, explicitRequestsAllowed: false, quota: { available: outcome !== "quota_exhausted" } }),
+    planVisualization
+  }, document);
+  await act(async () => { await result.current.visualizeSavedNode({ artifactId: document.artifactId, document, node }); });
+  expect(planVisualization).toHaveBeenCalledTimes(outcome === "quota_exhausted" ? 0 : 1);
+  expect(generateVisualization).toHaveBeenCalledTimes(outcome === "generate" ? 1 : 0);
+  if (outcome === "generate") expect(generateVisualization).toHaveBeenCalledWith(expect.objectContaining({ requestedArtifactCount: 1 }));
 });
 
 test("persists prose before starting an eligible visualization request", async () => {
@@ -117,7 +162,9 @@ test("passes the request AbortSignal into durable visualization persistence", as
 });
 
 test("reports generation failure when visualization persistence fails", async () => {
+  const acknowledgeVisualization = vi.fn();
   const { result } = renderController({
+    acknowledgeVisualization,
     saveThinReadingDocument: vi.fn(async () => {
       throw new Error("persistence unavailable");
     })
@@ -134,6 +181,7 @@ test("reports generation failure when visualization persistence fails", async ()
 
   expect(outcome).toEqual({ reasonCode: "generation_failed", status: "omitted" });
   expect(result.current.statuses[nodeWithIntent.id]).toEqual(outcome);
+  expect(acknowledgeVisualization).not.toHaveBeenCalled();
 });
 
 test("preserves public orchestration omission reasons", async () => {
@@ -367,6 +415,20 @@ test("does not trust a cached preference capability for a late result", async ()
     reasonCode: "stale_request",
     status: "omitted"
   });
+});
+
+test("persists a generated result that spends the last available quota", async () => {
+  let capability = availableCapability;
+  generateVisualization.mockImplementationOnce(async () => {
+    capability = { ...availableCapability, quota: { available: false } };
+    return [readyArtifact];
+  });
+  const { result, onDocumentUpdated } = renderController({ getCapability: () => capability });
+  await act(async () => {
+    await result.current.startVisualization({ artifactId: "thin-1", document: documentWithNode(), node: nodeWithIntent });
+  });
+  expect(onDocumentUpdated).toHaveBeenCalledTimes(1);
+  expect(result.current.statuses[nodeWithIntent.id]).toEqual({ artifacts: [readyArtifact], status: "ready" });
 });
 
 test("ignores a late result after cancellation", async () => {

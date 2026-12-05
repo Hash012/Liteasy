@@ -32,6 +32,7 @@ type UseCloudAccountControllerInput = {
   suppressAutomaticLoginPrompt?: boolean;
   visualizationFetch?: typeof fetch;
   visualizationStorage?: Storage;
+  visualizationWorkspace?: string;
 };
 
 type CloudAccountModel = {
@@ -57,6 +58,7 @@ type CloudAccountActions = {
   submitAccountLogin: (login: AccountLoginInput) => Promise<void>;
   submitAccountRegistration: (registration: AccountRegistrationInput) => Promise<void>;
   pendingVisualizationRequests: VisualizationOrchestrationClient["pending"];
+  acknowledgeVisualization: VisualizationOrchestrationClient["acknowledge"];
   resumeVisualizationGeneration: VisualizationOrchestrationClient["resumeAndWait"];
 };
 
@@ -68,7 +70,8 @@ export function useCloudAccountController({
   onRegistered,
   suppressAutomaticLoginPrompt = false,
   visualizationFetch,
-  visualizationStorage
+  visualizationStorage,
+  visualizationWorkspace
 }: UseCloudAccountControllerInput): {
   actions: CloudAccountActions;
   model: CloudAccountModel;
@@ -116,10 +119,12 @@ export function useCloudAccountController({
       getAccessToken: () => accountSession.sessionId,
       getCapability: () => multimodalVisualizationRef.current,
       issuer: accountSession.issuer,
+      retainUntilSaved: true,
       storage: visualizationStorage,
-      subjectId: accountSession.userId
+      subjectId: accountSession.userId,
+      workspace: visualizationWorkspace
     });
-  }, [accountSession?.endpoint, accountSession?.issuer, accountSession?.sessionId, accountSession?.userId, controlPlaneEndpoint, visualizationFetch, visualizationStorage]);
+  }, [accountSession?.endpoint, accountSession?.issuer, accountSession?.sessionId, accountSession?.userId, controlPlaneEndpoint, visualizationFetch, visualizationStorage, visualizationWorkspace]);
 
   useEffect(() => {
     configureRasterAssetClient(accountSession ? {
@@ -198,6 +203,7 @@ export function useCloudAccountController({
         setLoginDialogDismissedThisSession(false);
         setLoginDialogOpen(true);
       },
+      acknowledgeVisualization: (id) => visualizationClient?.acknowledge(id),
       pendingVisualizationRequests: () => visualizationClient?.pending() ?? [],
       resumeVisualizationGeneration: async (request, signal) => {
         if (!visualizationClient) throw new Error("visualization_account_session_required");

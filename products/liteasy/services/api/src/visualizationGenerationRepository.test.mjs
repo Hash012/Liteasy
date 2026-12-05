@@ -131,7 +131,7 @@ test("claims one queued request with a bounded lease", async () => {
     lease_owner: "worker_1",
     state: "running"
   });
-  const harness = queuedPool([{ rows: [queued] }, { rows: [running] }]);
+  const harness = queuedPool([{ rows: [] }, { rows: [queued] }, { rows: [running] }]);
   const repository = new PostgresVisualizationGenerationRepository(harness.pool, { now: () => now });
   const claimed = await repository.claimNext("worker_1");
 

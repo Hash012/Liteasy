@@ -1,8 +1,90 @@
 import { expect, test } from "@playwright/test";
+import { createHash } from "node:crypto";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.setViewportSize({ width: 1600, height: 1000 });
+});
+
+test("refresh and reconnect restore the account and load its local artifact catalog", async ({ page }) => {
+  const accountArtifactScope = createHash("sha256")
+    .update(JSON.stringify(["https://identity.example.test", "same-account"]))
+    .digest("hex");
+  let identityAvailable = true;
+  await page.route("**/v1/identity/desktop-config", (route) => identityAvailable
+    ? route.fulfill({
+        headers: { "Access-Control-Allow-Origin": "*" },
+        json: {
+          audience: "liteasy-desktop",
+          authorizationFlow: "authorization_code_pkce",
+          clientId: "liteasy-desktop-public",
+          issuer: "https://identity.example.test",
+          revocationUrl: "https://identity.example.test/revoke",
+        },
+      })
+    : route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, status: 503, json: {} }));
+  await page.addInitScript(() => {
+    const startupDrains: string[] = [];
+    const catalogDatabases: string[] = [];
+    const openDatabase = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (name, version) => {
+      if (name.startsWith("liteasy.local-agent-artifacts.v1")) catalogDatabases.push(name);
+      return openDatabase(name, version);
+    };
+    const accountSession = new Promise((resolve) => {
+      Object.assign(window, {
+        finishAccountRestore: () => resolve({
+          userId: "same-account", sessionId: "synthetic-access-token", email: "reader@example.test",
+          name: "Reader", expiresAt: new Date(Date.now() + 3600000).toISOString(),
+        }),
+      });
+    });
+    Object.assign(window, {
+      startupDrains,
+      catalogDatabases,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        async invoke(command: string, args?: { scope?: string }) {
+          switch (command) {
+            case "restore_desktop_oauth_session": return accountSession;
+            case "plugin:event|listen": return 1;
+            case "plugin:event|unlisten": return;
+            case "drain_native_open_requests": {
+              startupDrains.push(args?.scope ?? "");
+              return { files: [], errors: [] };
+            }
+            default: throw new Error(`Unsupported mock command: ${command}`);
+          }
+        }
+      },
+    });
+  });
+  const open = page.getByRole("button", { name: /打开 PDF \/ EPUB 原文件/ });
+  const readDrains = () => page.evaluate(() => (window as Window & { startupDrains?: string[] }).startupDrains);
+  const finishRestore = () => page.evaluate(() => (window as Window & { finishAccountRestore?: () => void }).finishAccountRestore?.());
+  const readCatalogDatabases = () => page.evaluate(() => (window as Window & { catalogDatabases: string[] }).catalogDatabases);
+  const accountCatalog = `liteasy.local-agent-artifacts.v1.${accountArtifactScope}`;
+  await page.goto("/");
+  for (const refresh of [false, true]) {
+    if (refresh) await page.reload();
+    await expect(open).toContainText("正在确认账号会话，请稍候。", { timeout: 20_000 });
+    await expect(open).toBeDisabled();
+    expect(await readDrains()).toEqual([]);
+    await finishRestore();
+    await expect.poll(readDrains).toEqual(["user:same-account"]);
+    await expect.poll(readCatalogDatabases).toContain(accountCatalog);
+    await expect(open).toBeEnabled();
+    await expect(page.getByText("账号已切换，请重新打开原文件。", { exact: true })).toHaveCount(0);
+  }
+  identityAvailable = false;
+  await page.reload();
+  await expect.poll(readDrains, { timeout: 20_000 }).toEqual(["local"]);
+  await expect.poll(readCatalogDatabases).toContain(accountCatalog);
+  identityAvailable = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await finishRestore();
+  await expect(page.getByRole("button", { name: "个人中心 · 已登录", exact: true })).toBeVisible();
 });
 
 test("empty center offers theme-aware vector branding, working entry points and an offline guide", async ({ page }, testInfo) => {

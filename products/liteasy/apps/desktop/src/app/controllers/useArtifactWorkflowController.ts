@@ -34,6 +34,8 @@ import type { DuplicateArtifactGenerationConfirmation } from "../features/artifa
 import type { MineruFigure } from "../features/import/import.types";
 import type { MultimodalVisualizationCapability } from "../features/account/accountCapabilitiesClient";
 import type { PendingVisualizationRequest } from "../features/visualization/visualizationPendingRequestStore";
+import type { ModelTransport } from "../features/models/modelHttpClient";
+import { planSavedThinReadingVisualization } from "../features/thin-reading/thinReadingVisualizationPlanning";
 import {
   createArtifactLocalRepository,
   type ArtifactLocalRepository
@@ -51,7 +53,10 @@ type UseArtifactWorkflowControllerInput = {
   artifactResultClient: ArtifactResultClient;
   loadLocalArtifactResults?: ArtifactResultClient["list"];
   artifactResultScopeKey?: string;
+  artifactLibraryKey?: string;
   artifactLocalRepository?: ArtifactLocalRepository;
+  automaticThinReadingVisualization?: boolean;
+  modelTransport?: ModelTransport;
   confirmDuplicateGeneration?: (
     input: DuplicateArtifactGenerationConfirmation
   ) => boolean;
@@ -65,6 +70,7 @@ type UseArtifactWorkflowControllerInput = {
   generateThinReadingVisualization?: (
     request: ThinReadingVisualizationGenerationRequest
   ) => Promise<readonly unknown[]>;
+  acknowledgeVisualization?: (requestId: string) => void;
   pendingThinReadingVisualizations?: () => readonly PendingVisualizationRequest[];
   resumeThinReadingVisualization?: (
     request: PendingVisualizationRequest,
@@ -169,7 +175,10 @@ export function useArtifactWorkflowController({
   artifactResultClient,
   loadLocalArtifactResults,
   artifactResultScopeKey,
+  artifactLibraryKey,
   artifactLocalRepository,
+  automaticThinReadingVisualization,
+  modelTransport,
   confirmDuplicateGeneration,
   cancelAgentRun,
   cancelThinReadingVisualization,
@@ -193,6 +202,7 @@ export function useArtifactWorkflowController({
   isAgentModelAccessAvailable,
   onAnalysisHint,
   pendingThinReadingVisualizations,
+  acknowledgeVisualization,
   queueImportForPapers,
   runAgentAnalysis,
   resumeThinReadingVisualization,
@@ -208,6 +218,7 @@ export function useArtifactWorkflowController({
     useState<ArtifactCatalogLoadState>({ status: "idle" });
   const artifactResultClientRef = useRef(artifactResultClient);
   const resourceScope = artifactResourceScope(artifactResultScopeKey);
+  const taskScopeKey = artifactLibraryKey ?? artifactResultScopeKey ?? "device";
   const resourceScopeIdRef = useRef(resourceScope.id);
   resourceScopeIdRef.current = resourceScope.id;
   const catalogRequestRef = useRef(0);
@@ -263,7 +274,7 @@ export function useArtifactWorkflowController({
   const lastTaskCheckpointRef = useRef<{ scopeKey: string; tasks: ArtifactTask[] }>();
   function handleArtifactTasksChanged(tasks: ArtifactTask[]) {
     if (taskPersistenceReady.current) {
-      const scopeKey = artifactResultScopeKey ?? "device";
+      const scopeKey = taskScopeKey;
       const checkpointTasks = tasks.filter((task) => (task.type === "thin_reading" || !!task.pendingResult && task.type !== "research_document") && task.status !== "completed");
       const previous = lastTaskCheckpointRef.current;
       const unchanged = previous?.scopeKey === scopeKey && previous.tasks.length === checkpointTasks.length &&
@@ -286,6 +297,9 @@ export function useArtifactWorkflowController({
   }
 
   const thinReadingVisualization = useThinReadingVisualizationController({
+    acknowledgeVisualization,
+    pendingVisualizations: pendingThinReadingVisualizations,
+    automaticPlanningEnabled: automaticThinReadingVisualization,
     cancelGeneration: cancelThinReadingVisualization,
     generateVisualization: generateThinReadingVisualization,
     getCapability: () => getMultimodalVisualizationCapability?.(),
@@ -301,6 +315,11 @@ export function useArtifactWorkflowController({
         actions.applyThinReadingDocument(document.artifactId, document);
       }
     },
+    planVisualization: artifactResultScopeKey && getGenerationSettings
+      ? (input, availableModalities, signal) => planSavedThinReadingVisualization({
+        ...input, availableModalities, modelTransport, settings: getGenerationSettings(), signal
+      })
+      : undefined,
     resumeVisualization: resumeThinReadingVisualization,
     saveThinReadingDocument: async (artifactId, document, signal) => {
       const actions = artifactActionsRef.current;
@@ -321,11 +340,13 @@ export function useArtifactWorkflowController({
       visualizationRecoveryScopesRef.current.has(artifactResultScopeKey)) {
       return;
     }
+    const pending = pendingThinReadingVisualizations();
+    if (pending.length === 0) return;
     visualizationRecoveryScopesRef.current.add(artifactResultScopeKey);
-    pendingThinReadingVisualizations().forEach((request) => {
+    pending.forEach((request) => {
       void thinReadingVisualization.resumePendingVisualization(request);
     });
-  }, [artifactCatalogLoadState.status, artifactResultScopeKey, pendingThinReadingVisualizations, resumeThinReadingVisualization]);
+  }, [artifactCatalogLoadState.status, artifactResultScopeKey, artifactLibraryKey, pendingThinReadingVisualizations, resumeThinReadingVisualization]);
 
   const artifactActions = useArtifactActions({
     artifactStore,
@@ -354,10 +375,10 @@ export function useArtifactWorkflowController({
     onArtifactCatalogChanged: handleArtifactCatalogChanged,
     onArtifactTabsChanged: handleArtifactTabsChanged,
     onArtifactTasksChanged: handleArtifactTasksChanged,
-    onThinReadingDocumentPersisted: ({ artifactId, document, nodeId }) => {
+    onThinReadingDocumentPersisted: ({ artifactId, document, nodeId, retryVisualization }) => {
       const node = document.nodes[nodeId];
       if (node) {
-        void thinReadingVisualization.startVisualization({ artifactId, document, node });
+        void thinReadingVisualization.visualizeSavedNode({ artifactId, document, node }, retryVisualization);
       }
     },
     queueImportForPapers,
@@ -367,19 +388,25 @@ export function useArtifactWorkflowController({
 
   async function reloadArtifactCatalog() {
     const requestId = ++catalogRequestRef.current;
-    const scopeId = resourceScope.id;
+    const scopeId = artifactLibraryKey ?? resourceScope.id;
     const scopeChanged = catalogScopeRef.current !== scopeId;
     catalogScopeRef.current = scopeId;
     const entriesBeforeRefresh = new Map(artifactStore.getCatalog().map((entry) => [entry.artifactId, entry]));
     setArtifactCatalogLoadState((previous) => scopeChanged ? { status: "loading" } : { ...previous, status: "loading" });
     persistenceReadyRef.current = false;
     if (scopeChanged) {
+      for (const task of artifactStore.getTasks()) {
+        if (task.agentRunId && (task.status === "running" || task.status === "queued")) {
+          void cancelAgentRun?.(task.agentRunId, "workspace_changed").catch(() => undefined);
+        }
+      }
+      if (artifactLibraryKey) visualizationRecoveryScopesRef.current.clear();
       thinReadingVisualization.dispose("workflow_disposed", { resetStatuses: true });
       artifactStore.clearAccountArtifacts();
       thinReadingVisualization.hydrateReadyArtifacts([], { replace: true });
       artifactActions.syncArtifacts();
     }
-    const current = () => requestId === catalogRequestRef.current && scopeId === resourceScopeIdRef.current;
+    const current = () => requestId === catalogRequestRef.current && scopeId === catalogScopeRef.current;
     try {
       let entries: ArtifactTab[];
       let readStatus: { issueCount: number; readOnly: boolean } | undefined;
@@ -422,7 +449,7 @@ export function useArtifactWorkflowController({
       if (!current()) return;
       const message = error instanceof Error ? error.message : String(error);
       setArtifactCatalogLoadState((previous) => ({ ...previous, message, status: "error" }));
-      onAnalysisHint(artifactResultScopeKey ? `同步 Agent 产物服务失败：${message}` : `加载本地产物记录失败：${message}`);
+      onAnalysisHint(artifactResultScopeKey && !artifactLibraryKey ? `同步 Agent 产物服务失败：${message}` : `加载本地产物记录失败：${message}`);
     }
   }
 
@@ -432,7 +459,7 @@ export function useArtifactWorkflowController({
     async function restoreArtifacts() {
       taskPersistenceReady.current = false;
       const [durable] = await Promise.all([loadDurableEntries("artifact-tasks"), reloadArtifactCatalog()]);
-      const saved = durable[artifactResultScopeKey ?? "device"];
+      const saved = durable[taskScopeKey];
       if (!active) {
         return;
       }
@@ -474,7 +501,7 @@ export function useArtifactWorkflowController({
       active = false;
       catalogRequestRef.current += 1;
     };
-  }, [artifactResultScopeKey]);
+  }, [artifactResultScopeKey, artifactLibraryKey]);
 
   return {
     actions: {

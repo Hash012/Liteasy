@@ -555,6 +555,41 @@ async function verifyPublicationAndProviderAccountingTransactions(pool) {
     `, [subjectId, settledReservation.reservationId]);
     assert.equal(publicationLedgerRows.rows[0].count, 1);
 
+    const localRequestId = `local-request-${suffix}`;
+    const localHash = "c".repeat(64);
+    const localSourceHash = createHash("sha256").update(JSON.stringify({
+      documentHash: localHash, kind: "user_supplied", subjectId
+    })).digest("hex");
+    const generation = new PostgresVisualizationGenerationRepository(pool);
+    const submittedSource = { kind: "local_pdf", documentHash: localHash, evidence: [{ quote: "Synthetic local evidence" }] };
+    const localRequest = {
+      artifactId: `local-thin-reading-${suffix}`, artifactRevision: 1, intentHash: "e".repeat(64),
+      nodeId: `local-node-${suffix}`, requestId: localRequestId, requestedArtifactCount: 1, submittedSource,
+      traceId: `trace-local-request-${suffix}`
+    };
+    await generation.create(subjectId, localRequest);
+    assert.deepEqual((await generation.claimNext(`local-worker-${suffix}`)).submittedSource, submittedSource);
+    const localReservation = (await repository.reserve(subjectId, reservation(`${localRequestId}:artifact:0`, routeId, suffix))).reservation;
+    const localArtifact = publicationArtifact(`${suffix}-local`);
+    const localInput = {
+      ...publishInput(localReservation, localArtifact),
+      access: undefined,
+      document: undefined,
+      generationRequestId: localRequestId,
+      documents: [{
+        documentId: `local:${localSourceHash}`, isPrimary: true, kind: "user_supplied", sourceIdentityHash: localSourceHash,
+        access: { allowed: true, scopeType: "user", scopeId: subjectId, sourceIdentityHash: localSourceHash }
+      }]
+    };
+    const localPublication = await repository.publish(subjectId, localInput);
+    assert.equal(localPublication.reservation.state, "settled");
+    assert.equal((await repository.publish(subjectId, localInput)).replayed, true);
+    await generation.markSucceeded(subjectId, localRequestId, [localArtifact.artifactId]);
+    assert.equal((await pool.query(
+      "SELECT submitted_source FROM visualization_generation_requests WHERE subject_id = $1 AND request_id = $2",
+      [subjectId, localRequestId]
+    )).rows[0].submitted_source, null);
+
     const multiSourceReservation = await reserveFor("multi-source");
     const multiSourceArtifact = publicationArtifact(`${suffix}-multi-source`);
     await repository.publish(subjectId, {
@@ -868,8 +903,8 @@ async function verifyPublicationAndProviderAccountingTransactions(pool) {
       subjectId,
       traceId: `trace-visualization-delete-${suffix}`
     });
-    assert.equal(purge.result.deletedVisualizationGenerationRequests, 1);
-    assert.equal(purge.result.deletedVisualizationArtifactSources, 4);
+    assert.equal(purge.result.deletedVisualizationGenerationRequests, 2);
+    assert.equal(purge.result.deletedVisualizationArtifactSources, 5);
     assert.equal((await pool.query(
       "SELECT count(*)::integer AS count FROM visualization_generation_requests WHERE subject_id = $1",
       [subjectId]

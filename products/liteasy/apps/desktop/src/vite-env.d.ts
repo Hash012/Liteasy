@@ -2,6 +2,7 @@
 
 interface ImportMetaEnv {
   readonly VITE_LITEASY_LOCAL_ONLY?: string;
+  readonly VITE_LITEASY_AUTOMATIC_THIN_READING_VISUALIZATION?: string;
   readonly VITE_LITEASY_PERSONAL_CLOUD_COLLECTION?: string;
   readonly VITE_FORUM_API_URL?: string;
   readonly VITE_LITEASY_CLOUD_URL?: string;

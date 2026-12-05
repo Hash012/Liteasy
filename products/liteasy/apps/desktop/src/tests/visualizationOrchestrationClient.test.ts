@@ -80,6 +80,19 @@ test("persists before authenticated POST, sends only coordinates, and parses ter
   });
 });
 
+test("distinguishes unavailable PDF access from an account authorization failure", async () => {
+  const client = createVisualizationOrchestrationClient({
+    endpoint: "https://api.example",
+    fetchImpl: async () => response({ code: "source_access_revoked" }, 403),
+    getAccessToken: () => "token-1",
+    getCapability: () => capability,
+    issuer: "https://identity.example/realm-a",
+    subjectId: "user-1"
+  });
+
+  await expect(client.startAndWait(generation())).rejects.toMatchObject({ reasonCode: "source_unavailable" });
+});
+
 test("polls active requests with server delay clamped to 250..2000", async () => {
   const delays: number[] = [];
   const payloads = [
@@ -212,4 +225,29 @@ test("fails closed on 401, malformed artifact, and local capability denial", asy
   });
   await expect(denied.startAndWait(generation())).rejects.toMatchObject({ reasonCode: "capability_unavailable" });
   expect(calls).toBe(1);
+});
+
+test("submits only the selected PDF evidence and retains the download until local commit", async () => {
+  const source: NonNullable<ThinReadingVisualizationGenerationRequest["source"]> = {
+    kind: "local_pdf", locale: "zh-CN", paperId: "paper-local", documentHash: "a".repeat(64),
+    intent: { candidateModalities: ["semantic_graph"], evidenceIds: ["evidence-1"], expectedLearningGain: "high",
+      nodeId: "node-1", purpose: "explain_structure", requestedBy: "automatic" },
+    evidence: [{ id: "evidence-1", page: 2, quote: "Synthetic evidence." }]
+  };
+  const send = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") expect(JSON.parse(String(init.body)).source).toEqual(source);
+    return response({ artifacts: [artifact()], requestId: "request-1", resultArtifactIds: ["result-1"], status: "succeeded" });
+  });
+  const inputs = {
+    endpoint: "https://api.example", fetchImpl: send, getAccessToken: () => "token-1",
+    getCapability: () => capability, issuer: "https://identity.example/realm-a",
+    retainUntilSaved: true, subjectId: "user-1", storage: window.localStorage
+  };
+  const first = createVisualizationOrchestrationClient(inputs);
+  await first.startAndWait({ ...generation(), source });
+  const restarted = createVisualizationOrchestrationClient(inputs);
+  await restarted.resumeAndWait(restarted.pending()[0], new AbortController().signal);
+  expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "GET"]);
+  restarted.acknowledge("request-1");
+  expect(restarted.pending()).toEqual([]);
 });

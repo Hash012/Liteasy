@@ -64,7 +64,12 @@ fn read(path: &Path) -> Result<Value, String> {
     }
     Ok(value)
 }
+#[cfg(test)]
 fn save(root: &Path, document: &Value) -> Result<String, String> {
+    save_with_options(root, document, false)
+}
+
+fn save_with_options(root: &Path, document: &Value, create_only: bool) -> Result<String, String> {
     let _guard = SAVE_LOCK.lock().map_err(|_| "产物存储锁不可用")?;
     let id = document["artifactId"].as_str().ok_or("产物标识缺失。")?;
     validate_id(id)?;
@@ -115,7 +120,10 @@ fn save(root: &Path, document: &Value) -> Result<String, String> {
     for existing in files(root)? {
         if existing.file_stem().and_then(|s| s.to_str()) == Some(id) {
             let previous = read(&existing)?;
-            if research || previous["artifactType"] == "research_document" {
+            if create_only && previous != *document {
+                return Err("本地产物已存在，请重新加载恢复清单。".into());
+            }
+            if create_only || research || previous["artifactType"] == "research_document" {
                 if previous != *document {
                     return Err("科研文档版本已保存，不能覆盖".into());
                 }
@@ -126,35 +134,108 @@ fn save(root: &Path, document: &Value) -> Result<String, String> {
     write_bytes_atomically(&path, &bytes)?;
     Ok(path.to_string_lossy().into_owned())
 }
+fn scoped_directory(
+    app: &AppHandle,
+    scope: Option<&str>,
+    expected_root: Option<&str>,
+) -> Result<PathBuf, String> {
+    let root = library_root(app)?;
+    if let Some(expected) = expected_root {
+        let canonical = Path::new(expected)
+            .canonicalize()
+            .map_err(|_| "文献库目录不可用。")?;
+        if canonical != root.canonicalize().map_err(|_| "文献库目录不可用。")? {
+            return Err("当前文献库已切换。".into());
+        }
+    }
+    let Some(scope) = scope else {
+        return Ok(artifacts_directory(&root));
+    };
+    if scope.len() != 64
+        || !scope
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
+        return Err("产物工作区标识无效。".into());
+    }
+    if crate::desktop_identity::verified_artifact_scope().as_deref() != Ok(scope) {
+        return Err("产物工作区不属于当前账号。".into());
+    }
+    let mut root = artifacts_directory(&root)
+        .parent()
+        .ok_or("本地库目录无效")?
+        .to_path_buf();
+    for part in ["account-artifacts", scope] {
+        root.push(part);
+        if fs::symlink_metadata(&root).is_ok_and(|metadata| {
+            !metadata.file_type().is_dir() || metadata.file_type().is_symlink()
+        }) {
+            return Err("产物工作区目录无效。".into());
+        }
+    }
+    Ok(root)
+}
 #[tauri::command]
-pub fn list_local_agent_artifacts(app: AppHandle) -> Result<Vec<Value>, String> {
-    Ok(files(&artifacts_directory(&library_root(&app)?))?
-        .iter()
-        .map(|path| {
-            read(path).unwrap_or_else(|error| {
-                serde_json::json!({
-                    "artifactId": path.file_stem().and_then(|name| name.to_str()),
-                    "readError": error
-                })
+pub fn list_local_agent_artifacts(
+    app: AppHandle,
+    scope: Option<String>,
+    expected_root: Option<String>,
+) -> Result<Vec<Value>, String> {
+    Ok(files(&scoped_directory(
+        &app,
+        scope.as_deref(),
+        expected_root.as_deref(),
+    )?)?
+    .iter()
+    .map(|path| {
+        read(path).unwrap_or_else(|error| {
+            serde_json::json!({
+                "artifactId": path.file_stem().and_then(|name| name.to_str()),
+                "readError": error
             })
         })
-        .collect())
+    })
+    .collect())
 }
 pub(crate) fn locate(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     validate_id(id)?;
-    files(&artifacts_directory(&library_root(app)?))?
+    let scope = crate::desktop_identity::verified_artifact_scope().ok();
+    let mut candidates = files(&scoped_directory(app, scope.as_deref(), None)?)?;
+    if scope.is_some() {
+        candidates.extend(files(&scoped_directory(app, None, None)?)?);
+    }
+    candidates
         .into_iter()
         .find(|path| path.file_stem().and_then(|s| s.to_str()) == Some(id))
         .ok_or_else(|| "本地产物文件不可用。".into())
 }
 #[tauri::command]
-pub fn save_local_agent_artifact(app: AppHandle, document: Value) -> Result<String, String> {
-    save(&artifacts_directory(&library_root(&app)?), &document)
+pub fn save_local_agent_artifact(
+    app: AppHandle,
+    document: Value,
+    scope: Option<String>,
+    create_only: Option<bool>,
+    expected_root: Option<String>,
+) -> Result<String, String> {
+    save_with_options(
+        &scoped_directory(&app, scope.as_deref(), expected_root.as_deref())?,
+        &document,
+        create_only.unwrap_or(false),
+    )
 }
 #[tauri::command]
-pub fn delete_local_agent_artifact(app: AppHandle, artifact_id: String) -> Result<(), String> {
+pub fn delete_local_agent_artifact(
+    app: AppHandle,
+    artifact_id: String,
+    scope: Option<String>,
+    expected_root: Option<String>,
+) -> Result<(), String> {
     validate_id(&artifact_id)?;
-    for path in files(&artifacts_directory(&library_root(&app)?))? {
+    for path in files(&scoped_directory(
+        &app,
+        scope.as_deref(),
+        expected_root.as_deref(),
+    )?)? {
         if path.file_stem().and_then(|s| s.to_str()) == Some(&artifact_id) {
             fs::remove_file(path).map_err(|e| e.to_string())?;
         }

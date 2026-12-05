@@ -24,15 +24,27 @@ export type ThinReadingVisualizationOmissionReason =
   | "quota_unavailable"
   | "result_invalid"
   | "service_unavailable"
+  | "source_unavailable"
   | "stale_request";
 
 export type ThinReadingVisualizationStatus =
   | { status: "idle" }
+  | { status: "planning" }
   | { reasonCode: ThinReadingVisualizationOmissionReason; status: "omitted" }
   | { requestId: string; status: "generating" }
   | { artifacts: readonly VisualizationArtifactV1[]; status: "ready" };
 
+export type ThinReadingSubmittedSource = {
+  kind: "local_pdf" | "managed_pdf";
+  locale: string;
+  intent: import("../thin-reading/thinReading.types").VisualizationIntentV1;
+  paperId: string;
+  documentHash: string;
+  evidence: Array<{ id: string; page: number; quote: string }>;
+};
+
 export type ThinReadingVisualizationGenerationRequest = {
+  source?: ThinReadingSubmittedSource;
   artifactId: string;
   candidateModalities: readonly GeneratedVisualizationModality[];
   evidenceIds: readonly string[];

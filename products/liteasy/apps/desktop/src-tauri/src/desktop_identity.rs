@@ -940,6 +940,15 @@ pub(crate) fn local_object_scope() -> Result<String, String> {
         .unwrap_or_else(|| "local".to_string()))
 }
 
+pub(crate) fn verified_artifact_scope() -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let _state = IDENTITY_STATE.lock().map_err(|_| "oauth_session_unavailable")?;
+    let stored = load_refresh_credential()?;
+    let input = serde_json::to_vec(&(stored.issuer, stored.subject))
+        .map_err(|_| "oauth_session_configuration_mismatch")?;
+    Ok(format!("{:x}", Sha256::digest(input)))
+}
+
 /// A device credential may only accompany the token verified by this native OAuth session.
 pub(crate) fn authorize_device_session(subject: &str, token: &str) -> Result<(), String> {
     let state = IDENTITY_STATE

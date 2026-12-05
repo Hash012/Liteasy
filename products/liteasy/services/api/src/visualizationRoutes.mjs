@@ -30,7 +30,7 @@ function requestIdentifier(value, code, maximum = 200) {
 function accountStartInput(value) {
   const input = exactObject(
     value,
-    new Set(["artifactId", "nodeId", "requestId", "requestedArtifactCount"]),
+    new Set(["artifactId", "nodeId", "requestId", "requestedArtifactCount", "source"]),
     "visualization_request_invalid"
   );
   if (!Number.isSafeInteger(input.requestedArtifactCount) ||
@@ -41,6 +41,7 @@ function accountStartInput(value) {
     artifactId: requestIdentifier(input.artifactId, "visualization_artifact_id_invalid", 160),
     nodeId: requestIdentifier(input.nodeId, "visualization_node_id_invalid", 160),
     requestId: requestIdentifier(input.requestId, "visualization_request_id_invalid"),
+    ...(input.source !== undefined ? { source: input.source } : {}),
     requestedArtifactCount: input.requestedArtifactCount
   };
 }
@@ -106,7 +107,7 @@ export async function handleVisualizationRequest({
   if (request.method === "POST" && url.pathname === "/v1/account/visualization/requests") {
     const identity = await desktopIdentity(runtime, request);
     try {
-      const input = accountStartInput(await readJsonBody(request, 16 * 1024));
+      const input = accountStartInput(await readJsonBody(request, 160 * 1024));
       const projection = await runtime.visualizationOrchestrationService.start(identity.subject, input, traceId);
       sendGenerationProjection(sendJson, response, projection);
     } catch (error) {

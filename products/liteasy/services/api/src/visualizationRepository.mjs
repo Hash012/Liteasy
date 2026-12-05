@@ -1160,6 +1160,23 @@ export class PostgresVisualizationRepository {
         throw new Error("visualization_route_revision_changed");
       }
       for (const source of sources) {
+        if (source.kind === "user_supplied") {
+          const request = (await client.query(`
+            SELECT submitted_source FROM visualization_generation_requests
+             WHERE subject_id = $1 AND request_id = $2 AND state = 'running'
+               AND source_expires_at > now() FOR UPDATE
+          `, [id, input.generationRequestId])).rows[0];
+          const submitted = request?.submitted_source;
+          const canonicalIdentity = submitted?.kind === "local_pdf" ? requestHash({
+            documentHash: submitted.documentHash, kind: "user_supplied", subjectId: id
+          }) : null;
+          if (canonicalIdentity !== source.sourceIdentityHash || source.access.scopeId !== id ||
+              source.documentId !== `local:${source.sourceIdentityHash}` ||
+              reservations.some((row) => !row.idempotency_key.startsWith(`${input.generationRequestId}:artifact:`))) {
+            throw new Error("visualization_source_access_revoked");
+          }
+          continue;
+        }
         const current = (await client.query(`
           SELECT reference.content_hash
             FROM library_entries entry
@@ -1204,9 +1221,9 @@ export class PostgresVisualizationRepository {
       for (const source of sources) {
         await client.query(`
           INSERT INTO visualization_artifact_sources(
-            subject_id, artifact_id, document_id, source_identity_hash, is_primary
-          ) VALUES ($1,$2,$3,$4,$5)
-        `, [id, required(artifact, "artifactId"), source.documentId, source.sourceIdentityHash, source.isPrimary]);
+            subject_id, artifact_id, document_id, source_identity_hash, is_primary, source_kind
+          ) VALUES ($1,$2,$3,$4,$5,$6)
+        `, [id, required(artifact, "artifactId"), source.documentId, source.sourceIdentityHash, source.isPrimary, source.kind === "user_supplied" ? "user_supplied" : "managed_pdf"]);
       }
       const updatedReservations = [];
       for (const currentReservation of reservations) {

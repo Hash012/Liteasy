@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { ThinReadingMarkdown } from "../app/features/thin-reading/ThinReadingMarkdown";
+import { createThinReadingDocument } from "../app/features/thin-reading/thinReadingProjection";
+import { isThinReadingBodyExcerpt } from "../app/features/thin-reading/thinReadingSummaryMarkup";
 import type { ThinReadingSummarySentence } from "../app/features/thin-reading/thinReading.types";
+import { createThinReadingFixture } from "./fixtures/thinReadingFixtures";
 
 vi.mock("../app/features/mermaid/MermaidPreview", () => ({
   MermaidPreview: ({ code, title }: { code: string; title: string }) => <div aria-label={title}>{code}</div>
@@ -98,6 +101,54 @@ flowchart LR
     const second = sentence("第二句。", "second");
     const { container } = renderMarkdown(first.text + second.text, [first, second]);
     expect(container.querySelector("p")).toHaveTextContent("第一句。[1]第二句。[1]");
+  });
+
+  test("renders saved bold labels with delimiter spacing and adjacent Chinese prose", () => {
+    const first = sentence("**核心思想： **让生成模型先检索外部文本。", "first");
+    const second = sentence("**方法：** [[[RAG]]] 使用检索结果。", "second");
+    const third = sentence("**论文内证据与边界： **作者报告实验结果。", "third");
+    const { container, onDeepen } = renderMarkdown(
+      [first.text, second.text, third.text].join("\n"),
+      [first, second, third]
+    );
+    expect([...container.querySelectorAll("strong")].map((element) => element.textContent)).toEqual([
+      "核心思想：", "方法：", "论文内证据与边界："
+    ]);
+    expect(container.querySelector("p")).not.toHaveTextContent("**");
+    expect(screen.getAllByLabelText(/^来源 /)).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "深入阅读“RAG”" }));
+    expect(onDeepen).toHaveBeenCalledWith("RAG", second);
+  });
+
+  test("recognizes selected text crossing a compact bold label and its following prose", () => {
+    const fixture = createThinReadingFixture();
+    const summary = "**核心思想：**让生成模型先检索外部文本。";
+    const entry = sentence(summary);
+    const { rootNodeId, nodes } = createThinReadingDocument(fixture);
+    const node = nodes[rootNodeId];
+    const { container } = renderMarkdown(summary, [entry]);
+    expect(container.querySelector("strong")).toHaveTextContent("核心思想：");
+    expect(isThinReadingBodyExcerpt({
+      ...node,
+      evidence: { ...node.evidence, summarySentences: [entry] },
+      summary
+    }, "核心思想：让生成模型")).toBe(true);
+  });
+
+  test("repairs prose bold while preserving escaped literals, code, and legacy anchor offsets", () => {
+    const summary = "** 术语 **解释正文。\n\n\\**字面量： **仍保留。\n\n`**内联代码： **`\n\n```text\n**代码块： **\n```";
+    const entry = sentence(summary);
+    const { props, rerender } = renderMarkdown(summary);
+    const start = summary.indexOf("术语");
+    rerender(<ThinReadingMarkdown {...props} anchors={[{
+      end: start + "术语".length, evidenceIds: entry.evidenceIds, externalSourceIds: [],
+      id: "anchor-term", importance: 1, kind: "concept", searchQuery: "术语",
+      start, summarySentenceId: entry.id, text: "术语"
+    }]} marksVisible />);
+    expect(screen.getByRole("button", { name: "查看“术语”关联论文" }).parentElement?.tagName).toBe("STRONG");
+    expect(screen.getByText("**字面量： **仍保留。")).toBeVisible();
+    expect(screen.getByText("**内联代码： **")).toBeVisible();
+    expect(screen.getByText("**代码块： **")).toBeVisible();
   });
 
   test("keeps repeated legacy association anchors at their exact source occurrence", () => {
