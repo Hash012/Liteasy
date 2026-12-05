@@ -537,14 +537,14 @@ test("requires a centrally confirmed administrator and fresh MFA for moderation"
   }
 });
 
-test("staging moderation accepts recent MFA older than five minutes and rejects MFA older than thirty", async () => {
+test("staging moderation accepts MFA within an hour and rejects MFA older than an hour", async () => {
   const authTime = Date.now() / 1000;
   const instance = runtime({ identityVerifier: {
     async verifyAuthorizationHeader(header, audience) {
       return {
         audience,
         authenticationMethods: ["pwd", "mfa"],
-        authTime: authTime - (header === "Bearer recent" ? 1200 : 1860),
+        authTime: authTime - (header === "Bearer recent" ? 3500 : 3660),
         subject: "admin-1"
       };
     }

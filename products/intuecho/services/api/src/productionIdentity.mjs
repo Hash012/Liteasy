@@ -150,7 +150,7 @@ export function createProductionIdentityVerifier(config, dependencies = {}) {
 
 export function requireFreshAdminMfa(
   identity,
-  { environment, maximumAgeSeconds = environment === "staging" ? 1800 : 300, nowSeconds = Date.now() / 1000 } = {}
+  { environment, maximumAgeSeconds = 3600, nowSeconds = Date.now() / 1000 } = {}
 ) {
   if (identity?.audience !== "liteasy-admin") {
     throw new ProductionIdentityError("admin_audience_required", 403);

@@ -122,16 +122,16 @@ test("requires recent MFA for high-risk administrator operations", () => {
   const identity = { audience: "liteasy-admin", authTime: 1_000, authenticationMethods: ["pwd", "mfa"] };
   assert.equal(requireFreshMfa(identity, { nowSeconds: 1_100 }), identity);
   assert.throws(() => requireFreshMfa({ ...identity, authenticationMethods: ["pwd"] }, { nowSeconds: 1_100 }), IdentityError);
-  assert.throws(() => requireFreshMfa(identity, { nowSeconds: 1_400 }), /fresh_authentication_required/);
+  assert.throws(() => requireFreshMfa(identity, { nowSeconds: 4_601 }), /fresh_authentication_required/);
   assert.throws(() => requireFreshMfa({ ...identity, audience: "liteasy-desktop" }, { nowSeconds: 1_100 }), /admin_audience_required/);
 });
 
-test("accepts administrator MFA up to 30 minutes only in staging", () => {
+test("accepts administrator MFA up to one hour", () => {
   const identity = { audience: "liteasy-admin", authTime: 1_000, authenticationMethods: ["pwd", "mfa"] };
-  const staging = { environment: "staging", nowSeconds: 2_800 };
+  const staging = { environment: "staging", nowSeconds: 4_600 };
   assert.equal(requireFreshMfa(identity, staging), identity);
-  assert.throws(() => requireFreshMfa(identity, { ...staging, nowSeconds: 2_801 }), /fresh_authentication_required/);
-  assert.throws(() => requireFreshMfa(identity, { environment: "production", nowSeconds: 1_301 }), /fresh_authentication_required/);
+  assert.throws(() => requireFreshMfa(identity, { ...staging, nowSeconds: 4_601 }), /fresh_authentication_required/);
+  assert.equal(requireFreshMfa(identity, { environment: "production", nowSeconds: 4_600 }), identity);
   assert.throws(() => requireFreshMfa({ ...identity, authenticationMethods: ["pwd"] }, staging), /mfa_required/);
 });
 

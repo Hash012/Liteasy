@@ -161,7 +161,7 @@ export function createIdentityVerifier(config, dependencies = {}) {
 
 function freshMfaError(
   identity,
-  { environment, maximumAgeSeconds = environment === "staging" ? 1800 : 300, nowSeconds = Date.now() / 1000 } = {}
+  { environment, maximumAgeSeconds = 3600, nowSeconds = Date.now() / 1000 } = {}
 ) {
   if (identity.audience !== "liteasy-admin") return "admin_audience_required";
   if (!identity.authenticationMethods.includes("mfa")) return "mfa_required";

@@ -50,7 +50,7 @@ test("supplier configuration uses the admin client, platform role and fresh MFA"
     assert.equal(audience, "liteasy-admin");
     assert.equal(clientId, "admin-client");
     const subject = header.split(" ")[1];
-    return { subject, audience, authenticationMethods: ["mfa"], authTime: Date.now() / 1000 - (subject === "stale" ? 3600 : 0) };
+    return { subject, audience, authenticationMethods: ["mfa"], authTime: Date.now() / 1000 - (subject === "stale" ? 3660 : 0) };
   };
   instance.platformAdminRepository.principal = async ({ subject }) => ({
     subjectId: subject, roles: subject === "reader" ? ["feedback_operator"] : ["platform_admin"]
@@ -93,7 +93,7 @@ test("inbox routes bind desktop subject and separately authorize admin actions w
     assert.equal(clientId, audience === "liteasy-admin" ? "admin-client" : "desktop-client");
     const subject = header?.split(" ")[1];
     if (!subject || (audience === "liteasy-admin") === (subject === "desktop")) throw new IdentityError("access_token_audience_mismatch", 403);
-    return { subject, audience, authenticationMethods: ["mfa"], authTime: Date.now() / 1000 - (subject === "stale" ? 3600 : 0) };
+    return { subject, audience, authenticationMethods: ["mfa"], authTime: Date.now() / 1000 - (subject === "stale" ? 3660 : 0) };
   };
   instance.platformAdminRepository.principal = async ({ subject }) => ({ subjectId: subject, roles: [subject === "feedback" ? "feedback_operator" : "notification_publisher"] });
   instance.inboxRepository = {
@@ -121,13 +121,13 @@ test("inbox routes bind desktop subject and separately authorize admin actions w
   assert.deepEqual(seen, ["desktop", ["publisher", payload, "publish"]]);
 });
 
-test("staging admin identity and inbox writes agree on the 30-minute MFA window", async () => {
+test("staging admin identity and inbox writes agree on the one-hour MFA window", async () => {
   const instance = runtime();
   const config = { ...internalConfig(), environment: "staging" };
   const authTime = Date.now() / 1000;
   const sessions = {
-    recent: { authenticationMethods: ["pwd", "mfa"], authTime: authTime - 1200 },
-    stale: { authenticationMethods: ["pwd", "mfa"], authTime: authTime - 1860 },
+    recent: { authenticationMethods: ["pwd", "mfa"], authTime: authTime - 3540 },
+    stale: { authenticationMethods: ["pwd", "mfa"], authTime: authTime - 3660 },
     password: { authenticationMethods: ["pwd"], authTime }
   };
   instance.identityVerifier.verifyAuthorizationHeader = async (header, audience) => {
@@ -1072,7 +1072,7 @@ test("requires fresh platform administrator authorization for visualization enti
   staleInstance.identityVerifier.verifyAuthorizationHeader = async (_header, audience) => ({
     audience,
     authenticationMethods: ["pwd", "mfa"],
-    authTime: Math.floor(Date.now() / 1000) - 600,
+    authTime: Math.floor(Date.now() / 1000) - 3660,
     subject: "admin_1"
   });
   const staleResult = response();
@@ -1430,7 +1430,7 @@ test("routes support grant listings and requires fresh admin MFA to inspect a sc
     assert.equal(audience, "liteasy-admin");
     assert.equal(clientId, "admin-client");
     const stale = header === "Bearer stale";
-    return { audience, subject: "admin_1", authenticationMethods: ["mfa"], authTime: Date.now() / 1000 - (stale ? 3600 : 0) };
+    return { audience, subject: "admin_1", authenticationMethods: ["mfa"], authTime: Date.now() / 1000 - (stale ? 3660 : 0) };
   };
   instance.platformAdminRepository.listSupportGrants = async (principal, params) => {
     assert.equal(principal.subjectId, "admin_1");

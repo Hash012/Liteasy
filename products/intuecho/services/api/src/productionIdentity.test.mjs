@@ -68,17 +68,17 @@ test("requires recent MFA for forum moderation", () => {
     ProductionIdentityError
   );
   assert.throws(
-    () => requireFreshAdminMfa(identity, { nowSeconds: 1_400 }),
+    () => requireFreshAdminMfa(identity, { nowSeconds: 4_601 }),
     /fresh_authentication_required/
   );
 });
 
-test("accepts forum administrator MFA up to 30 minutes only in staging", () => {
+test("accepts forum administrator MFA up to one hour", () => {
   const identity = { audience: "liteasy-admin", authTime: 1_000, authenticationMethods: ["pwd", "mfa"] };
-  const staging = { environment: "staging", nowSeconds: 2_800 };
+  const staging = { environment: "staging", nowSeconds: 4_600 };
   assert.equal(requireFreshAdminMfa(identity, staging), identity);
-  assert.throws(() => requireFreshAdminMfa(identity, { ...staging, nowSeconds: 2_801 }), /fresh_authentication_required/);
-  assert.throws(() => requireFreshAdminMfa(identity, { environment: "production", nowSeconds: 1_301 }), /fresh_authentication_required/);
+  assert.throws(() => requireFreshAdminMfa(identity, { ...staging, nowSeconds: 4_601 }), /fresh_authentication_required/);
+  assert.equal(requireFreshAdminMfa(identity, { environment: "production", nowSeconds: 4_600 }), identity);
   assert.throws(() => requireFreshAdminMfa({ ...identity, authenticationMethods: ["pwd"] }, staging), /mfa_required/);
 });
 
