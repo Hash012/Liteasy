@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from "@fluentui/react-components";
+import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Select } from "@fluentui/react-components";
 import { AddRegular, ArrowMoveRegular, ChevronDownRegular, ChevronRightRegular, DeleteRegular, EditRegular, FolderAddRegular, MoreHorizontalRegular, NoteRegular } from "@fluentui/react-icons";
 import { LibraryIconMenuItem, LibraryItemIcon } from "../library/LibraryItemIcon";
 import { notesAncestors, notesFolderPath, notesTreeIndex } from "./notesHierarchy";
@@ -200,14 +200,14 @@ export function NotesFolderTree({ model, onDragOver, entries, openItem, itemActi
             <DialogContent>
               {change.mode === "rename" ? <Field label="目录名称">
                 <Input required maxLength={120} value={change.name} onChange={(_, data) => setChange({ ...change, name: data.value })} />
-              </Field> : <label>目标目录
-                <select value={change.parentId} onChange={(event) => setChange({ ...change, parentId: event.target.value })}>
+              </Field> : <Field label="目标目录">
+                <Select value={change.parentId} onChange={(_, data) => setChange({ ...change, parentId: data.value })}>
                   <option value={NOTES_ROOT}>所有笔记</option>
                   {model.folders.filter((folder) => !folder.external && folder.folderId !== change.folder.folderId &&
                     !notesAncestors(folder.folderId, model.folders).some((ancestor) => ancestor.folderId === change.folder.folderId))
                     .map((folder) => <option key={folder.folderId} value={folder.folderId}>{notesFolderPath(folder.folderId, index.byId)}</option>)}
-                </select>
-              </label>}
+                </Select>
+              </Field>}
               {model.error ? <p role="alert">{model.error}</p> : null}
             </DialogContent>
             <DialogActions>

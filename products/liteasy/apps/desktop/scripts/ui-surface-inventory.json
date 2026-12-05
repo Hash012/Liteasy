@@ -452,6 +452,33 @@
       "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
     },
     {
+      "path": "src/app/features/artifacts/ArtifactBackupPanel.tsx",
+      "batch": "M5",
+      "owner": "M5 surface owner / shared UI review",
+      "symbols": [
+        "ArtifactBackupPanel",
+        "run",
+        "page"
+      ],
+      "interactions": [],
+      "styles": [],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
       "path": "src/app/features/artifacts/ArtifactExportMenu.tsx",
       "batch": "M5",
       "owner": "M5 surface owner / shared UI review",
@@ -1122,6 +1149,39 @@
       "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
     },
     {
+      "path": "src/app/features/boards/BoardTrashDialog.tsx",
+      "batch": "M5",
+      "owner": "M5 surface owner / shared UI review",
+      "symbols": [
+        "BoardTrashDialog",
+        "run"
+      ],
+      "interactions": [
+        "Dialog",
+        "DialogActions",
+        "DialogBody",
+        "DialogContent",
+        "DialogSurface",
+        "DialogTitle"
+      ],
+      "styles": [],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
       "path": "src/app/features/boards/ObjectPlacementCard.tsx",
       "batch": "M5",
       "owner": "M5 surface owner / shared UI review",
@@ -1174,6 +1234,7 @@
       ],
       "interactions": [
         "BlockComposer",
+        "BoardTrashDialog",
         "DocumentExportDialog",
         "Menu",
         "MenuItem",
@@ -2464,6 +2525,7 @@
         "toggleSection",
         "selectFolder",
         "openLocalPdfPicker",
+        "ensureLocalCollectionPath",
         "transfer",
         "finishTransferConfirmation",
         "confirmAndTransfer",
@@ -2971,7 +3033,8 @@
       "owner": "M6 surface owner / shared UI review",
       "symbols": [
         "previewField",
-        "MarkdownLiveEditor"
+        "MarkdownLiveEditor",
+        "SingleMarkdownLiveEditor"
       ],
       "interactions": [],
       "styles": [
@@ -3003,6 +3066,47 @@
       "interactions": [],
       "styles": [
         "./markdownSourceEditor.css"
+      ],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
+      "path": "src/app/features/markdown/NoteSplitEditor.tsx",
+      "batch": "M6",
+      "owner": "M6 surface owner / shared UI review",
+      "symbols": [
+        "insertBlocks",
+        "NoteSplitEditor",
+        "reveal",
+        "prompt",
+        "execute",
+        "confirm",
+        "openWiki",
+        "finishWiki"
+      ],
+      "interactions": [
+        "Dialog",
+        "DialogActions",
+        "DialogBody",
+        "DialogContent",
+        "DialogSurface",
+        "DialogTitle"
+      ],
+      "styles": [
+        "prosemirror-view/style/prosemirror.css"
       ],
       "migration": "existing-Fluent-adapter",
       "disclosure": {
@@ -3253,15 +3357,25 @@
       "batch": "M4",
       "owner": "M4 surface owner / shared UI review",
       "symbols": [
-        "NotesFolderTree"
+        "openKeyboardMenu",
+        "NotesFolderTree",
+        "dropFolder"
       ],
       "interactions": [
+        "Dialog",
+        "DialogActions",
+        "DialogBody",
+        "DialogContent",
+        "DialogSurface",
+        "DialogTitle",
         "LibraryIconMenuItem",
         "Menu",
+        "MenuItem",
         "MenuList",
         "MenuPopover",
         "MenuTrigger",
-        "button"
+        "button",
+        "form"
       ],
       "styles": [],
       "migration": "existing-Fluent-adapter",
@@ -3285,9 +3399,10 @@
       "batch": "M4",
       "owner": "M4 surface owner / shared UI review",
       "symbols": [
+        "sameContent",
         "NotesInlineEditor",
-        "change",
-        "save"
+        "save",
+        "resolveRecovery"
       ],
       "interactions": [],
       "styles": [],
@@ -3314,10 +3429,18 @@
       "symbols": [
         "IconButton",
         "NotesPanel",
-        "noteIconKey",
-        "NotesPanelContent"
+        "NotesPanelContent",
+        "manageTrash",
+        "trashFolder"
       ],
       "interactions": [
+        "BoardTrashDialog",
+        "Dialog",
+        "DialogActions",
+        "DialogBody",
+        "DialogContent",
+        "DialogSurface",
+        "DialogTitle",
         "DocumentExportDialog",
         "LibraryIconMenuItem",
         "Menu",
@@ -3375,6 +3498,42 @@
       "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
     },
     {
+      "path": "src/app/features/notes/WorkspaceTrashDialog.tsx",
+      "batch": "M4",
+      "owner": "M4 surface owner / shared UI review",
+      "symbols": [
+        "WorkspaceTrashDialog",
+        "run",
+        "confirmPurge"
+      ],
+      "interactions": [
+        "Dialog",
+        "DialogActions",
+        "DialogBody",
+        "DialogContent",
+        "DialogSurface",
+        "DialogTitle"
+      ],
+      "styles": [
+        "./workspaceTrashDialog.css"
+      ],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
       "path": "src/app/features/object-surface/ObjectAssetImage.tsx",
       "batch": "M6",
       "owner": "M6 surface owner / shared UI review",
@@ -3409,7 +3568,19 @@
         "ObjectDetails"
       ],
       "interactions": [
-        "DocumentExportDialog"
+        "Dialog",
+        "DialogActions",
+        "DialogBody",
+        "DialogContent",
+        "DialogSurface",
+        "DialogTitle",
+        "DocumentExportDialog",
+        "Menu",
+        "MenuItem",
+        "MenuList",
+        "MenuPopover",
+        "MenuTrigger",
+        "form"
       ],
       "styles": [],
       "migration": "product-primitives",
@@ -3419,7 +3590,7 @@
         "infoPopover": false,
         "filterPopover": false,
         "optionPicker": false,
-        "commandMenu": false,
+        "commandMenu": true,
         "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
         "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
       },
@@ -6160,7 +6331,6 @@
       "batch": "M5",
       "owner": "M5 surface owner / shared UI review",
       "symbols": [
-        "buildMarkdownRanges",
         "spanNode",
         "sentenceProperties",
         "readingMarkupPlugin",
@@ -6255,7 +6425,6 @@
         "resolveThinReadingSelectionPopoverPosition",
         "sourceLabel",
         "branchSourceLabel",
-        "getSummarySentences",
         "splitThinReadingSummaryTextByAnchors",
         "ThinReadingTab",
         "refreshForumFeed",
@@ -7429,7 +7598,9 @@
         "paperResourceTabId",
         "AppShell",
         "revealDockRegion",
+        "toggleDockPane",
         "openDockedLeftRailView",
+        "openOrganizationPanel",
         "getPaperMineruResources",
         "getArtifactRegion",
         "activateArtifactSurface",
@@ -7474,6 +7645,7 @@
         "GlobalSearchDialog",
         "InboxStartupDialog",
         "WorkbenchCommandsDialog",
+        "WorkspaceTrashDialog",
         "button"
       ],
       "styles": [],

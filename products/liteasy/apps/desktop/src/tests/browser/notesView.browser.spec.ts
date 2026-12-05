@@ -129,6 +129,12 @@ test("folder context actions create notes in the target folder and send its cont
   await notes.getByRole("button", { name: "创建目录", exact: true }).click();
   const plusChild = navigation.getByRole("treeitem", { name: "待整理/加号子目录", exact: true });
   await expect(plusChild).toHaveAttribute("aria-selected", "true");
+  await plusChild.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "移动到…", exact: true }).click();
+  const move = page.getByRole("dialog", { name: "移动目录", exact: true });
+  await move.getByRole("combobox", { name: "目标目录" }).selectOption({ label: "所有笔记" });
+  await move.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(navigation.getByRole("treeitem", { name: "加号子目录", exact: true })).toHaveAttribute("aria-level", "1");
   await folder.click({ button: "right" });
   for (const name of ["新建笔记", "新建目录", "重命名", "移动到…", "删除"]) {
     await expect(page.getByRole("menuitem", { name, exact: true }).locator("svg")).toHaveCount(1);
@@ -143,7 +149,7 @@ test("folder context actions create notes in the target folder and send its cont
   await creationMenu.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
   const editor = page.locator(".note-editor-workspace");
   await editor.getByRole("textbox", { name: "笔记标题" }).fill("目录笔记");
-  await editor.getByRole("textbox", { name: "Markdown 源码" }).fill("需要保留的笔记内容");
+  await editor.getByRole("textbox", { name: "Markdown 源码" }).fill("**需要保留的笔记内容**");
   await editor.getByRole("button", { name: "保存", exact: true }).click();
   await page.getByRole("button", { name: "确认保存", exact: true }).click();
   const entry = navigation.getByRole("treeitem", { name: "目录笔记", exact: true });
@@ -164,6 +170,9 @@ test("folder context actions create notes in the target folder and send its cont
   const trash = page.getByRole("dialog", { name: "回收站", exact: true });
   const row = trash.getByRole("listitem").filter({ hasText: "目录笔记" });
   await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "预览", exact: true }).click();
+  await expect(trash.getByLabel("预览 目录笔记").locator("strong")).toHaveText("需要保留的笔记内容");
+  await trash.getByRole("button", { name: "返回", exact: true }).click();
   await row.getByRole("button", { name: "恢复", exact: true }).click();
   await expect(trash.getByText("回收站为空")).toBeVisible();
 });

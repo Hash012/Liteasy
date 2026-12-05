@@ -185,25 +185,113 @@
       "coverage": "既有业务 change/save 绑定逐项审查未改；浏览器覆盖侧栏初始化、白板持久化/导出和窄宽度，本次没有逐个新增 popup 交互断言。"
     },
     {
+      "fingerprint": "c3c0f92c65ec24c7e44e5677",
+      "file": "products/liteasy/apps/admin/src/AuditView.tsx",
+      "rule": "native-details",
+      "reviewedGitBlob": "021f3b0b7156eb03fe273f13a9fb7b25a0091353",
+      "decision": "platform-exception",
+      "owner": "admin",
+      "renderedSurface": "审计动作代码说明的折叠区域",
+      "reason": "审计术语是可选的参考说明，保留原生折叠及键盘交互。",
+      "acceptanceTest": "products/liteasy/apps/admin/src/tests/AdminWorkspace.test.tsx"
+    },
+    {
+      "fingerprint": "5772abceef46d38bd183fc25",
+      "file": "products/liteasy/apps/admin/src/AuditView.tsx",
+      "rule": "native-summary",
+      "reviewedGitBlob": "021f3b0b7156eb03fe273f13a9fb7b25a0091353",
+      "decision": "platform-exception",
+      "owner": "admin",
+      "renderedSurface": "审计动作代码说明的标题",
+      "reason": "使用原生 summary 为参考说明提供可聚焦的展开控件。",
+      "acceptanceTest": "products/liteasy/apps/admin/src/tests/AdminWorkspace.test.tsx"
+    },
+    {
+      "fingerprint": "f105baa0277c9115fa4c04c1",
+      "file": "products/liteasy/apps/admin/src/CloudUsageStatistics.tsx",
+      "rule": "fluent-select",
+      "reviewedGitBlob": "e81208756b5cd1b397249a4d57193ae6b57cb1f5",
+      "decision": "migrate",
+      "owner": "admin",
+      "renderedSurface": "每日用量明细排序",
+      "reason": "Fluent Select 提供固定排序选项，修改排序时回到第一页。",
+      "acceptanceTest": "products/liteasy/apps/admin/src/tests/CloudModelQuotaView.test.tsx"
+    },
+    {
+      "fingerprint": "e49fe48e0ea0d6dff808018b",
+      "file": "products/liteasy/apps/admin/src/CloudUsageStatistics.tsx",
+      "rule": "fluent-select",
+      "reviewedGitBlob": "e81208756b5cd1b397249a4d57193ae6b57cb1f5",
+      "decision": "migrate",
+      "owner": "admin",
+      "renderedSurface": "用户用量明细排序",
+      "reason": "Fluent Select 提供固定排序选项，修改排序时回到第一页。",
+      "acceptanceTest": "products/liteasy/apps/admin/src/tests/CloudModelQuotaView.test.tsx"
+    },
+    {
+      "fingerprint": "d5a42fd2afd9ccfc2db2b3c2",
+      "file": "products/liteasy/apps/admin/src/ProviderConnectionsView.tsx",
+      "rule": "fluent-select",
+      "reviewedGitBlob": "4cb4a003926bd5c704c6ca79f5d9a1dece52c7e4",
+      "decision": "migrate",
+      "owner": "admin",
+      "renderedSurface": "服务商密钥测试的连接选择",
+      "reason": "Fluent Select 保留服务商连接的必填约束以及测试表单的 name/value。",
+      "acceptanceTest": "products/liteasy/apps/admin/src/tests/ProviderConnectionsView.test.tsx"
+    },
+    {
+      "fingerprint": "85a143206741a588739b47f1",
+      "file": "products/liteasy/apps/admin/src/VisualizationRoutesView.tsx",
+      "rule": "fluent-select",
+      "reviewedGitBlob": "90c7b8e4c472ffc2a2a94bb530678cb4968b551b",
+      "decision": "migrate",
+      "owner": "admin",
+      "renderedSurface": "可视化路由的接口协议",
+      "reason": "Fluent Select 保留路由草稿中的协议值和已有的表单提交字段。",
+      "acceptanceTest": "products/liteasy/apps/admin/src/tests/VisualizationGovernanceView.test.tsx"
+    },
+    {
+      "fingerprint": "3a4da150fce46ae933a93ae8",
+      "file": "products/liteasy/apps/admin/src/VisualizationRoutesView.tsx",
+      "rule": "fluent-select",
+      "reviewedGitBlob": "90c7b8e4c472ffc2a2a94bb530678cb4968b551b",
+      "decision": "migrate",
+      "owner": "admin",
+      "renderedSurface": "可视化路由的服务商连接",
+      "reason": "Fluent Select 为托管路由提供必选的服务商连接并保留连接标识。",
+      "acceptanceTest": "products/liteasy/apps/admin/src/tests/VisualizationGovernanceView.test.tsx"
+    },
+    {
+      "fingerprint": "bffaf24a1d126533c80eaa83",
+      "file": "products/liteasy/apps/admin/src/VisualizationRoutesView.tsx",
+      "rule": "fluent-select",
+      "reviewedGitBlob": "90c7b8e4c472ffc2a2a94bb530678cb4968b551b",
+      "decision": "migrate",
+      "owner": "admin",
+      "renderedSurface": "可视化路由的用途",
+      "reason": "Fluent Select 从当前路由的用途初始化，保存时读取枚举值。",
+      "acceptanceTest": "products/liteasy/apps/admin/src/tests/VisualizationGovernanceView.test.tsx"
+    },
+    {
       "fingerprint": "b6759fc80d029c89dc790d38",
       "file": "products/liteasy/apps/desktop/src/app/controllers/useNotesController.ts",
       "rule": "embedded-details",
-      "reviewedGitBlob": "36497573e240fc52fb0aa1a6f51194c7138b871a",
+      "reviewedGitBlob": "3846f8b7ff5e9ddf4c5a7085b8e5f18a4014658d",
       "decision": "keep-content",
       "owner": "notes-and-boards",
       "renderedSurface": "导出的 Markdown 原文引用",
-      "reason": "已复核保存快照改动：写入和编辑返回已保存条目的身份，供后续草稿修订使用；导出原文引用的 details/summary 及引用正文、来源块保持不变，属于用户文档内容。",
+      "reason": "已复核笔记目录、回收站和保存流程改动；导出的原文引用继续保留 details/summary 和来源内容。",
       "acceptanceTest": "src/tests/boardNotesProjection.test.tsx; src/tests/boardFiles.test.ts; src/tests/notesPersistenceAndFiles.test.tsx; src/tests/notesPendingSave.test.tsx"
     },
     {
       "fingerprint": "64dcf947a1d42d9f897dd4d6",
       "file": "products/liteasy/apps/desktop/src/app/controllers/useNotesController.ts",
       "rule": "embedded-summary",
-      "reviewedGitBlob": "36497573e240fc52fb0aa1a6f51194c7138b871a",
+      "reviewedGitBlob": "3846f8b7ff5e9ddf4c5a7085b8e5f18a4014658d",
       "decision": "keep-content",
       "owner": "notes-and-boards",
       "renderedSurface": "导出的 Markdown 原文引用",
-      "reason": "已复核保存快照改动：写入和编辑返回已保存条目的身份，供后续草稿修订使用；导出原文引用的 details/summary 及引用正文、来源块保持不变，属于用户文档内容。",
+      "reason": "已复核笔记目录、回收站和保存流程改动；导出的原文引用继续保留 details/summary 和来源内容。",
       "acceptanceTest": "src/tests/boardNotesProjection.test.tsx; src/tests/boardFiles.test.ts; src/tests/notesPersistenceAndFiles.test.tsx; src/tests/notesPendingSave.test.tsx"
     },
     {
@@ -238,6 +326,17 @@
       "renderedSurface": "<SourceDisclosure summary={summary}>",
       "reason": "此调用保留语义章节与交互状态；SourceDisclosure 已由共享 DisclosureSection/Fluent Accordion 实现，首图标、末尾 chevron、可访问展开状态与保留挂载的内容。错误主提示及操作独立保持可见。",
       "acceptanceTest": "src/tests/controlContracts.test.tsx; src/tests/quickAskProductionRoute.test.ts; src/tests/RecommendationList.test.tsx; src/tests/LiteratureVersionRelations.test.tsx"
+    },
+    {
+      "fingerprint": "be8c51d35adac677d8685410",
+      "file": "products/liteasy/apps/desktop/src/app/features/notes/NotesFolderTree.tsx",
+      "rule": "fluent-select",
+      "reviewedGitBlob": "1433ef4632ed35b7e3349710086b6692b7eb1a64",
+      "decision": "migrate",
+      "owner": "notes-and-boards",
+      "renderedSurface": "移动笔记目录的目标目录",
+      "reason": "Fluent Select 保留当前父目录选中值，选项排除当前目录、其子目录和外部目录。",
+      "acceptanceTest": "src/tests/browser/notesView.browser.spec.ts"
     },
     {
       "fingerprint": "11a8c2dd3e91d860c43b53c7",
@@ -395,6 +494,17 @@
       "renderedSurface": "题录信息",
       "reason": "已复核 Fluent SourceDisclosure：作者、发表时间与期刊在摘要前展示；其余题录字段折叠，避免窄栏拥挤。",
       "acceptanceTest": "src/tests/RecommendationList.test.tsx; src/tests/recommendationFullText.test.tsx; src/tests/browser/recommendationList.browser.spec.ts"
+    },
+    {
+      "fingerprint": "dbc3476b9b038ad3137da5ee",
+      "file": "products/marketing/index.html",
+      "rule": "template-select",
+      "reviewedGitBlob": "36fc044eefd96ceea51c88b06aa346fd7b61bd30",
+      "decision": "platform-exception",
+      "owner": "marketing",
+      "renderedSurface": "营销站申请表的联系方式",
+      "reason": "静态页面保留带标签的原生选择、必填验证与 FormData 的渠道值。",
+      "acceptanceTest": "products/marketing/tests/verifyMarketingBrowser.mjs"
     }
   ]
 }

@@ -51,7 +51,7 @@
 .workspace-trash-toolbar {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--layer-panel);
   justify-content: space-between;
   padding: 14px 0;
   background: var(--colorNeutralBackground1);

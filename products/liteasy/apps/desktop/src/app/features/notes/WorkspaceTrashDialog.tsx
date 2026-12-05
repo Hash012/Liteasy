@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Input, Spinner } from "@fluentui/react-components";
 import { ArrowResetRegular, BoardRegular, DeleteDismissRegular, DeleteRegular, EyeRegular, NoteRegular } from "@fluentui/react-icons";
 import { BoardScenePreview } from "../boards/BoardScenePreview";
-import { MarkdownContent } from "../markdown/MarkdownContent";
+import { ContentView } from "../markdown/ContentView";
+import { legacyContent } from "../markdown/contentFragment";
 import type { ObjectEnvelope } from "../objects/object.types";
 import type { BoardViewSnapshot } from "../resource-filesystem/resourcePresentation";
 import "./workspaceTrashDialog.css";
@@ -108,7 +109,7 @@ export function WorkspaceTrashDialog({ actions, close }: { actions: WorkspaceTra
           </section> : view?.kind === "preview" ? <section className="workspace-trash-detail" aria-label={`预览 ${view.entry.title}`}>
             <h3>{view.entry.title}</h3>
             {"board" in view.value ? <BoardScenePreview scene={view.value.board} />
-              : <MarkdownContent value={view.value.text} emptyLabel="空白笔记" />}
+              : <ContentView content={legacyContent(view.value.text)} emptyLabel="空白笔记" />}
           </section> : <>
             <div className="workspace-trash-toolbar">
               <div role="group" aria-label="类型" className="workspace-trash-filters">

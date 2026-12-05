@@ -17,6 +17,8 @@ const themeOwners = new Map([
 const portalOwners = new Map([
   ["src/app/layout/AppShell.tsx", "Existing stable assistant host remains inside the application provider"],
   ["src/app/features/markdown/MarkdownLiveEditor.tsx", "CodeMirror ContentView widgets inside the inherited editor DOM"],
+  ["src/app/features/markdown/NoteSplitEditor.tsx", "ContentView and reference widgets inside the inherited ProseMirror editor DOM"],
+  ["src/app/features/notes/NotesPanel.tsx", "Note editors and drafts render inside the Dock workspace host under the application provider"],
 ]);
 export function scanUiSource(file, text) {
   const findings = [];

@@ -834,11 +834,11 @@
     {
       "file": "src/app/features/dock/DockRegion.tsx",
       "rule": "native-interaction",
-      "detail": "<button aria-label={descriptor.title} aria-selected={active} className={`dock-tab ${active ? \"active\" : \"\"}`} draggable={descriptor.allowedRegions.length > 1} id={`dock-tab-${regionId}-${itemId}`} onClick={() => onActivateItem(itemId)} data-reading-entry={[\"reader\", \"paper-note\", \"note-file-reader\", \"document-reader\", \"recommendation-reader\", \"board\"].includes(itemId) ? \"true\" : undefined} onDragEnd={() => setDropActive(false)} onDragStart={(event) => { event.dataTransfer.effectAllowed = \"move\"; event.dataTransfer.setData(dockItemMimeType, itemId); onItemDragStart?.(itemId, event); }} onKeyDown={(event) => handleTabKeyDown(event, itemId)} role=\"tab\" tabIndex={active ? 0 : -1} type=\"button\" >",
+      "detail": "<button aria-label={descriptor.title} aria-selected={active} className={`dock-tab ${active ? \"active\" : \"\"}`} draggable={descriptor.allowedRegions.length > 1} id={`dock-tab-${regionId}-${itemId}`} onClick={() => onActivateItem(itemId)} data-reading-entry={[\"reader\", \"paper-note\", \"note-editor\", \"note-file-reader\", \"document-reader\", \"recommendation-reader\", \"board\"].includes(itemId) ? \"true\" : undefined} onDragEnd={() => setDropActive(false)} onDragStart={(event) => { event.dataTransfer.effectAllowed = \"move\"; event.dataTransfer.setData(dockItemMimeType, itemId); onItemDragStart?.(itemId, event); }} onKeyDown={(event) => handleTabKeyDown(event, itemId)} role=\"tab\" tabIndex={active ? 0 : -1} type=\"button\" >",
       "count": 1,
       "surface": "features/dock/DockRegion.tsx",
       "owner": "Shell UI (M2)",
-      "reason": "Reviewed reader-entry markers for every Dock region; existing native tab activation, keyboard navigation and drag contracts are preserved. Covered by DockRegion.test.tsx, immersiveReading.test.tsx and layoutRegression.browser.spec.ts.",
+      "reason": "Reviewed note editor reader-entry marker; the native tab keeps keyboard navigation and drag behavior. Covered by DockRegion.test.tsx, immersiveReading.test.tsx and notesView.browser.spec.ts.",
       "reviewBy": "QAU-10"
     },
     {
