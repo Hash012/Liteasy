@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "contentVersion": "2026.10.02.2",
+  "contentVersion": "2026.12.05.1",
   "locale": "zh-CN",
   "baseline": "c37bb2f0fde9fca8dd8dbbc409cb8cfeea030c7a",
-  "appVersion": "0.1.30",
-  "reviewedAt": "2026-10-02",
+  "appVersion": "0.2.1",
+  "reviewedAt": "2026-12-05",
   "topics": [
     {
       "id": "getting-started",
@@ -96,8 +96,8 @@
         "data.locations"
       ],
       "locale": "zh-CN",
-      "reviewedAt": "2026-10-02",
-      "appVersion": "0.1.28",
+      "reviewedAt": "2026-12-05",
+      "appVersion": "0.2.1",
       "baseline": "c37bb2f0fde9fca8dd8dbbc409cb8cfeea030c7a",
       "file": "content/getting-started.basics.md",
       "order": 0
@@ -1359,7 +1359,7 @@
         "R10"
       ],
       "kind": "how-to",
-      "condition": "仅 Linux/macOS 桌面评论连接；需 Node.js、源码服务和 ChatGPT 账户权限；只读快照。",
+      "condition": "Windows/macOS/Linux 桌面，需 Node.js、源码服务和 ChatGPT 账户权限。",
       "related": [
         "integrations.local-mcp",
         "reading.selection",

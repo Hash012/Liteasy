@@ -1,6 +1,6 @@
 [package]
 name = "liteasy-desktop"
-version = "0.1.65"
+version = "0.2.1"
 edition = "2021"
 default-run = "liteasy-desktop"
 
