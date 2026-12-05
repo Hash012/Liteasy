@@ -11,7 +11,7 @@ test("first-run spotlight teaches real controls, stays in the viewport and can r
   const tour = page.getByRole("dialog", { name: "Liteasy 新手导览" });
   await expect(tour).toBeVisible();
   await expect(tour.getByRole("button", { name: "上一步" })).toBeDisabled();
-  const steps = ["library", "reader", "notes", "search", "settings", "assistant", "context", "runs", "finish"];
+  const steps = ["library", "reader", "notes", "search", "settings", "inbox", "assistant", "context", "runs", "finish"];
   for (const [index, id] of steps.entries()) {
     const ring = page.locator(`[data-tour-target="${id}"]`);
     await expect(ring).toBeVisible();
@@ -54,8 +54,9 @@ test("first-run spotlight teaches real controls, stays in the viewport and can r
   await expect(tour).toHaveCount(0);
   const layout = await page.evaluate(() => JSON.parse(localStorage.getItem("liteasy.ui.dock-layout.v3")!));
   expect(layout.regions.left.itemIds).toEqual(expect.arrayContaining(["library", "notes", "artifact-library"]));
-  expect(layout.regions.right.itemIds).not.toContain("assistant");
-  expect(layout.regions.bottom.itemIds).toEqual(expect.arrayContaining(["assistant", "workflow-runs"]));
+  expect(layout.regions.right.itemIds).toContain("assistant");
+  expect(layout.regions.main.itemIds).toContain("inbox");
+  expect(layout.regions.bottom.itemIds).toEqual(expect.arrayContaining(["workflow-runs"]));
   await expect(page.locator('[data-region="bottom"]')).toBeVisible();
   await page.getByRole("button", { name: "收起左栏面板" }).click();
   await page.getByRole("button", { name: "播放新手导览", exact: true }).click();

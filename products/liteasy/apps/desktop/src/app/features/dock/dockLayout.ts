@@ -56,10 +56,10 @@ function createRegion(
 export function createDefaultDockLayout(): DockLayout {
   return {
     regions: {
-      bottom: createRegion(["assistant"]),
+      bottom: createRegion([]),
       left: createRegion(["library"]),
       main: createRegion([]),
-      right: createRegion([]),
+      right: createRegion(["assistant"]),
     },
     horizontalOrder: ["left", "main", "right"],
     bottomOrder: ["bottom"],
@@ -125,7 +125,7 @@ export function normalizeDockLayout(value: unknown): DockLayout {
     !("regions" in value) ||
     !value.regions
   ) {
-    return createDefaultDockLayout();
+      return createDefaultDockLayout();
   }
 
   const claimedItems = new Set<DockItemId>();

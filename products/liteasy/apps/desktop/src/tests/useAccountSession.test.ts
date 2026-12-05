@@ -157,6 +157,7 @@ describe("useAccountSession", () => {
   test("restores a formal session only through the Tauri secure-credential command", async () => {
     const accessToken = `eyJ.${"a".repeat(40)}.sig`;
     const onSessionRestored = vi.fn();
+    const pendingStates: boolean[] = [];
     const invoke = vi.fn(async (command: string) => {
       expect(command).toBe("restore_desktop_oauth_session");
       return {
@@ -178,8 +179,8 @@ describe("useAccountSession", () => {
       "models.control_plane_endpoint": "https://api.liteasy.example"
     });
 
-    const { result } = renderHook(() =>
-      useAccountSession({
+    const { result } = renderHook(() => {
+      const state = useAccountSession({
         desktopIdentityFetch: vi.fn(async () => new Response(JSON.stringify(identityConfig), {
           headers: { "Content-Type": "application/json" },
           status: 200
@@ -188,9 +189,12 @@ describe("useAccountSession", () => {
         desktopIdentityInvoke: invoke,
         getSettings: () => settingsStore.getState(),
         onSessionRestored
-      })
-    );
+      });
+      pendingStates.push(state.accountPending);
+      return state;
+    });
 
+    expect(pendingStates[0]).toBe(true);
     await waitFor(() => {
       expect(result.current.accountMessage).toBe("登录会话已从操作系统安全存储恢复。");
     });
@@ -198,6 +202,7 @@ describe("useAccountSession", () => {
       configuration: identityConfig
     });
     expect(result.current.accountSession?.userId).toBe("user-1");
+    await waitFor(() => expect(result.current.accountPending).toBe(false));
     expect(result.current.accountSession?.membershipTier).toBe("basic");
     expect(window.localStorage.getItem("liteasy.account.session.v1")).toBeNull();
     expect(onSessionRestored).toHaveBeenCalledTimes(1);

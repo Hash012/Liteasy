@@ -265,6 +265,14 @@ export const createLocalLibraryFolder = (
       throw tauriError(error);
     });
 
+export async function ensureLocalLibraryRelativeFolder(relativePath: string): Promise<string> {
+  try {
+    return await invoke<string>("ensure_local_library_relative_folder", { relativePath });
+  } catch (error) {
+    throw tauriError(error);
+  }
+}
+
 function zoteroRelativeParts(file: File) {
   const relativePath = (file.webkitRelativePath || file.name).replace(/\\/g, "/");
   const parts = relativePath.split("/").filter(Boolean);
@@ -319,9 +327,7 @@ export async function persistZoteroPdfDirectory(input: {
     const relativeFolder = parts.slice(0, -1).join("/");
     let targetFolderPath = folderPaths.get(relativeFolder);
     if (!targetFolderPath) {
-      targetFolderPath = await invoke<string>("ensure_local_library_relative_folder", {
-        relativePath: relativeFolder
-      });
+      targetFolderPath = await ensureLocalLibraryRelativeFolder(relativeFolder);
       folderPaths.set(relativeFolder, targetFolderPath);
     }
     const importFile = new File([file], parts[parts.length - 1] ?? file.name, {

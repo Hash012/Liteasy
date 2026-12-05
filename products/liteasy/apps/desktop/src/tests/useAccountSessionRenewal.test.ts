@@ -6,6 +6,8 @@ import { createSeededSettingsStore } from "../app/features/settings/settingsStat
 import { createBearerModelTransport } from "../app/features/models/modelHttpClient";
 import { createForumClient } from "../app/features/forum/forumClient";
 import type { DesktopIdentityInvoke } from "../app/features/account/desktopIdentityClient";
+import { useInboxController } from "../app/controllers/useInboxController";
+import * as webdavPreferences from "../app/features/webdav/webdavPreferences";
 
 const endpoint = "https://api.example.test";
 const config = { audience: "liteasy-desktop", authorizationFlow: "authorization_code_pkce", clientId: "liteasy-desktop", issuer: "https://id.example.test", revocationUrl: "https://id.example.test/revoke" };
@@ -18,7 +20,7 @@ beforeEach(() => {
   clearStoredAccountSession();
   storeAccountSession(session());
 });
-afterEach(() => { cleanup(); clearStoredAccountSession(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); clearStoredAccountSession(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function setup(invoke = vi.fn(async (_command: string, _args?: Record<string, unknown>): Promise<unknown> => session("renewed-a"))) {
   const settings = createSeededSettingsStore({ "models.control_plane_endpoint": endpoint });
@@ -26,6 +28,64 @@ function setup(invoke = vi.fn(async (_command: string, _args?: Record<string, un
     desktopIdentityHostAvailable: true, desktopIdentityInvoke: invoke as DesktopIdentityInvoke,
     desktopIdentityFetch: async () => new Response(JSON.stringify(config)) })) };
 }
+
+test("restores secure credentials and loads the inbox on reconnect without waiting on preferences", async () => {
+  clearStoredAccountSession();
+  const getConfig = vi.fn<typeof fetch>()
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(new Response(JSON.stringify(config)));
+  const settings = createSeededSettingsStore({ "models.control_plane_endpoint": endpoint });
+  const invoke = vi.fn(async () => session("restored-a"));
+  let finishPreferences!: () => void;
+  vi.spyOn(webdavPreferences, "restoreWebDavPreferences").mockImplementation(() =>
+    new Promise<void>((resolve) => { finishPreferences = resolve; }));
+  const fetchInbox = vi.fn<typeof fetch>(async () => Response.json({ unreadCount: 2 }));
+  vi.stubGlobal("fetch", fetchInbox);
+  const context = renderHook(() => {
+    const account = useAccountSession({ getSettings: () => settings.getState(),
+      desktopIdentityHostAvailable: true, desktopIdentityInvoke: invoke as DesktopIdentityInvoke,
+      desktopIdentityFetch: getConfig });
+    return { ...account, unreadCount: useInboxController(account.accountSession, endpoint).unreadCount };
+  });
+  await act(async () => {});
+  expect(context.result.current.accountPending).toBe(false);
+  expect(context.result.current.accountReconnectPending).toBe(true);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(fetchInbox).not.toHaveBeenCalled();
+
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(getConfig).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("restore_desktop_oauth_session", { configuration: config });
+  expect(context.result.current.accountSession?.userId).toBe("a");
+  expect(context.result.current.accountReconnectPending).toBe(false);
+  expect(context.result.current.unreadCount).toBe(2);
+  expect(fetchInbox).toHaveBeenCalledWith(`${endpoint}/v1/inbox/summary?startup=1`, expect.objectContaining({
+    headers: expect.any(Headers)
+  }));
+  expect(new Headers(fetchInbox.mock.calls[0][1]?.headers).get("authorization")).toBe("Bearer restored-a");
+  finishPreferences();
+});
+
+test("retries a transient cold-start refresh and stops retrying when the credential has expired", async () => {
+  clearStoredAccountSession();
+  const invoke = vi.fn(async () => session());
+  invoke.mockRejectedValueOnce("oauth_session_refresh_failed").mockRejectedValueOnce("oauth_session_expired");
+  const context = setup(invoke);
+  await act(async () => {});
+  expect(context.result.current.accountReconnectPending).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(context.result.current.accountReconnectPending).toBe(false);
+  expect(context.result.current.accountSession).toBeNull();
+  expect(context.result.current.accountMessage).toContain("已过期");
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
 
 test("renews a five-minute login before expiry and continues renewing without changing the actor", async () => {
   const generation = getAccountSessionGeneration(), context = setup();
@@ -77,11 +137,13 @@ test("an expired login stops appearing authenticated during a network failure an
   vi.setSystemTime(new Date(Date.now() + 600_000));
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(context.result.current.accountSession).toBeNull();
+  expect(context.result.current.accountReconnectPending).toBe(true);
   expect(context.result.current.accountMessage).toContain("连接恢复后会自动重试");
   expect(loadStoredAccountSession()?.userId).toBe("a");
   unavailable = false;
   await act(async () => { window.dispatchEvent(new Event("online")); });
   expect(context.result.current.accountSession?.sessionId).toBe("renewed-a");
+  expect(context.result.current.accountReconnectPending).toBe(false);
   expect(localStorage.getItem("local-reading-data")).toBe("keep me");
 });
 

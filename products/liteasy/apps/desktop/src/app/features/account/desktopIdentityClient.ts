@@ -103,12 +103,14 @@ export function isDesktopIdentityHostAvailable() {
 
 export async function loadDesktopIdentityConfiguration({
   endpoint,
-  fetchImpl = fetch
-}: Pick<DesktopIdentityClientInput, "endpoint" | "fetchImpl">) {
+  fetchImpl = fetch,
+  signal
+}: Pick<DesktopIdentityClientInput, "endpoint" | "fetchImpl"> & { signal?: AbortSignal }) {
   const response = await fetchImpl(identityConfigurationUrl(endpoint), {
     cache: "no-store",
     headers: { Accept: "application/json" },
-    method: "GET"
+    method: "GET",
+    ...(signal ? { signal } : {})
   });
   if (!response.ok) {
     throw new Error(response.status === 404
@@ -129,7 +131,7 @@ export async function loginWithSystemBrowser(input: DesktopIdentityClientInput) 
 }
 
 export async function restoreSystemBrowserSession(input: DesktopIdentityClientInput) {
-  const configuration = await loadDesktopIdentityConfiguration(input);
+  const configuration = await loadDesktopIdentityConfiguration({ ...input, signal: AbortSignal.timeout(10_000) });
   if (input.isCurrent && !input.isCurrent()) throw new Error("oauth_session_changed");
   const session = await requireInvoke(input.invoke)<AccountSession>("restore_desktop_oauth_session", {
     configuration,

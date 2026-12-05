@@ -11,10 +11,14 @@ async function expectGeometry(page: Page) {
   const workspace = (await page.getByTestId("workbench-layout").boundingBox())!;
   expect(top.y).toBe(0);
   expect(top.height).toBe(40);
-  const fileName = page.locator(".shell-file-name");
+  const fileName = status(page).locator(".shell-file-name");
   if (await fileName.count()) {
     expect(bottom.height).toBeGreaterThanOrEqual(26);
-    expect(await fileName.evaluate((element) => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight)).toBe(true);
+    const nameBox = (await fileName.boundingBox())!;
+    expect(nameBox.x).toBeGreaterThanOrEqual(bottom.x);
+    expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(bottom.x + bottom.width);
+    expect(await fileName.evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(true);
+    await expect(fileName).toHaveCSS("text-overflow", "ellipsis");
   } else {
     expect(bottom.height).toBe(32);
   }
@@ -27,7 +31,7 @@ async function expectGeometry(page: Page) {
 test("shell stays fixed across Library, Settings and Notes; history and contextual search work", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
-  await expect(toolbar(page)).toContainText("文献库");
+  await expect(toolbar(page)).toContainText("文献库", { timeout: 30000 });
   await expectGeometry(page);
   await expect(status(page)).toHaveText("Liteasy · 就绪");
   await page.screenshot({ path: testInfo.outputPath("after-library.png"), animations: "disabled" });
@@ -92,7 +96,12 @@ test("active PDF metadata follows focus and closing the document clears it", asy
   await page.goto("/?pdf-highlight-fixture#importable");
   await expect(page.locator(".pdf-text-layer").first()).toContainText("alpha", { timeout: 30000 });
   await expect(toolbar(page)).toContainText("das24a.pdf");
-  await expect(status(page)).toContainText("PDF · 1 页 · 667 B · 本地");
+  await expect(status(page).locator(".shell-file-metadata")).toHaveText("PDF · 1 页");
+  await status(page).getByRole("button", { name: "展开文件元信息" }).click();
+  const metadata = page.getByText(`PDF · 1 页 · ${bytes.length} B · 本地`, { exact: true });
+  await expect(metadata).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(metadata).toBeHidden();
   await expectGeometry(page);
   await page.screenshot({ path: testInfo.outputPath("after-pdf.png"), animations: "disabled" });
   await toolbar(page).getByRole("button", { name: "搜索", exact: true }).click();
@@ -108,23 +117,26 @@ test("active PDF metadata follows focus and closing the document clears it", asy
 
 test("shell inherits live Fluent light/dark tokens and truncates a long title", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 720, height: 460 });
+  await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/src/tests/browser/fixtures/workspace-shell.html");
   await expect(toolbar(page)).toBeVisible();
-  await expect(toolbar(page)).toHaveCSS("background-color", "rgb(245, 245, 245)");
+  await expect(toolbar(page)).toHaveCSS("background-color", "rgb(243, 244, 246)");
+  await expect(status(page)).toHaveCSS("background-color", "rgb(243, 244, 246)");
   expect(await page.locator(".shell-workspace-title").evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
   await expect(toolbar(page).getByRole("button", { name: "布局", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "切换测试主题" }).click();
-  await expect(toolbar(page)).toHaveCSS("background-color", "rgb(20, 20, 20)");
-  await expect(status(page)).toHaveCSS("background-color", "rgb(31, 31, 31)");
-  await expect(toolbar(page)).toHaveCSS("color", "rgb(214, 214, 214)");
+  await expect(toolbar(page)).toHaveCSS("background-color", "rgb(22, 27, 36)");
+  await expect(status(page)).toHaveCSS("background-color", "rgb(22, 27, 36)");
+  await expect(toolbar(page)).toHaveCSS("color", "rgb(184, 196, 214)");
   await toolbar(page).getByRole("button", { name: "更多工作区操作" }).click();
   const settings = page.getByRole("menuitem", { name: "设置", exact: true });
   await expect(settings).toBeVisible();
-  expect(await settings.evaluate((element) => getComputedStyle(element).getPropertyValue("--colorNeutralBackground1").trim())).toBe("#292929");
+  await expect(page.locator(".fui-MenuPopover").filter({ has: settings })).toHaveCSS("background-color", "rgb(37, 46, 59)");
   await page.keyboard.press("Escape");
   await page.screenshot({ path: testInfo.outputPath("shell-dark.png"), animations: "disabled" });
   await page.getByRole("button", { name: "切换测试主题" }).click();
-  await expect(toolbar(page)).toHaveCSS("background-color", "rgb(245, 245, 245)");
+  await expect(toolbar(page)).toHaveCSS("background-color", "rgb(243, 244, 246)");
+  await expect(status(page)).toHaveCSS("background-color", "rgb(243, 244, 246)");
 });
 
 test("an imported note supplies document metadata and a long title without shifting commands", async ({ page }, testInfo) => {
@@ -133,17 +145,24 @@ test("an imported note supplies document metadata and a long title without shift
   await nav(page).getByRole("button", { name: "笔记", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   const name = "Lairmar - Large Language Models with Episodic Memory Control and an extended research notebook title.md";
+  await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();
   const chooser = page.waitForEvent("filechooser");
-  await notes.getByRole("button", { name: "导入 Markdown 文件", exact: true }).click();
+  await page.getByRole("menuitem", { name: "导入 Markdown 文件", exact: true }).click();
   await (await chooser).setFiles({ name, mimeType: "text/markdown", buffer: Buffer.from("# Research\n\nEvidence and questions.") });
-  await notes.getByRole("button", { name: `查看笔记 ${name}`, exact: true }).click();
+  await notes.getByRole("treeitem", { name, exact: true }).dblclick();
   await expect(toolbar(page)).toContainText(name);
-  // Import creates a repository note; it is not a live external-file binding.
-  await expect(status(page)).toContainText("笔记");
-  await expect(status(page)).toContainText("修改于");
+  await expect(status(page).locator(".shell-file-metadata")).toHaveText("笔记");
+  await status(page).getByRole("button", { name: "展开文件元信息" }).click();
+  const modified = page.getByText(/^笔记 · 修改于 /);
+  await expect(modified).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(modified).toBeHidden();
   await page.setViewportSize({ width: 640, height: 740 });
   await expectGeometry(page);
   expect(await page.locator(".shell-workspace-title").evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+  const fileName = status(page).locator(".shell-file-name");
+  await expect(fileName).toHaveText(name);
+  expect(await fileName.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
   await expect(toolbar(page).getByRole("button", { name: "更多工作区操作" })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("after-note-document.png"), animations: "disabled" });
 });

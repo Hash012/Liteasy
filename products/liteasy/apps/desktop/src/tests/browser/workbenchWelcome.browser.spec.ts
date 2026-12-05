@@ -28,7 +28,8 @@ test("empty center offers theme-aware vector branding, working entry points and 
   const settings = page.getByRole("region", { name: "应用设置" });
   await expect(settings.getByRole("textbox", { name: "搜索设置" })).toBeFocused();
   await settings.getByRole("textbox", { name: "搜索设置" }).fill("主题");
-  await settings.getByRole("combobox", { name: "外观", exact: true }).selectOption("dark");
+  await settings.getByRole("combobox", { name: "外观", exact: true }).click();
+  await page.getByRole("option", { name: "深色", exact: true }).click();
   await page.getByRole("button", { name: "关闭 设置", exact: true }).click();
   await expect(welcome).toBeVisible();
   expect(await mark.evaluate((element) => getComputedStyle(element).color)).not.toBe(lightColor);

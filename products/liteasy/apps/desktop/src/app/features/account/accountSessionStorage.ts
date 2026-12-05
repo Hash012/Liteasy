@@ -23,6 +23,24 @@ export function loadStoredAccountSession() {
   return inMemoryAccountSession;
 }
 
+const artifactIdentityKey = "liteasy.artifact-account.v1";
+
+export function loadArtifactAccountIdentity(endpoint: string) {
+  const active = inMemoryAccountSession;
+  if (active) return active.issuer && active.userId ? { issuer: active.issuer, subject: active.userId } : null;
+  try {
+    const value = JSON.parse(window.localStorage.getItem(artifactIdentityKey) ?? "null");
+    if (value?.endpoint === endpoint.replace(/\/+$/, "") && typeof value.issuer === "string" && typeof value.subject === "string") {
+      return { issuer: value.issuer as string, subject: value.subject as string };
+    }
+  } catch { /* No offline identity is available. */ }
+  return null;
+}
+
+export function clearArtifactAccountIdentity() {
+  try { window.localStorage.removeItem(artifactIdentityKey); } catch { /* Storage is unavailable. */ }
+}
+
 export function storeAccountSession(session: AccountSession) {
   removeLegacyBrowserSession();
   const membershipTier: AccountMembershipTier =
@@ -34,6 +52,13 @@ export function storeAccountSession(session: AccountSession) {
   }
   inMemoryAccountSession = { ...session, membershipTier };
   currentSessionTokens.add(session.sessionId);
+  if (session.endpoint && session.issuer && session.userId) {
+    try {
+      window.localStorage.setItem(artifactIdentityKey, JSON.stringify({
+        endpoint: session.endpoint.replace(/\/+$/, ""), issuer: session.issuer, subject: session.userId
+      }));
+    } catch { /* This device cannot retain the offline identity. */ }
+  } else clearArtifactAccountIdentity();
   return inMemoryAccountSession;
 }
 
@@ -59,6 +84,7 @@ export function isCurrentAccountSessionToken(token: string) {
 export function clearStoredAccountSession() {
   accountSessionGeneration += 1;
   inMemoryAccountSession = null;
+  clearArtifactAccountIdentity();
   currentSessionTokens.clear();
   removeLegacyBrowserSession();
 }

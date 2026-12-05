@@ -84,7 +84,13 @@ function IconButton({
     </Tooltip>
   );
 }
-type NoteWorkspace = { host: HTMLDivElement | null; open(): void; openTrash(): void };
+type NoteWorkspace = {
+  host: HTMLDivElement | null;
+  openedItem?: NotesItem;
+  setOpenedItem(item?: NotesItem): void;
+  open(): void;
+  openTrash(): void;
+};
 export function NotesPanel({ model, workspace }: { model: NotesViewModel; workspace?: NoteWorkspace }) {
   const scope = model.scopeId ?? "local";
   return <LibraryIconProvider key={scope} scope={scope}><NotesPanelContent model={model} workspace={workspace} /></LibraryIconProvider>;
@@ -140,7 +146,7 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
         await model.setTrashed?.(target, trashed);
         actions?.discard();
       }
-      if (trashed) { setTrashTarget(undefined); if (item?.key === opened?.key) setOpened(undefined); }
+      if (trashed) { setTrashTarget(undefined); if (item?.key === opened?.key) workspace?.setOpenedItem(undefined); }
       else setTrash(await model.listTrash?.());
     } catch (error) {
       setTrashError(String(error));
@@ -161,12 +167,11 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
   const currentDraft = drafts[draftFolderId];
   const draft = currentDraft?.text;
   const editingItem = currentDraft?.item;
-  const [opened, setOpened] = useState<NotesItem>();
-  const openedItem = opened && (model.availableItems?.get(opened.key) ?? opened);
+  const opened = workspace?.openedItem;
   const [toolbarTarget, setToolbarTarget] = useState<{ getBoundingClientRect(): DOMRect }>();
   const [rename, setRename] = useState<{ item: NotesItem; title: string }>();
   const beginDraft = (text: string, item?: NotesItem, targetFolder = model.folderId) => {
-    if (workspace) { setOpened(undefined); setDraftFolder(targetFolder); workspace.open(); }
+    if (workspace) { workspace.setOpenedItem(undefined); setDraftFolder(targetFolder); workspace.open(); }
     const next = { id: ++nextDraftId.current, revision: 0, text, title: item?.title ?? "", item };
     setDrafts(previous => previous[targetFolder] && !item ? previous : { ...previous, [targetFolder]: next });
   };
@@ -186,7 +191,7 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
       });
       if (openedObjectId && result.archivedIds.includes(openedObjectId)) {
         openNoteActions.current?.discard();
-        setOpened(undefined);
+        workspace?.setOpenedItem(undefined);
       }
       if (draftFolder && result.folderIds.has(draftFolder)) setDraftFolder(undefined);
       setFolderTrashTarget(undefined);
@@ -206,7 +211,7 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
   const startEditing = (item: NotesItem) => {
     if (workspace && item.editable && item.target.kind === "object" && item.object?.kind === "content.note") {
       setDraftFolder(undefined);
-      setOpened(item);
+      workspace.setOpenedItem(item);
       workspace.open();
     } else if (item.target.kind === "external-file") model.openSource(item);
     else if (preference.mode === "live" && item.object?.kind === "content.note") { model.selectItem(item); setInlineEditing(item.key); }
@@ -486,10 +491,10 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
             {item.entryId ? <MenuItem onClick={() => run(model.removeReference(item))}>移除目录引用</MenuItem> : null}
             {exportPort && item.editable ? <MenuItem onClick={() => setExportItem(item)}>导出笔记</MenuItem> : null}
           </>} />
-        {workspace?.host && openedItem && createPortal(
-          <ReferenceSourceContext.Provider value={liteasyPath(model.scopeId ?? "local", openedItem.target)}>
-            <NotesInlineEditor key={openedItem.key} item={openedItem}
-              model={model} onActions={(actions) => { openNoteActions.current = actions; }} path={liteasyPath(model.scopeId ?? "local", openedItem.target)} />
+        {workspace?.host && opened && createPortal(
+          <ReferenceSourceContext.Provider value={liteasyPath(model.scopeId ?? "local", opened.target)}>
+            <NotesInlineEditor key={opened.key} item={opened}
+              model={model} onActions={(actions) => { openNoteActions.current = actions; }} path={liteasyPath(model.scopeId ?? "local", opened.target)} />
           </ReferenceSourceContext.Provider>, workspace.host)}
         <div
           className="notes-content"

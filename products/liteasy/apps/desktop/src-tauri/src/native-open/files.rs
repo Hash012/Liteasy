@@ -300,8 +300,11 @@ impl OpenFiles {
         }
     }
 
-    pub fn drain(&mut self, scope: &str) -> OpenBatch {
-        // Only the verified current native principal may call this boundary.
+    pub fn drain_current(&mut self, scope: &str, current_scope: &str) -> OpenBatch {
+        // A renderer can still be awaiting account restoration. Leave the native queue intact.
+        if scope != current_scope {
+            return OpenBatch::default();
+        }
         // Retire undisplayed grants too, so returning to an old scope cannot reopen them.
         self.retain_scope(scope);
         self.pending.remove(scope).unwrap_or_default()

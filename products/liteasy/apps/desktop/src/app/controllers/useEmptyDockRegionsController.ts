@@ -1,14 +1,16 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { DockRegionId } from "../features/dock/dock.types";
 
-/** Close only panels emptied by an action; newly split or reopened panels stay usable. */
+/** Hide empty panels restored at startup and close panels emptied by an action. */
 export function useEmptyDockRegionsController({ counts, bottomOrder, enabled, close }: {
   counts: Partial<Record<DockRegionId, number>>; bottomOrder: DockRegionId[];
   enabled: boolean; close(region: DockRegionId): void;
 }) {
   const previous = useRef(counts);
   const previousInputs = useRef<{ counts: typeof counts; order: DockRegionId[]; enabled: boolean }>();
-  const [hidden, setHidden] = useState<DockRegionId[]>([]);
+  const [hidden, setHidden] = useState<DockRegionId[]>(() => enabled
+    ? (Object.keys(counts) as DockRegionId[]).filter((id) => id !== "main" && counts[id] === 0)
+    : []);
   useLayoutEffect(() => {
     const last = previousInputs.current;
     // AppShell rebuilds these objects each render. Avoid scheduling even a no-op

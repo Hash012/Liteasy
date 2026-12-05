@@ -47,7 +47,7 @@ fn argv_retains_multiple_unicode_files_and_resolves_sender_cwd() {
     assert_eq!(targets, vec![first, second]);
     let mut files = OpenFiles::default();
     files.enqueue("local", paths);
-    let batch = files.drain("local");
+    let batch = files.drain_current("local", "local");
     assert!(batch.errors.is_empty());
     assert_eq!(batch.files.len(), 2);
     assert_eq!(files.read("local", &batch.files[0].id).unwrap(), pdf_bytes);
@@ -74,7 +74,7 @@ fn exact_file_grants_are_read_only_scope_bound_and_survive_queue_drain() {
     fs::write(&path, b"%PDF-1.7\nfixture").unwrap();
     let mut files = OpenFiles::default();
     files.enqueue("local", vec![path.clone(), path.clone()]);
-    let queued = files.drain("local");
+    let queued = files.drain_current("local", "local");
     assert_eq!(queued.files.len(), 1);
     let grant = &queued.files[0];
     assert_eq!(grant.file_name, "论文.PDF");
@@ -85,7 +85,7 @@ fn exact_file_grants_are_read_only_scope_bound_and_survive_queue_drain() {
     );
     assert!(files.read("user:other", &grant.id).is_err());
     assert!(files.read("local", &path.to_string_lossy()).is_err());
-    assert!(files.drain("local").files.is_empty());
+    assert!(files.drain_current("local", "local").files.is_empty());
     assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
     drop(files);
     fs::remove_dir_all(root).unwrap();
@@ -107,7 +107,7 @@ fn invalid_inputs_do_not_drop_other_files_and_changed_sources_require_reselectio
             path.clone(),
         ],
     );
-    let queued = files.drain("local");
+    let queued = files.drain_current("local", "local");
     assert_eq!(queued.files.len(), 1);
     assert_eq!(queued.errors.len(), 3);
     fs::write(&path, b"changed source content").unwrap();
@@ -141,7 +141,7 @@ fn queue_overflow_is_explicit_even_when_earlier_paths_are_duplicates() {
     fs::write(&source, b"%PDF-1.7\nfixture").unwrap();
     let mut files = OpenFiles::default();
     files.enqueue("local", vec![source; 40]);
-    let queued = files.drain("local");
+    let queued = files.drain_current("local", "local");
     assert_eq!(queued.files.len(), 1);
     assert_eq!(queued.errors.len(), 1);
     assert_eq!(queued.errors[0].code, "native_open_queue_full");
@@ -161,7 +161,7 @@ fn releasing_a_grant_closes_only_its_own_scope_and_removes_pending_delivery() {
     assert!(files.read("local", &selected.id).is_ok());
     files.release("local", &selected.id);
     assert!(files.read("local", &selected.id).is_err());
-    assert!(files.drain("local").files.is_empty());
+    assert!(files.drain_current("local", "local").files.is_empty());
     drop(files);
     fs::remove_dir_all(root).unwrap();
 }
@@ -187,13 +187,31 @@ fn scope_switch_discards_undrained_files_and_rejects_late_old_scope_enqueue() {
     let mut files = OpenFiles::default();
     let old = files.select("local", &path).unwrap();
     files.enqueue("local", vec![path.clone()]);
-    assert!(files.drain("user:b").files.is_empty());
+    assert!(files.drain_current("user:b", "user:b").files.is_empty());
     assert!(files.read("local", &old.id).is_err());
     let current = files.select("user:b", &path).unwrap();
     assert!(!files.enqueue_current("local", "user:b", vec![path.clone()]));
     assert!(files.read("user:b", &current.id).is_ok());
-    assert!(files.drain("local").files.is_empty());
+    assert!(files.drain_current("local", "local").files.is_empty());
     assert!(files.read("user:b", &current.id).is_err());
+    drop(files);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn startup_drain_for_local_scope_leaves_the_signed_in_accounts_queue_intact() {
+    let root = fixture();
+    let path = root.join("queued.pdf");
+    fs::write(&path, b"%PDF-1.7\nfixture").unwrap();
+    let mut files = OpenFiles::default();
+    files.enqueue("user:a", vec![path]);
+    let during_restore = files.drain_current("local", "user:a");
+    assert!(during_restore.files.is_empty());
+    assert!(during_restore.errors.is_empty());
+    let restored = files.drain_current("user:a", "user:a");
+    assert_eq!(restored.files.len(), 1);
+    assert!(files.read("user:a", &restored.files[0].id).is_ok());
+    assert!(files.drain_current("user:a", "user:a").files.is_empty());
     drop(files);
     fs::remove_dir_all(root).unwrap();
 }

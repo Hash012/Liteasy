@@ -14,7 +14,7 @@ test("starts with the confirmed default layout and persists user changes", () =>
   expect(result.current.collapsed).toEqual({
     bottom: false,
     left: false,
-    right: true
+    right: false
   });
 
   act(() => {
@@ -36,7 +36,7 @@ test("starts with the confirmed default layout and persists user changes", () =>
 
   act(() => result.current.resetLayout());
   expect(result.current.layout).toEqual({ bottom: 32, center: 52, left: 24, right: 24 });
-  expect(result.current.collapsed).toEqual({ bottom: false, left: false, right: true });
+  expect(result.current.collapsed).toEqual({ bottom: false, left: false, right: false });
 });
 
 test("revealing an already expanded pane does not persist an unchanged layout", () => {

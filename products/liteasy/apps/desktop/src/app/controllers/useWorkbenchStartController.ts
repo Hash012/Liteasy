@@ -9,6 +9,7 @@ export type WorkbenchTaskPreset = "reading" | "research" | "processing" | "custo
 /** Uses existing file grants/readers and visibility controls. Never launches a model or task. */
 export function useWorkbenchStartController(input: {
   scopeId: string;
+  accountPending?: boolean;
   visibility: Visibility;
   regionIds: DockRegionId[];
   restoreVisibility(visibility: Visibility): void;
@@ -23,21 +24,20 @@ export function useWorkbenchStartController(input: {
   const [notice, setNotice] = useState("");
   const custom = useRef<Visibility>();
   async function select(kind: "file" | "folder") {
-    if (busyRef.current) return;
+    if (busyRef.current || latest.current.accountPending) return;
     busyRef.current = true; setBusy(true); setNotice("");
     const scope = input.scopeId;
+    const isCurrent = () => scope === latest.current.scopeId && !latest.current.accountPending;
     try {
       if (kind === "file") {
         const file = await files.chooseFile({ extension: "md", mode: "open" });
-        if (scope !== latest.current.scopeId) return;
-        if (file) latest.current.openNote(file);
+        if (file && isCurrent()) latest.current.openNote(file);
       } else {
         const mount = await files.chooseFolder();
-        if (scope !== latest.current.scopeId) return;
-        if (mount) latest.current.open("notes");
+        if (mount && isCurrent()) latest.current.open("notes");
       }
     } catch (error) {
-      if (scope === latest.current.scopeId) setNotice(error instanceof Error ? error.message : "无法打开所选文件，请重试。");
+      if (isCurrent()) setNotice(error instanceof Error ? error.message : "无法打开所选文件，请重试。");
     } finally { busyRef.current = false; setBusy(false); }
   }
   function applyPreset(preset: WorkbenchTaskPreset) {
@@ -56,7 +56,9 @@ export function useWorkbenchStartController(input: {
       if (preset === "processing") input.open("workflow-runs");
     }
   }
-  const unavailable = busy ? "正在选择文件，请先完成当前选择。" : !input.files && !isTauri() ? "请在 Liteasy 桌面端使用系统文件选择器。" : undefined;
+  const unavailable = input.accountPending ? "正在确认账号会话，请稍候。"
+    : busy ? "正在选择文件，请先完成当前选择。"
+    : !input.files && !isTauri() ? "请在 Liteasy 桌面端使用系统文件选择器。" : undefined;
   const availability: WorkbenchCommandAvailability = unavailable ? { "open-note": unavailable, "open-folder": unavailable } : {};
   return { availability, notice, busy, reportError: setNotice, dismissNotice: () => setNotice(""), applyPreset, openNote: () => select("file"), openFolder: () => select("folder") };
 }

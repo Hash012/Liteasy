@@ -11,7 +11,7 @@ import {
 } from "../app/features/dock/dockLayout";
 
 describe("dock layout", () => {
-  test("starts with the library, a bottom assistant and empty reading and right regions", () => {
+  test("starts with the library and right assistant while reading and bottom regions are empty", () => {
     const layout = createDefaultDockLayout();
 
     expect(layout.regions.left).toEqual({
@@ -19,8 +19,8 @@ describe("dock layout", () => {
       itemIds: ["library"],
     });
     expect(layout.regions.main.itemIds).toEqual([]);
-    expect(layout.regions.right.itemIds).toEqual([]);
-    expect(layout.regions.bottom.itemIds).toEqual(["assistant"]);
+    expect(layout.regions.right.itemIds).toEqual(["assistant"]);
+    expect(layout.regions.bottom.itemIds).toEqual([]);
   });
 
   test("moves a tab across allowed regions and leaves a real empty region", () => {
@@ -224,7 +224,7 @@ test("persists independently split containers and evacuates their tabs on close"
   ]);
   expect(restored.regionWidths["bar-one"]).toBe(39);
   expect(findDockItemRegion(restored, "board")).toBe("bar-one");
-  expect(restored.regions.bottom.itemIds).toEqual(["assistant"]);
+  expect(restored.regions.right.itemIds).toEqual(["assistant"]);
   const closed = removeDockRegion(restored, "bar-one");
   expect(closed.regions["bar-one"]).toBeUndefined();
   expect(findDockItemRegion(closed, "board")).toBe("main");

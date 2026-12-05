@@ -77,6 +77,7 @@ import { useWorkbenchNavigationController } from "../controllers/useWorkbenchNav
 import { useNotesController } from "../controllers/useNotesController";
 import { NotesPanel } from "../features/notes/NotesPanel";
 import { ResearchWorkbench } from "../features/research-loop/ResearchWorkbench";
+import { OrganizationSidebarPanel } from "../features/organization/OrganizationSidebarPanel";
 import { useResearchWorkbenchController } from "../controllers/useResearchWorkbenchController";
 import { NotesContext } from "../features/notes/notesPort";
 import { refOf, objectLink } from "../features/objects/object.types";
@@ -381,6 +382,7 @@ export function AppShell({
   const [activeVisualizationId, setActiveVisualizationId] = useState<string | null>(null);
   const [readerEvidenceTarget, setReaderEvidenceTarget] = useState<PdfEvidenceTarget | null>(null);
   const [registrationWelcomeMessageId, setRegistrationWelcomeMessageId] = useState(0);
+  const [organizationOpenRequest, setOrganizationOpenRequest] = useState(0);
   const readerEvidenceRequestRef = useRef(0);
   const [readerConversationContext, setReaderConversationContext] =
     useState<ReaderConversationContext | null>(null);
@@ -482,8 +484,18 @@ export function AppShell({
     workbenchNavigation.reveal(regionId);
   }
 
+  function toggleDockPane(pane: "left" | "right" | "bottom") {
+    if (dockPaneCollapsed[pane]) revealDockRegion(pane);
+    else paneLayout.setCollapsed(pane, true);
+  }
+
   function openDockedLeftRailView(view: LeftRailView) {
     workbenchNavigation.open(view);
+  }
+
+  function openOrganizationPanel() {
+    setOrganizationOpenRequest((value) => value + 1);
+    openDockedLeftRailView("profile");
   }
   const pdfProcessing = usePdfProcessingController(settingsStoreRef.current, workspaceStoreRef.current, setWorkspaceState);
   const workspaceActions = useWorkspaceActions({
@@ -1033,11 +1045,12 @@ export function AppShell({
   const applyRuntimePanelAction: ActionContext["applyPanelAction"] = (input) => {
     const setPaneOpen = (pane: "bottom" | "left" | "right") => {
       if (input.operation === "toggle") {
-        paneLayout.setCollapsed(pane, !paneLayout.collapsed[pane]);
+        toggleDockPane(pane);
         return;
       }
 
-      paneLayout.setCollapsed(pane, input.operation === "close");
+      if (input.operation === "close") paneLayout.setCollapsed(pane, true);
+      else revealDockRegion(pane);
     };
 
     if (input.panel === "left" || input.panel === "right" || input.panel === "bottom") {
@@ -1065,13 +1078,14 @@ export function AppShell({
       return message;
     }
 
-    openDockedLeftRailView(input.panel);
+    if (input.panel === "organization") openOrganizationPanel();
+    else openDockedLeftRailView(input.panel);
 
     let message = "已打开文献库面板。";
     if (input.panel === "settings") {
       message = "已打开设置面板。";
     } else if (input.panel === "organization") {
-      message = "已打开组织面板。";
+      message = "已打开个人中心的我的组织。";
     } else if (input.panel === "profile") {
       message = "已打开个人中心。";
     }
@@ -1212,6 +1226,7 @@ export function AppShell({
   });
   const workbenchStart = useWorkbenchStartController({
     scopeId: objectWorkbench.repository.scopeId,
+    accountPending: cloudAccount.model.accountPending,
     visibility: { collapsed: paneLayout.collapsed, hiddenRegions: workbenchNavigation.hiddenRegions },
     regionIds: Object.keys(dock.layout.regions) as DockRegionId[],
     restoreVisibility: workbenchNavigation.restoreVisibility,
@@ -1244,6 +1259,10 @@ export function AppShell({
     listArtifacts: () => artifactResultClientRef.current!.list(),
     openArtifact: (id) => { artifactWorkflow.actions.openArtifact(id); activateArtifactSurface(id); }
   });
+  const [openedNote, setOpenedNote] = useState<{ scopeId: string; key: string }>();
+  const openedNoteItem = openedNote && openedNote.scopeId === notes.model.scopeId
+    ? notes.model.availableItems?.get(openedNote.key)
+    : undefined;
   const workspaceTrash = useWorkspaceTrash(objectWorkbench.repository, objectWorkbench, notes);
   const projectExtractionVersion = useMemo(() => ({ imports: importJobsByDocumentId, saved: paperServices.resources }), [importJobsByDocumentId, paperServices.resources]);
   const paperProjects = usePaperProjectsController({
@@ -1303,6 +1322,7 @@ export function AppShell({
   });
   const originalFiles = useOriginalFileOpenController({
     scopeId: objectWorkbench.repository.scopeId,
+    accountPending: cloudAccount.model.accountPending,
     onOpenPdf: async (file, bytes) => {
       const paper = await externalPapers.openOriginalPdfFile(file, bytes);
       const region = dock.findDynamicItemRegion(`pdf-${paper.id}`) ?? "main";
@@ -1355,6 +1375,7 @@ export function AppShell({
     "preset-custom": () => workbenchStart.applyPreset("custom"),
     library: () => openDockedLeftRailView("library"),
     assistant: () => workbenchNavigation.open("assistant"),
+    "research-workbench": () => workbenchNavigation.open("research"),
     settings: () => workbenchNavigation.open("settings"),
     help: () => help.port.open(),
     "page-history": () => workspaceShell.pageSwitcher.show("history"),
@@ -1522,7 +1543,7 @@ export function AppShell({
     listArtifacts: () => artifactResultClientRef.current!.list(),
     openAnnotation: (paper, annotation) => openEvidenceInReader({ evidenceId: annotation.id, paperId: paper.id, page: annotation.page, quote: annotation.excerpt }),
     openArtifact: (id) => { void artifactWorkflow.actions.openArtifact(id); },
-    openLibrary: (scope) => { workbenchNavigation.open(scope?.scopeType === "organization" ? "organization" : "library"); }
+    openLibrary: (scope) => { if (scope?.scopeType === "organization") openOrganizationPanel(); else workbenchNavigation.open("library"); }
   });
   const transferLibraryResource = useLibraryResourceTransferController({
     onOperation: spaceOperations.reportTransfer,
@@ -1638,12 +1659,6 @@ export function AppShell({
     void pdfAnnotationPublication.actions.hydrateResolutionStates(workspaceStoreRef.current.getState().papers);
   }, [workspacePaperIdentityKey]);
   const [libraryExpanded, setLibraryExpanded] = useState(false);
-  const leftPaneSize = paneLayout.collapsed.left
-    ? "0px"
-    : `minmax(220px, ${paneLayout.layout.left}fr)`;
-  const leftPaneUtilitySize = paneLayout.collapsed.left ? "0px" : "4px";
-  const rightPaneSize = paneLayout.collapsed.right ? "0px" : `minmax(0, ${paneLayout.layout.right}fr)`;
-  const rightPaneUtilitySize = paneLayout.collapsed.right ? "0px" : "4px";
   const emptyDockRegions = useEmptyDockRegionsController({
     counts: Object.fromEntries(Object.entries(dock.layout.regions).map(([id, region]) =>
       [id, region.itemIds.length + getDockRegionTabs(id as DockRegionId).length])),
@@ -1651,12 +1666,21 @@ export function AppShell({
     enabled: settingsState["view.close_empty_panels"] !== false,
     close: closeDockRegion,
   });
-  const bottomPaneVisible = immersive.active || !paneLayout.collapsed.bottom;
   const visibleHorizontalRegions = dock.layout.horizontalOrder.filter((region) => immersive.active ||
     (!workbenchNavigation.hiddenRegions.includes(region) && !emptyDockRegions.hidden.includes(region) && (!isBaseDockRegionId(region) || region === "main" || !paneLayout.collapsed[region])));
   // The last workspace surface becomes the welcome page instead of leaving an unusable window.
   if (!visibleHorizontalRegions.length) visibleHorizontalRegions.push("main");
   const visibleBottomRegions = dock.layout.bottomOrder.filter((region) => immersive.active || (!workbenchNavigation.hiddenRegions.includes(region) && !emptyDockRegions.hidden.includes(region)));
+  const dockPaneCollapsed = {
+    left: !visibleHorizontalRegions.includes("left"),
+    right: !visibleHorizontalRegions.includes("right"),
+    bottom: paneLayout.collapsed.bottom || visibleBottomRegions.length === 0,
+  };
+  const leftPaneSize = dockPaneCollapsed.left ? "0px" : `minmax(220px, ${paneLayout.layout.left}fr)`;
+  const leftPaneUtilitySize = dockPaneCollapsed.left ? "0px" : "4px";
+  const rightPaneSize = dockPaneCollapsed.right ? "0px" : `minmax(0, ${paneLayout.layout.right}fr)`;
+  const rightPaneUtilitySize = dockPaneCollapsed.right ? "0px" : "4px";
+  const bottomPaneVisible = immersive.active || !dockPaneCollapsed.bottom;
   const defaultRegionWeights = { main: paneLayout.layout.center, left: paneLayout.layout.left, right: paneLayout.layout.right };
   function regionWeight(region: DockRegionId) {
     return dock.layout.regionWidths[region] ?? defaultRegionWeights[region as keyof typeof defaultRegionWeights] ?? 32;
@@ -1861,6 +1885,29 @@ export function AppShell({
   }
 
   const leftPaneProps: Omit<LeftPaneProps, "leftRailView"> = {
+    organizationOpenRequest,
+    organizationPanel: <OrganizationSidebarPanel
+      accountSession={accountSession}
+      actionMessage={organizationActionMessage}
+      cloudEndpoint={externalKnowledgeEndpoint}
+      list={organizationList}
+      listMessage={organizationListMessage}
+      listStatus={organizationListStatus}
+      onCreateOrganization={organizationShell.actions.openCreateDialog}
+      onInviteMember={organizationShell.actions.openInviteDialog}
+      onJoinOrganization={organizationShell.actions.openJoinDialog}
+      onLoginRequired={cloudAccount.actions.openLoginDialog}
+      onLeaveOrganization={organizationShell.actions.openLeaveDialog}
+      onMarkNotificationsRead={organizationShell.actions.markOrganizationNotificationsRead}
+      onOrganizationChanged={organizationShell.actions.refreshOrganizationData}
+      onOpenSharedLibrary={(summary) => { void organizationShell.actions.openOrganizationSharedLibrary(summary); }}
+      onOpenWindow={organizationShell.actions.openOrganizationDialog}
+      onSelectOrganization={organizationShell.actions.selectOrganization}
+      readNotificationIds={readNotificationIds}
+      summary={organizationSummary}
+      summaryMessage={organizationSummaryMessage}
+      summaryStatus={organizationSummaryStatus}
+    />,
     contextScopeId: objectWorkbench.repository.scopeId,
     selectedRecommendationId: recommendationLibrary.selected?.id,
     onInspectRecommendation: (item) => { recommendationLibrary.select(item); workspaceShell.focusRegion(dock.findItemRegion("library") ?? "left"); },
@@ -2136,7 +2183,6 @@ export function AppShell({
     return (
       itemId === "artifact-library" ||
       itemId === "library" ||
-      itemId === "organization" ||
       itemId === "profile" ||
       itemId === "settings"
     );
@@ -2278,11 +2324,18 @@ export function AppShell({
       onMetadataChange={readingLibrary.updateMetadata} onExport={readingLibrary.exportFile} onRemove={readingLibrary.remove}
       renderLocation={(entry) => <ResourceLocationButton target={readingLibrary.target(entry)} />} />;
     if (itemId === "help") return <HelpPanel model={help.model} onStartTour={onboarding.start} tourError={onboarding.error} />;
+    if (itemId === "organization") return <LeftPane {...leftPaneProps} leftRailView="profile" organizationOpenRequest={organizationOpenRequest + 1} />;
     if (isLeftRailDockItem(itemId)) {
       return <LeftPane {...leftPaneProps} leftRailView={itemId} />;
     }
 
-    if (itemId === "notes") return <NotesPanel key={notes.model.scopeId} model={notes.model} workspace={{ host: noteEditorHost, openTrash: () => workspaceTrash.setOpen(true), open: () => { workbenchNavigation.open("note-editor"); workspaceShell.focusRegion("main"); } }} />;
+    if (itemId === "notes") return <NotesPanel key={notes.model.scopeId} model={notes.model} workspace={{
+      host: noteEditorHost,
+      openedItem: openedNoteItem,
+      setOpenedItem: (item) => setOpenedNote(item ? { scopeId: objectWorkbench.repository.scopeId, key: item.key } : undefined),
+      openTrash: () => workspaceTrash.setOpen(true),
+      open: () => { workbenchNavigation.open("note-editor"); workspaceShell.focusRegion("main"); }
+    }} />;
     if (itemId === "research") return <ResearchWorkbench model={researchWorkbench} />;
     if (itemId === "board") return <ObjectWorkbench key={objectWorkbench.repository.scopeId} model={objectWorkbench} openTrash={() => workspaceTrash.setOpen(true)} />;
     if (itemId === "assistant") return <DockSurfaceSlot host={assistantSurfaceHost} />;
@@ -2420,7 +2473,7 @@ export function AppShell({
         artifactTasks={artifactTasks}
         developerDiagnostics={cloudAccount.model.developerDiagnostics}
         externalKnowledgeEndpoint={externalKnowledgeEndpoint}
-        layoutCollapsed={paneLayout.collapsed}
+        layoutCollapsed={dockPaneCollapsed}
         loadPdfSource={externalPapers.loadPdfSource}
         literatureResolution={pdfAnnotationPublication.model.resolutionsByPaperId[paper.id]}
         loadLiteratureRelations={literatureAuthorityClient.literatureRelations}
@@ -2460,15 +2513,9 @@ export function AppShell({
         thinReadingVisualizationCapability={cloudAccount.model.multimodalVisualization}
         thinReadingVisualizationReadyArtifacts={thinReadingVisualizationReadyArtifacts}
         thinReadingVisualizationStatuses={thinReadingVisualizationStatuses}
-        onToggleBottomPane={() =>
-          paneLayout.setCollapsed("bottom", !paneLayout.collapsed.bottom)
-        }
-        onToggleLeftPane={() =>
-          paneLayout.setCollapsed("left", !paneLayout.collapsed.left)
-        }
-        onToggleRightPane={() =>
-          paneLayout.setCollapsed("right", !paneLayout.collapsed.right)
-        }
+        onToggleBottomPane={() => toggleDockPane("bottom")}
+        onToggleLeftPane={() => toggleDockPane("left")}
+        onToggleRightPane={() => toggleDockPane("right")}
         selectedPapers={paperSelection}
         selectedPaperIds={workspaceState.selectedPaperIds}
         selectionLocked={workspaceState.selectionLocked}
@@ -2697,17 +2744,19 @@ export function AppShell({
         id: item, region,
         pageKey: JSON.stringify(dockPageTarget(item)), pageTarget: dockPageTarget(item),
         pageType: item === "document-reader" ? readingLibrary.active?.document.format.toUpperCase() ?? "阅读器"
-          : item === "note-file-reader" ? "Markdown" : item === "paper-note" || item === "notes" ? "笔记"
+          : item === "note-file-reader" ? "Markdown" : item === "paper-note" || item === "notes" || item === "note-editor" ? "笔记"
           : item === "board" ? "白板" : item === "recommendation-reader" ? "论文详情" : "工作区",
         active: visible && !selected && dock.layout.regions[region].activeItemId === item,
         title: item === "paper-note" && paperAttachments.session ? paperAttachments.session.object.title : item === "board" && objectWorkbench.board ? objectWorkbench.board.title : item === "recommendation-reader" ? recommendationLibrary.preview?.item.title ?? "论文详情" : item === "note-file-reader" ? externalNote.session?.snapshot.name ?? "Markdown" : item === "document-reader" ? readingLibrary.active?.document.title ?? dockItemRegistry[item].title
-          : item === "notes" ? notes.model.selected?.title ?? dockItemRegistry[item].title : dockItemRegistry[item].title,
+          : item === "notes" ? notes.model.selected?.title ?? dockItemRegistry[item].title
+          : item === "note-editor" ? openedNoteItem?.title ?? dockItemRegistry[item].title : dockItemRegistry[item].title,
         fileStatus: item === "recommendation-reader" && recommendationLibrary.preview ? { name: recommendationLibrary.preview.item.title, type: "推荐文献", recommendation: recommendationLibrary.preview.item } : item === "library" ? recommendationLibrary.selected
           ? { name: recommendationLibrary.selected.title, type: "推荐文献", recommendation: recommendationLibrary.selected }
           : readingFileStatus(readingLibrary.selected)
           : item === "metadata-editor" ? readingFileStatus(metadataEditor.entry)
           : item === "document-reader" ? readingFileStatus(readingEntry)
-          : item === "notes" ? noteFileStatus(notes.model.selected) : undefined,
+          : item === "notes" ? noteFileStatus(notes.model.selected)
+          : item === "note-editor" ? noteFileStatus(openedNoteItem) : undefined,
         search: item === "document-reader" ? readingLibrary.active ? "reading-document" : undefined
           : item === "library" ? "library" : item === "notes" ? "notes" : undefined,
         onActivate: () => { revealDockRegion(region); activateDockItem(region, item); }
@@ -2721,8 +2770,8 @@ export function AppShell({
     layoutActions: [...(["left", "right", "bottom"] as const).map((region) => ({
       id: region,
       label: { left: "左侧栏", right: "右侧栏", bottom: "下栏" }[region],
-      checked: !paneLayout.collapsed[region],
-      onSelect: () => paneLayout.setCollapsed(region, !paneLayout.collapsed[region])
+      checked: !dockPaneCollapsed[region],
+      onSelect: () => toggleDockPane(region)
     })),
       { id: "immersive-reading", label: immersive.active ? "退出沉浸阅读（Esc）" : "沉浸阅读（三击文件）", onSelect: immersive.active ? immersive.exit : immersive.enter },
       { id: "fullscreen-focus", label: "全屏专注（F11）", checked: immersive.mode === "fullscreen", onSelect: immersive.toggleFullscreen }
@@ -2830,10 +2879,10 @@ export function AppShell({
         <ActivityBar
           onExpandLibrary={() => { openDockedLeftRailView("library"); setLibraryExpanded(true); }}
           layoutControls={<DockLayoutControls
-            collapsed={paneLayout.collapsed}
-            onToggleBottom={() => { if (paneLayout.collapsed.bottom) revealDockRegion("bottom"); else paneLayout.setCollapsed("bottom", true); }}
-            onToggleLeft={() => paneLayout.setCollapsed("left", !paneLayout.collapsed.left)}
-            onToggleRight={() => paneLayout.setCollapsed("right", !paneLayout.collapsed.right)}
+            collapsed={dockPaneCollapsed}
+            onToggleBottom={() => toggleDockPane("bottom")}
+            onToggleLeft={() => toggleDockPane("left")}
+            onToggleRight={() => toggleDockPane("right")}
           />}
           activeView={workspaceShell.activeSurfaceId}
           accountSessionAvailable={accountSession !== null}

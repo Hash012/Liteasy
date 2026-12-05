@@ -12,6 +12,7 @@ import { ExtensionActions } from "../extensions/ExtensionActions";
 import { RecommendationList } from "../recommendations/RecommendationList";
 import { LibraryIconProvider, LibraryIconMenuItem, LibraryItemIcon, useLibraryIcons } from "./LibraryItemIcon";
 import { libraryFileDragType, libraryFolderKey, normalizedLibraryPath, relativeLibraryFolder } from "./libraryFolderMembership";
+import { isPersonalCloudCollectionEnabled, localCollectionFolderName } from "./personalCollection";
 import { buildMovedFolderPath, buildRenamedFolderPath } from "../workspace/workspacePathOperations";
 import { indexReadingCatalog, queryReadingCatalog, type ReadingCatalogFilters } from "./readingCatalogSearch";
 import { readingCatalogFormatLabels, readingCatalogStatusLabels } from "./readingCatalog.types";
@@ -83,6 +84,7 @@ import {
 import type { ExternalPdfDragPayload } from "./externalPdfDownload";
 import {
   createLocalLibraryFolder,
+  ensureLocalLibraryRelativeFolder,
   emptyLocalLibraryTrash,
   purgeLocalLibraryTrashItem,
   restoreLocalLibraryTrashItem,
@@ -537,6 +539,10 @@ function LibraryPaneContent({
   selectedPaperIds,
   selectionLocked
 }: LibraryPaneProps) {
+  const cloudCollectionEnabled = isPersonalCloudCollectionEnabled();
+  const localCollectionPath = !cloudCollectionEnabled && localLibrarySnapshot
+    ? `${normalizedLibraryPath(localLibrarySnapshot.rootPath)}/${localCollectionFolderName}`
+    : undefined;
   const collectionScope = useMemo<CloudLibraryScope>(() => ({
     scopeId: personalLibraryScopeId(accountScopeId),
     scopeType: "user"
@@ -545,7 +551,7 @@ function LibraryPaneContent({
     ? { scopeId: organizationId, scopeType: "organization" }
     : undefined, [organizationId]);
   const collection = useCloudLibraryTree({
-    enabled: accountSessionAvailable && Boolean(collectionScope.scopeId),
+    enabled: cloudCollectionEnabled && accountSessionAvailable && Boolean(collectionScope.scopeId),
     endpoint: cloudEndpoint,
     refreshKey: cloudTreeRevision,
     scopeId: collectionScope.scopeId,
@@ -712,10 +718,21 @@ function LibraryPaneContent({
     const root = normalizedLibraryPath(localLibrarySnapshot?.rootPath ?? "");
     return new Set(fileLibrary?.entries.filter((entry) => !entry.folderPath || !paths.has(libraryFolderKey(`${root}/${entry.folderPath}`))).map((entry) => entry.id));
   }, [fileLibrary?.entries, localLibrarySnapshot]);
-  const localTree = useMemo(
-    () => filterTree(localExplorerTree(localLibrarySnapshot, visiblePaperMetadata, papers), query, selectedCategory, filteredIds, fileFolders),
-    [localLibrarySnapshot, visiblePaperMetadata, papers, query, selectedCategory, filteredIds, fileFolders]
-  );
+  const { localTree, localCollectionRoot, localCollectionTree } = useMemo(() => {
+    const tree = localExplorerTree(localLibrarySnapshot, visiblePaperMetadata, papers);
+    const root = localCollectionPath ? tree.folders.find((folder) => (
+      libraryFolderKey(folder.id) === libraryFolderKey(localCollectionPath)
+    )) : undefined;
+    const filter = (input: ExplorerTree) => filterTree(input, query, selectedCategory, filteredIds, fileFolders);
+    const collectionRoot: ExplorerFolder | undefined = root ?? (localCollectionPath ? {
+      children: [], entries: [], id: localCollectionPath, label: localCollectionFolderName, localPath: localCollectionPath
+    } : undefined);
+    return {
+      localTree: filter({ ...tree, folders: tree.folders.filter((folder) => folder !== root) }),
+      localCollectionRoot: collectionRoot,
+      localCollectionTree: filter({ entries: root?.entries ?? [], folders: root?.children ?? [] })
+    };
+  }, [localLibrarySnapshot, localCollectionPath, visiblePaperMetadata, papers, query, selectedCategory, filteredIds, fileFolders]);
   const collectionTree = useMemo(
     () => filterTree(cloudExplorerTree("collection", collectionScope, collection.tree), query),
     [collection.tree, collectionScope, query]
@@ -821,6 +838,19 @@ function LibraryPaneContent({
     fileInputRef.current?.click();
   }
 
+  async function ensureLocalCollectionPath() {
+    if (!localCollectionPath || !localCollectionRoot) throw new Error("请先打开本地文献库。");
+    const context = transferContext.current;
+    const path = localCollectionRoot.sourceFolder && localCollectionRoot.localPath
+      ? localCollectionRoot.localPath : await ensureLocalLibraryRelativeFolder(localCollectionFolderName);
+    if (context.sessionGeneration !== getAccountSessionGeneration() ||
+      context.localRoot !== transferContext.current.localRoot ||
+      libraryFolderKey(path) !== libraryFolderKey(localCollectionPath)) {
+      throw new Error("本地文献库已切换，请重新操作。");
+    }
+    return path;
+  }
+
   async function transfer(source: LibraryResourceTransferSource, target: LibraryResourceTransferTarget) {
     const generation = getAccountSessionGeneration();
     try {
@@ -857,7 +887,12 @@ function LibraryPaneContent({
     if (pendingNodeIds.includes(recommendation.id)) return;
     setPendingNodeIds((current) => [...current, recommendation.id]);
     try {
-      await transfer({ area: "recommendation", recommendation }, targetFor(localRecommendations ? "local" : "collection"));
+      const target = !cloudCollectionEnabled
+        ? { area: "local" as const, localFolderPath: await ensureLocalCollectionPath() }
+        : targetFor(localRecommendations ? "local" : "collection");
+      await transfer({ area: "recommendation", recommendation }, target);
+    } catch (error) {
+      if (generation === getAccountSessionGeneration()) setMessage(error instanceof Error ? error.message : "保存收藏失败。");
     } finally {
       if (generation === getAccountSessionGeneration() && cloudEndpoint === transferContext.current.cloudEndpoint) setPendingNodeIds((current) => current.filter((id) => id !== recommendation.id));
     }
@@ -1066,12 +1101,15 @@ function LibraryPaneContent({
     const readingId = event.dataTransfer.getData(libraryFileDragType);
     const files = Array.from(event.dataTransfer.files ?? []);
     const directory = Array.from(event.dataTransfer.items ?? []).some((item) => item.webkitGetAsEntry?.()?.isDirectory);
-    const target = targetFor(area, folder);
     const name = folder?.label ?? (area === "local" ? "本地文献库" : area === "collection" ? "收藏" : "组织文献库");
     dropBusy.current = true;
     setMessage(`正在导入“${name}”…`);
     try {
       if (directory) throw new Error("请打开文件夹，选择其中的文件后拖入。");
+      const isCollectionRoot = area === "local" && folder && folder === localCollectionRoot;
+      const target = isCollectionRoot
+        ? { area: "local" as const, localFolderPath: await ensureLocalCollectionPath() }
+        : targetFor(area, folder);
       if (readingId) {
         if (!fileLibrary?.onMoveFile || area !== "local") throw new Error("此文件无法移动到该位置。");
         await fileLibrary.onMoveFile(readingId, target.localFolderPath);
@@ -1110,7 +1148,9 @@ function LibraryPaneContent({
           setMessage(`已导入 ${imported} 个 PDF 到“${name}”（重复文件未新增）。`);
         }
       } else throw new Error("没有可导入的文件，请从文件管理器或文献库拖入。");
-      if (folder) {
+      if (isCollectionRoot) {
+        setCollapsedSections((current) => current.filter((section) => section !== "collection"));
+      } else if (folder) {
         setExpandedFolders((current) => ({ ...current, [area]: [...new Set([...current[area], folder.id])] }));
         setSelectedFolderIds((current) => ({ ...current, [area]: folder.id }));
       }
@@ -1440,21 +1480,24 @@ function LibraryPaneContent({
   function renderTree(
     area: "local" | "collection" | "organization",
     tree: ExplorerTree,
-    empty: string
+    empty: string,
+    root?: ExplorerFolder,
+    additionalFiles?: ReactNode
   ) {
     return (
       <div
-        className={`library-tree-drop-root${dropHover?.key === dropKey(area) ? dropHover.allowed ? " is-drop-target" : " is-drop-blocked" : ""}`}
-        onDragEnter={(event) => hoverTarget(event, area)} onDragOver={(event) => hoverTarget(event, area)} onDragLeave={(event) => leaveTarget(event, area)}
-        onDrop={(event) => void dropOnTarget(event, area)}
+        className={`library-tree-drop-root${dropHover?.key === dropKey(area, root) ? dropHover.allowed ? " is-drop-target" : " is-drop-blocked" : ""}`}
+        onDragEnter={(event) => hoverTarget(event, area, root)} onDragOver={(event) => hoverTarget(event, area, root)} onDragLeave={(event) => leaveTarget(event, area, root)}
+        onDrop={(event) => void dropOnTarget(event, area, root)}
       >
-        {area !== "local" && dropHover?.key === dropKey(area) ? <div className="library-drop-feedback" role="status">{dropHover.label}</div> : null}
+        {(area !== "local" || root) && dropHover?.key === dropKey(area, root) ? <div className="library-drop-feedback" role="status">{dropHover.label}</div> : null}
         {tree.folders.length > 0 || tree.entries.length > 0 ? (
           <ul className="library-resource-tree">
             {tree.folders.map((folder) => renderFolder(area, folder, 0))}
             {tree.entries.map((entry) => renderEntry(area, entry, 0))}
           </ul>
         ) : empty ? <div className="library-empty-collection">{empty}</div> : null}
+        {additionalFiles}
       </div>
     );
   }
@@ -1472,7 +1515,9 @@ function LibraryPaneContent({
     const { area, parent } = target;
     try {
       if (area === "local") {
-        await createLocalLibraryFolder(name, parent?.localPath);
+        const parentPath = parent && parent.id === localCollectionRoot?.id
+          ? await ensureLocalCollectionPath() : parent?.localPath;
+        await createLocalLibraryFolder(name, parentPath);
         try {
           await onRefreshLocalLibrary?.();
         } catch (error) {
@@ -1533,7 +1578,16 @@ function LibraryPaneContent({
     return <MenuItem icon={icon} disabled={disabled} onClick={action}>{label}</MenuItem>;
   }
 
-  const localCount = (localLibrarySnapshot?.entries.length ?? 0) + (fileLibrary?.entries.filter((entry) => entry.format !== "pdf").length ?? 0);
+  const localFiles = fileLibrary?.entries.filter((entry) => entry.format !== "pdf") ?? [];
+  const localCollectionKey = localCollectionPath ? libraryFolderKey(localCollectionPath) : undefined;
+  const collectionPdfCount = localCollectionKey ? localLibrarySnapshot?.entries.filter((entry) => (
+    entry.path && libraryFolderKey(entry.path).startsWith(`${localCollectionKey}/`)
+  )).length ?? 0 : 0;
+  const localRoot = normalizedLibraryPath(localLibrarySnapshot?.rootPath ?? "");
+  const collectionFileCount = localCollectionKey ? localFiles.filter((entry) => (
+    entry.folderPath && `${libraryFolderKey(`${localRoot}/${entry.folderPath}`)}/`.startsWith(`${localCollectionKey}/`)
+  )).length : 0;
+  const localCount = (localLibrarySnapshot?.entries.length ?? 0) + localFiles.length - collectionPdfCount - collectionFileCount;
   const legacyLibrarySelectionRequired = localLibraryError?.startsWith(
     "检测到多个旧账号本地库"
   ) ?? false;
@@ -1746,14 +1800,24 @@ function LibraryPaneContent({
         ) : null}
       </section>
 
-      <section aria-label="收藏" className="library-section">
+      <section
+        aria-label="收藏"
+        className="library-section"
+        onDragEnter={localCollectionRoot ? (event) => hoverTarget(event, "local", localCollectionRoot) : undefined}
+        onDragOver={localCollectionRoot ? (event) => hoverTarget(event, "local", localCollectionRoot) : undefined}
+        onDragLeave={localCollectionRoot ? (event) => leaveTarget(event, "local", localCollectionRoot) : undefined}
+        onDrop={localCollectionRoot ? (event) => void dropOnTarget(event, "local", localCollectionRoot) : undefined}
+      >
         <SectionHeader
-          actions={<>
+          actions={cloudCollectionEnabled ? <>
             {iconAction("新建收藏目录", <FolderAddRegular />, () => openCreateFolderDialog("collection"), !accountSessionAvailable)}
             {iconAction("刷新收藏", <ArrowClockwiseRegular />, () => void collection.refresh(), !accountSessionAvailable)}
+          </> : <>
+            {iconAction("新建收藏目录", <FolderAddRegular />, () => openCreateFolderDialog("local", localCollectionRoot), !localCollectionRoot)}
+            {iconAction("刷新收藏", <ArrowClockwiseRegular />, () => void onRefreshLocalLibrary?.(), !localCollectionRoot)}
           </>}
-          description="个人云收藏 · 当前账号的云端副本，未因此发布到 Intuecho"
-          count={collection.status === "loading" ? null : collectionCount}
+          description={cloudCollectionEnabled ? "个人云收藏 · 当前账号的云端副本，未因此发布到 Intuecho" : "本地收藏 · 保存在当前文献库的收藏文件夹"}
+          count={cloudCollectionEnabled ? collection.status === "loading" ? null : collectionCount : collectionPdfCount + collectionFileCount}
           expanded={!collapsedSections.includes("collection")}
           icon={<BookmarkRegular />}
           onToggle={() => toggleSection("collection")}
@@ -1762,14 +1826,18 @@ function LibraryPaneContent({
 
         {!collapsedSections.includes("collection") ? (
           <div className="library-section-content">
-            {!accountSessionAvailable ? (
+            {!cloudCollectionEnabled ? localCollectionRoot ? renderTree(
+              "local", localCollectionTree, collectionFileCount ? "" : "将文件拖到这里，保存到本地收藏。", localCollectionRoot,
+              fileLibrary && <LibraryFileList onEditMetadata={setMetadataEditorEntry} access={fileLibrary} query={search} category={selectedCategory} filters={fileFilters}
+                libraryRootPath={localLibrarySnapshot?.rootPath} folderPath={localCollectionFolderName} />
+            ) : <div className="library-empty-collection">请先打开本地文献库。</div> : !accountSessionAvailable ? (
               <button className="library-inline-button" onClick={onLoginRequired} type="button">登录</button>
             ) : collection.status === "error" ? (
               <><ErrorState message={collection.message} onRetry={() => void collection.refresh()} /><p className="library-scope-description">仅云端收藏受影响，本地阅读仍可继续。</p></>
             ) : collection.status === "loading" ? (
               <div className="library-empty-collection">加载中…</div>
             ) : renderTree("collection", collectionTree, query ? "没有匹配的收藏" : "收藏为空")}
-            {accountSessionAvailable && collection.trashTree ? (
+            {cloudCollectionEnabled && accountSessionAvailable && collection.trashTree ? (
               <CloudTrashGroup
                 endpoint={cloudEndpoint}
                 pending={pendingNodeIds.includes("collection-trash")}
@@ -1812,7 +1880,7 @@ function LibraryPaneContent({
                   {recommendationExploringSelection ? <MenuItem onClick={onShowOrdinaryRecommendations}>返回日常推荐</MenuItem> : null}
                   <MenuItem icon={<DeleteDismissRegular />} onClick={() => { if (window.confirm("清除当前推荐缓存？已收藏的文献不受影响。")) onClearRecommendations(); }}>清除推荐缓存</MenuItem>
                 </>}
-                pendingIds={pendingNodeIds} canSave={localRecommendations || Boolean(collection.tree)}
+                pendingIds={pendingNodeIds} canSave={cloudCollectionEnabled ? localRecommendations || Boolean(collection.tree) : Boolean(localCollectionRoot)}
                 onInspect={onInspectRecommendation}
                 onOpen={onOpenRecommendation}
                 onSave={(item) => void saveRecommendation(item)} onDismiss={onDismissRecommendation} />

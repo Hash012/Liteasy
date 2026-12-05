@@ -1,5 +1,46 @@
 import { expect, test } from "@playwright/test";
 
+test("reload hides saved empty panes while retaining the library and a populated split", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true");
+    if (localStorage.getItem("liteasy.ui.dock-layout.v3")) return;
+    localStorage.setItem("liteasy.ui.pane-layout.v1", JSON.stringify({
+      collapsed: { left: false, right: false, bottom: false },
+      layout: { left: 24, center: 52, right: 24, bottom: 32 },
+      readingLayoutVersion: 1
+    }));
+    localStorage.setItem("liteasy.ui.dock-layout.v3", JSON.stringify({
+      version: 3, readingLayoutVersion: 1,
+      horizontalOrder: ["left", "bar-empty", "main", "right", "bar-notes"],
+      bottomOrder: ["bottom", "bar-bottom"],
+      regionWidths: { "bar-empty": 20, "bar-notes": 25 },
+      regions: {
+        left: { itemIds: ["library"], activeItemId: "library" },
+        main: { itemIds: [], activeItemId: null },
+        right: { itemIds: [], activeItemId: null },
+        bottom: { itemIds: [], activeItemId: null },
+        "bar-empty": { itemIds: [], activeItemId: null },
+        "bar-notes": { itemIds: ["notes"], activeItemId: "notes" },
+        "bar-bottom": { itemIds: [], activeItemId: null },
+      },
+    }));
+  });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const columns = page.locator(".dock-workspace-columns > .dock-region");
+  await page.goto("/");
+  await expect(columns).toHaveCount(3, { timeout: 20_000 });
+  await page.reload();
+  await expect(columns).toHaveCount(3, { timeout: 20_000 });
+  await expect(page.locator('[data-region="left"]').getByRole("tab", { name: "文献库" })).toBeVisible();
+  await expect(page.locator('[data-region="main"]')).toContainText("打开资料，继续你的工作");
+  await expect(page.locator('[data-region="bar-notes"]').getByRole("tab", { name: "笔记" })).toBeVisible();
+  await expect(page.locator(".dock-bottom-columns")).toHaveCount(0);
+  await page.getByRole("button", { name: "展开右侧栏", exact: true }).click();
+  await expect(page.locator('[data-region="right"]')).toBeVisible();
+  await page.getByRole("button", { name: "展开下栏", exact: true }).click();
+  await expect(page.locator('[data-region="bottom"]')).toBeVisible();
+});
+
 test("activity bar follows the focused panel across open regions", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.setViewportSize({ width: 1600, height: 1000 });

@@ -42,6 +42,33 @@ test("library action menus stay aligned with one recommendation toolbar", async 
   await page.screenshot({ path: testInfo.outputPath("library-action-layout.png") });
 });
 
+test("local collection keeps dropped files across reloads and supports dragging them back out", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 950 });
+  await page.goto("/?pdf-highlight-fixture#library-folders");
+  const collection = page.getByRole("region", { name: "收藏", exact: true });
+  const library = page.getByRole("region", { name: "本地文献库", exact: true });
+  const empty = collection.getByText("将文件拖到这里，保存到本地收藏。");
+  await expect(empty).toBeVisible();
+  const cloudUploads: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/v1\/library\//.test(request.url())) cloudUploads.push(request.url());
+  });
+  const dataTransfer = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["# Local collection note\n\nKept on this device."], "local-collection-note.md", { type: "text/markdown" }));
+    return transfer;
+  });
+  await empty.dispatchEvent("drop", { dataTransfer });
+  const saved = collection.getByRole("button", { name: "选择文件 Local collection note" });
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(saved).toBeVisible();
+  await saved.dragTo(library.getByRole("button", { name: "收起本地文献库" }));
+  await expect(library.getByRole("button", { name: "选择文件 Local collection note" })).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  expect(cloudUploads).toEqual([]);
+});
+
 test("folder drops highlight, persist imports, and move files back to root", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1500, height: 950 });
   await page.goto("/?pdf-highlight-fixture#library-folders");

@@ -21,5 +21,5 @@ export const defaultPaneLayout: PaneLayout = {
 export const defaultPaneCollapseState: PaneCollapseState = {
   bottom: false,
   left: false,
-  right: true
+  right: false
 };

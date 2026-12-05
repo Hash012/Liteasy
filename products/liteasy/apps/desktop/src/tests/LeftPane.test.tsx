@@ -163,7 +163,10 @@ beforeEach(() => {
 
 let restoreFocusLayout: () => void;
 beforeEach(() => { restoreFocusLayout = mockFocusLayout(); });
-afterEach(() => restoreFocusLayout());
+afterEach(() => {
+  restoreFocusLayout();
+  vi.unstubAllEnvs();
+});
 
 describe("LeftPane", () => {
   test("keeps cached recommendations visible while refreshing and forwards manual refresh", async () => {
@@ -597,14 +600,16 @@ describe("LeftPane", () => {
     const collection = screen.getByRole("region", { name: "收藏" });
     const recommendation = screen.getByRole("region", { name: "关联推荐" });
     const organization = screen.getByRole("region", { name: "组织文献库" });
-    expect(within(collection).getByRole("button", { name: "登录" })).toBeInTheDocument();
+    expect(within(collection).getByText("将文件拖到这里，保存到本地收藏。")).toBeInTheDocument();
+    expect(within(collection).queryByRole("button", { name: "登录" })).not.toBeInTheDocument();
     expect(within(recommendation).getByRole("button", { name: "登录" })).toBeInTheDocument();
     expect(within(organization).getByRole("button", { name: "登录" })).toBeInTheDocument();
-    await user.click(within(collection).getByRole("button", { name: "登录" }));
+    await user.click(within(organization).getByRole("button", { name: "登录" }));
     expect(onLoginRequired).toHaveBeenCalledOnce();
   });
 
   test("shows cloud loading and retry states from the real tree boundary", async () => {
+    vi.stubEnv("VITE_LITEASY_PERSONAL_CLOUD_COLLECTION", "1");
     const user = userEvent.setup();
     cloudTrees.user.status = "error";
     cloudTrees.user.message = "收藏加载失败";
@@ -615,7 +620,8 @@ describe("LeftPane", () => {
     expect(cloudTrees.user.refresh).toHaveBeenCalledOnce();
   });
 
-  test("routes the recommendation bookmark command into the real collection tree", async () => {
+  test.each(["local", "cloud"] as const)("routes recommendation bookmarks into the %s collection", async (mode) => {
+    if (mode === "cloud") vi.stubEnv("VITE_LITEASY_PERSONAL_CLOUD_COLLECTION", "1");
     const user = userEvent.setup();
     const onResourceTransfer = vi.fn(async () => undefined);
     cloudTrees.user.tree = {
@@ -637,11 +643,14 @@ describe("LeftPane", () => {
       sourceUrl: "https://doi.org/10.1000/test",
       title: "Recommended paper"
     };
-    render(<LeftPane {...createProps({
+    const props = createProps({
       leftRailView: "library",
       onResourceTransfer,
       recommendationItems: [recommendation]
-    })} />);
+    });
+    const localCollectionPath = "/home/test/LiteasyLibrary/收藏";
+    props.localLibrarySnapshot?.folders.push({ name: "收藏", path: localCollectionPath, parentPath: null });
+    render(<LeftPane {...props} />);
 
     await user.click(screen.getByRole("button", { name: "推荐操作 Recommended paper" }));
     await user.click(screen.getByRole("menuitem", { name: "收藏论文" }));
@@ -652,16 +661,14 @@ describe("LeftPane", () => {
 
     expect(onResourceTransfer).toHaveBeenCalledWith(
       { area: "recommendation", recommendation: expect.objectContaining({ ...recommendation, fullText: { status: "unknown" } }) },
-      {
-        area: "collection",
-        expectedRevision: 3,
-        folderId: undefined,
-        scope: { scopeId: "user-1", scopeType: "user" }
-      }
+      mode === "cloud"
+        ? { area: "collection", expectedRevision: 3, folderId: undefined, scope: { scopeId: "user-1", scopeType: "user" } }
+        : { area: "local", localFolderPath: localCollectionPath }
     );
   });
 
   test("keeps the complete folder subtree in drag data while search filters descendants", async () => {
+    vi.stubEnv("VITE_LITEASY_PERSONAL_CLOUD_COLLECTION", "1");
     const user = userEvent.setup();
     cloudTrees.user.tree = {
       entries: [

@@ -58,7 +58,7 @@ const coreDockItems: Record<CoreDockItemId, DockItemDescriptor> = {
   assistant: {
     allowedRegions: sideToolRegions,
     id: "assistant",
-    preferredRegion: "bottom",
+    preferredRegion: "right",
     title: "Liteasy Chat",
   },
   help: {

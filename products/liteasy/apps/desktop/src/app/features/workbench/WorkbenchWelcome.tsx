@@ -8,7 +8,7 @@ import { useWorkbenchCommands, useWorkbenchCommandAvailability } from "./workben
 import "./workbenchWelcome.css";
 
 export function WorkbenchCommandIcon({ id }: { id: WorkbenchCommandId }) {
-  const Icon = { "global-search": SearchRegular, "open-file": BookOpenRegular, "open-note": DocumentRegular, "open-folder": FolderOpenRegular, "preset-reading": BookOpenRegular, "preset-research": BeakerRegular, "preset-processing": PlayCircleRegular, "preset-custom": ArrowUndoRegular, library: BookRegular, assistant: BotRegular, settings: SettingsRegular, help: QuestionCircleRegular, commands: SearchRegular, "page-history": HistoryRegular, "active-pages": AppsRegular }[id];
+  const Icon = { "global-search": SearchRegular, "open-file": BookOpenRegular, "open-note": DocumentRegular, "open-folder": FolderOpenRegular, "preset-reading": BookOpenRegular, "preset-research": BeakerRegular, "preset-processing": PlayCircleRegular, "preset-custom": ArrowUndoRegular, library: BookRegular, assistant: BotRegular, "research-workbench": BeakerRegular, settings: SettingsRegular, help: QuestionCircleRegular, commands: SearchRegular, "page-history": HistoryRegular, "active-pages": AppsRegular }[id];
   return <Icon aria-hidden="true" />;
 }
 export function ShortcutKeys({ id }: { id: WorkbenchCommandId }) {
@@ -33,7 +33,7 @@ export function WorkbenchWelcome({ compact = false }: { compact?: boolean }) {
           {workbenchCommands.filter(command => command.id.startsWith("preset-")).map(command => <button key={command.id} type="button" title={command.description} disabled={!execute} onClick={() => execute?.(command.id)}><WorkbenchCommandIcon id={command.id} />{command.title}</button>)}
         </div>
         <div className="workbench-welcome-actions">
-          {workbenchCommands.filter((command) => !["commands", "active-pages"].includes(command.id) && !command.id.startsWith("preset-")).map((command) =>
+          {workbenchCommands.filter((command) => !["commands", "active-pages", "research-workbench"].includes(command.id) && !command.id.startsWith("preset-")).map((command) =>
             <button key={command.id} type="button" className="workbench-welcome-action" title={availability[command.id]} disabled={!execute || Boolean(availability[command.id])} onClick={() => execute?.(command.id)}>
               <WorkbenchCommandIcon id={command.id} />
               <span className="workbench-welcome-action-copy"><span>{command.title}</span><small>{availability[command.id] ?? command.description}</small></span>

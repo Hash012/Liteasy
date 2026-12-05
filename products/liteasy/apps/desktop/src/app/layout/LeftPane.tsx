@@ -10,6 +10,7 @@ import {
   type LibraryPaperChildItem
 } from "../features/library/LibraryPane";
 import { OrganizationSidebarPanel } from "../features/organization/OrganizationSidebarPanel";
+import type { ReactNode } from "react";
 import { PersonalCenterPanel } from "../features/profile/PersonalCenterPanel";
 import { SettingsPane } from "./SettingsPane";
 import type { SettingsNavigationRequest } from "../features/settings/settingsNavigation";
@@ -166,6 +167,8 @@ export type LeftPaneProps = {
   onToggleLock: () => void;
   onUpdateSetting?: (command: UpdateSettingCommand) => void;
   organizationSummary: OrganizationSummary | null;
+  organizationPanel?: ReactNode;
+  organizationOpenRequest?: number;
   organizationSummaryMessage: string;
   organizationSummaryStatus: OrganizationSummaryStatus;
   organizationId?: string;
@@ -309,6 +312,8 @@ export function LeftPane({
   onUpdateSetting,
   organizationActionMessage,
   organizationSummary,
+  organizationPanel,
+  organizationOpenRequest,
   organizationSummaryMessage,
   organizationSummaryStatus,
   organizationId,
@@ -413,6 +418,8 @@ export function LeftPane({
               onUpdateAgentMemories={onUpdateAgentMemories}
               onUpdateAgentRecentState={onUpdateAgentRecentState}
               organizationSummary={organizationSummary}
+              organizationPanel={organizationPanel}
+              organizationOpenRequest={organizationOpenRequest}
               profileClearMessage={profileClearMessage}
               profileSamplingEnabled={profileSamplingEnabled}
               profileTags={profileTags}

@@ -5,7 +5,7 @@ import type { DockRegionId } from "../app/features/dock/dock.types";
 
 test("collapses the last static or dynamic tab, preserving newly split/reopened empty panels", () => {
   const close = vi.fn();
-  const initialProps = { counts: { main: 1, left: 2, right: 1, "bar-new": 0 } as Partial<Record<DockRegionId, number>>, bottomOrder: [] as DockRegionId[], enabled: true, close };
+  const initialProps = { counts: { main: 1, left: 2, right: 1 } as Partial<Record<DockRegionId, number>>, bottomOrder: [] as DockRegionId[], enabled: true, close };
   const { result, rerender } = renderHook(useEmptyDockRegionsController, { initialProps });
   expect(close).not.toHaveBeenCalled();
   rerender({ ...initialProps, counts: { main: 1, left: 1, right: 0, "bar-new": 0 } });
@@ -41,5 +41,22 @@ test("fresh layout objects and callback identities cannot repeatedly schedule pa
   expect(close).toHaveBeenCalledExactlyOnceWith("right");
   act(() => result.current.reveal("right"));
   rerender({ count: 0 });
-  expect(result.current.hidden).toEqual([]);
+  expect(result.current.hidden).toEqual(["bottom"]);
+});
+
+test("starts with saved empty panels hidden and keeps the main welcome area, tabs, and saved placements", () => {
+  const close = vi.fn();
+  const props = {
+    counts: { left: 1, main: 0, right: 0, bottom: 1, "bar-original": 0 } as Partial<Record<DockRegionId, number>>,
+    bottomOrder: ["bottom"] as DockRegionId[],
+    enabled: true,
+    close,
+  };
+  const { result, rerender } = renderHook(useEmptyDockRegionsController, { initialProps: props });
+  expect(result.current.hidden).toEqual(["right", "bar-original"]);
+  rerender({ ...props, counts: { ...props.counts, "bar-original": 1 } });
+  expect(result.current.hidden).toEqual(["right"]);
+  expect(close).not.toHaveBeenCalled();
+  const optOut = renderHook(useEmptyDockRegionsController, { initialProps: { ...props, enabled: false } });
+  expect(optOut.result.current.hidden).toEqual([]);
 });

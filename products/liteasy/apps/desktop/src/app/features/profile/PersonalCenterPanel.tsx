@@ -3,9 +3,9 @@ import { WorkbenchPageHeader } from "../workbench/WorkbenchPage";
 import { SpaceOperationsPanel, type SpaceOperationsView } from "../spaces/SpaceOperationsPanel";
 import type { AccountSession } from "../account/account.types";
 import { AccountDataExportPanel } from "../account/AccountDataExportPanel";
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Switch, Tab, TabList, Tooltip } from "@fluentui/react-components";
-import { ArchiveRegular, DeleteRegular, PersonRegular, SignOutRegular, SparkleRegular, BookOpenRegular } from "@fluentui/react-icons";
+import { ArchiveRegular, DeleteRegular, PersonRegular, SignOutRegular, SparkleRegular, BookOpenRegular, PeopleRegular, AppsListRegular } from "@fluentui/react-icons";
 import type { OrganizationSummary } from "../organization/organization.types";
 import type { AgentMemoryEntry } from "../agent-core/agentCoreConfig";
 import { AcademicProfileForm } from "./AcademicProfileForm";
@@ -35,6 +35,8 @@ type PersonalCenterPanelProps = {
   onUpdateAgentMemories?: (memories: AgentMemoryEntry[]) => void;
   onUpdateAgentRecentState?: (summary: string) => void;
   organizationSummary: OrganizationSummary | null;
+  organizationPanel?: ReactNode;
+  organizationOpenRequest?: number;
   profileClearMessage?: string;
   profileSamplingEnabled: boolean;
   profileTags: UserTag[];
@@ -43,6 +45,7 @@ type PersonalCenterPanelProps = {
 export function PersonalCenterPanel(props: PersonalCenterPanelProps) {
   const [section, setSection] = useState("research");
   const { accountSession, profileMemory: memory } = props;
+  useEffect(() => { if (props.organizationOpenRequest) setSection("organization"); }, [props.organizationOpenRequest]);
   return <section aria-label="个人中心" className="personal-center-panel profile-page">
     <WorkbenchPageHeader title="个人中心" description="管理研究兴趣、个性化偏好与本机数据。" />
     <header className="profile-identity">
@@ -56,10 +59,11 @@ export function PersonalCenterPanel(props: PersonalCenterPanelProps) {
       <p className="profile-muted">用于论文推荐和 AI 回答。关闭后停止采集和使用，已有条目保留。</p>
     </div>
     <TabList selectedValue={section} onTabSelect={(_, data) => setSection(String(data.value))} size="small" aria-label="个人中心分类">
-      <Tab value="spaces">空间与操作</Tab><Tab value="research" icon={<BookOpenRegular />}>研究档案</Tab><Tab value="memory" icon={<SparkleRegular />}>已记偏好{memory?.data.pending.length ? ` · ${memory.data.pending.length}` : ""}</Tab><Tab value="data" icon={<ArchiveRegular />}>数据管理</Tab>
+      <Tab value="spaces" icon={<AppsListRegular />}>空间与操作</Tab><Tab value="organization" icon={<PeopleRegular />}>我的组织</Tab><Tab value="research" icon={<BookOpenRegular />}>研究档案</Tab><Tab value="memory" icon={<SparkleRegular />}>已记偏好{memory?.data.pending.length ? ` · ${memory.data.pending.length}` : ""}</Tab><Tab value="data" icon={<ArchiveRegular />}>数据管理</Tab>
     </TabList>
-    <div className="profile-section" role="region" aria-label={section === "spaces" ? "空间与操作" : section === "research" ? "研究档案" : section === "memory" ? "已记偏好" : "数据管理"}>
+    <div className="profile-section" role="region" aria-label={section === "spaces" ? "空间与操作" : section === "organization" ? "我的组织" : section === "research" ? "研究档案" : section === "memory" ? "已记偏好" : "数据管理"}>
       {section === "spaces" ? <SpaceOperationsPanel session={accountSession} workspace={props.workspaceSourceType ?? "local_library"} organization={props.organizationSummary} operations={props.spaceOperations} readNotificationIds={props.readNotificationIds} onOpenLocal={props.onOpenLocal} onOpenOrganization={props.onOpenOrganization} /> : null}
+      {section === "organization" ? props.organizationPanel : null}
       {section === "research" ? <><h3>你的研究方向</h3><p className="profile-muted">填写主题、方法和阅读语言，让推荐更贴近当前研究。</p><AcademicProfileForm academicProfile={props.academicProfile} onSave={props.onUpdateAcademicProfile} /></> : null}
       {section === "memory" && memory ? <ProfileMemoryPanel memory={memory} enabled={props.profileSamplingEnabled} /> : null}
       {section === "memory" && !memory ? <p className="profile-muted">暂无已保存的偏好。</p> : null}

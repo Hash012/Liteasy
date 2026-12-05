@@ -21,6 +21,7 @@ beforeEach(() => { restoreFocusLayout = mockFocusLayout(); });
 afterEach(() => {
   restoreFocusLayout();
   window.localStorage.clear();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -68,6 +69,7 @@ function renderLibraryPane(childProps: Partial<React.ComponentProps<typeof Libra
 }
 
 function mockPersonalCollection() {
+  vi.stubEnv("VITE_LITEASY_PERSONAL_CLOUD_COLLECTION", "1");
   const entry = {
     documentId: "cloud_pdf", entryKind: "pdf" as const, fileName: "Cloud paper.pdf", title: "Cloud paper",
     byteLength: 10, contentHash: "a".repeat(64), status: "active" as const,
@@ -80,6 +82,45 @@ function mockPersonalCollection() {
   }));
   return entry;
 }
+
+test("imports a dropped PDF into a newly created local collection while logged out", async () => {
+  const ensureFolder = vi.spyOn(fileSystem, "ensureLocalLibraryRelativeFolder").mockResolvedValue("/library/收藏");
+  const createCloudClient = vi.spyOn(cloudStorage, "createCloudLibraryStorageClient");
+  const onImport = vi.fn().mockResolvedValue("已导入 1 个文件。");
+  renderLibraryPane({ fileLibrary: { entries: [], pending: false, message: "", onImport, onInspect: vi.fn(), onOpen: vi.fn() } });
+  const collection = screen.getByRole("region", { name: "收藏", exact: true });
+  const file = new File(["%PDF-1.7"], "test.pdf", { type: "application/pdf" });
+  const dataTransfer = { types: ["Files"], files: [file], items: [], getData: () => "" };
+  fireEvent.dragOver(within(collection).getByText("将文件拖到这里，保存到本地收藏。"), { dataTransfer });
+  expect(within(collection).getByText("松开即可导入“收藏”")).toBeVisible();
+  fireEvent.drop(within(collection).getByText("将文件拖到这里，保存到本地收藏。"), { dataTransfer });
+  await waitFor(() => expect(onImport).toHaveBeenCalledWith([file], "/library/收藏"));
+  expect(ensureFolder).toHaveBeenCalledWith("收藏");
+  expect(createCloudClient).not.toHaveBeenCalled();
+});
+
+test("moves an existing local PDF into the collection and renders it only there on reload", async () => {
+  const ensureFolder = vi.spyOn(fileSystem, "ensureLocalLibraryRelativeFolder").mockResolvedValue("/library/收藏");
+  const onMovePaper = vi.fn().mockResolvedValue("已移动文献。");
+  const onResourceTransfer = vi.fn();
+  const { unmount } = renderLibraryPane({ onMovePaper, onResourceTransfer });
+  const dataTransfer = { types: ["application/x-liteasy-library-resource-v2"], files: [], items: [], setData: vi.fn(), getData: () => "" };
+  fireEvent.dragStart(screen.getByRole("button", { name: paper.title, exact: true }).closest(".library-paper-row")!, { dataTransfer });
+  fireEvent.drop(screen.getByRole("button", { name: "收起收藏" }), { dataTransfer });
+  await waitFor(() => expect(onMovePaper).toHaveBeenCalledWith(paper.id, "/library/收藏"));
+  expect(ensureFolder).toHaveBeenCalledOnce();
+  expect(onResourceTransfer).not.toHaveBeenCalled();
+  unmount();
+
+  renderLibraryPane({ localLibrarySnapshot: {
+    entries: [{ contentHash: "hash", id: paper.id, path: "/library/收藏/paper.pdf", relativePath: "收藏/paper.pdf", title: paper.title }],
+    folders: [{ name: "收藏", path: "/library/收藏", parentPath: null }],
+    libraryId: "library-1", revision: 2, rootPath: "/library", trashEntries: []
+  } });
+  const collection = screen.getByRole("region", { name: "收藏", exact: true });
+  expect(within(collection).getByRole("button", { name: paper.title, exact: true })).toBeVisible();
+  expect(within(screen.getByRole("region", { name: "本地文献库", exact: true })).queryByRole("button", { name: paper.title, exact: true })).not.toBeInTheDocument();
+});
 
 test("copies a personal cloud PDF to the selected local library through the existing transfer action", async () => {
   const entry = mockPersonalCollection();
@@ -138,7 +179,7 @@ test("offers a dedicated bibliography editor from the local paper context menu",
   expect(screen.getByText(/本机文件 · 保存在此设备/)).toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await userEvent.click(screen.getByRole("button", { name: "收藏更多操作" }));
-  expect(screen.getByText("个人云收藏 · 当前账号的云端副本，未因此发布到 Intuecho")).toBeInTheDocument();
+  expect(screen.getByText("本地收藏 · 保存在当前文献库的收藏文件夹")).toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await userEvent.click(screen.getByRole("button", { name: "组织文献库更多操作" }));
   expect(screen.getByText("组织文献 · 访问和下载遵循当前组织权限")).toBeInTheDocument();

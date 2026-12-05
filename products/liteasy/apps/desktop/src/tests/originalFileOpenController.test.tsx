@@ -5,7 +5,7 @@ import type { OriginalFileDescriptor, OriginalFileService } from "../app/feature
 
 const pdf: OriginalFileDescriptor = { id: "pdf-grant", path: "/synthetic/manual.pdf", fileName: "manual.pdf", format: "pdf", sizeBytes: 12, modifiedUnixMs: 1000 };
 const epub: OriginalFileDescriptor = { ...pdf, id: "epub-grant", path: "/synthetic/book.epub", fileName: "book.epub", format: "epub" };
-function harness(overrides: Partial<OriginalFileService> = {}) {
+function harness(overrides: Partial<OriginalFileService> = {}, accountPending?: boolean) {
   const service: OriginalFileService = {
     choose: vi.fn(async () => null), read: vi.fn(async () => new Uint8Array([1, 2])), release: vi.fn(async () => undefined),
     drain: vi.fn(async () => ({ files: [], errors: [] })), subscribe: vi.fn(async () => vi.fn()),
@@ -14,11 +14,24 @@ function harness(overrides: Partial<OriginalFileService> = {}) {
   const onOpenPdf = vi.fn(async () => undefined);
   const onOpenEpub = vi.fn(async () => undefined);
   const onError = vi.fn();
-  const result = renderHook(({ scopeId }) => useOriginalFileOpenController({
-    scopeId, service, onOpenPdf, onOpenEpub, onError
-  }), { initialProps: { scopeId: "local" } });
+  const result = renderHook((props: { scopeId: string; accountPending?: boolean }) => useOriginalFileOpenController({
+    ...props, service, onOpenPdf, onOpenEpub, onError
+  }), { initialProps: { scopeId: "local", accountPending } });
   return { result, service, onOpenPdf, onOpenEpub, onError };
 }
+
+test("waits for account restoration before opening or draining native originals", async () => {
+  const h = harness({ drain: vi.fn(async () => ({ files: [pdf], errors: [] })) }, true);
+  expect(h.result.result.current.disabledReason).toBe("正在确认账号会话，请稍候。");
+  await act(async () => { await h.result.result.current.openFile(); });
+  expect(h.service.choose).not.toHaveBeenCalled();
+  expect(h.service.subscribe).not.toHaveBeenCalled();
+  expect(h.service.drain).not.toHaveBeenCalled();
+  h.result.rerender({ scopeId: "user:restored", accountPending: false });
+  await waitFor(() => expect(h.onOpenPdf).toHaveBeenCalledTimes(1));
+  expect(h.service.drain).toHaveBeenCalledTimes(1);
+  expect(h.onError).not.toHaveBeenCalled();
+});
 
 test("drains queued native open requests once after listening and reads them sequentially", async () => {
   const order: string[] = [];

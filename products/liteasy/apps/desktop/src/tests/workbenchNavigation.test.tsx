@@ -25,16 +25,16 @@ function useFixture() {
   });
   return { dock, collapsed, board, navigation };
 }
-test("Agent can reopen after close and reveal a collapsed bottom region alongside the board", () => {
+test("Agent can reopen after close and reveal the collapsed right region alongside the board", () => {
   const { result } = renderHook(useFixture);
   act(() => result.current.dock.closeItem("assistant"));
   expect(result.current.navigation.isVisible("assistant")).toBe(false);
   act(() => result.current.navigation.open("assistant"));
-  expect(result.current.dock.layout.regions.bottom.activeItemId).toBe(
+  expect(result.current.dock.layout.regions.right.activeItemId).toBe(
     "assistant",
   );
-  expect(result.current.collapsed.bottom).toBe(false);
-  expect(result.current.collapsed.right).toBe(true);
+  expect(result.current.collapsed.right).toBe(false);
+  expect(result.current.collapsed.bottom).toBe(true);
   expect(result.current.board).toBe(true);
   expect(result.current.navigation.isVisible("assistant")).toBe(true);
 });
@@ -98,6 +98,8 @@ test("closing a bottom split leaves its sibling visible and the last one collaps
 
 test("settings opens in the center and relocates old sidebar placements without closing other tools", () => {
   const { result } = renderHook(useFixture);
+  act(() => result.current.navigation.open("assistant"));
+  expect(result.current.navigation.isVisible("assistant")).toBe(true);
   act(() => result.current.navigation.open("settings"));
   expect(result.current.dock.findItemRegion("settings")).toBe("main");
   expect(result.current.navigation.isVisible("settings")).toBe(true);
@@ -106,7 +108,8 @@ test("settings opens in the center and relocates old sidebar placements without 
   expect(result.current.dock.layout.regions.main.activeItemId).toBe("settings");
   expect(result.current.dock.layout.regions.left.itemIds).toContain("library");
   expect(result.current.dock.layout.regions.left.itemIds).not.toContain("settings");
-  expect(result.current.dock.layout.regions.bottom.itemIds).toContain("assistant");
+  expect(result.current.dock.findItemRegion("assistant")).toBe("right");
+  expect(result.current.navigation.isVisible("assistant")).toBe(true);
 });
 
 test("switching dock tabs persists once, reopening the active tool does not write or reorder tabs", () => {

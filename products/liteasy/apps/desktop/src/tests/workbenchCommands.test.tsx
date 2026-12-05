@@ -81,6 +81,16 @@ test("quick actions can be searched and executed using the keyboard", async () =
   expect(screen.getByRole("status")).toHaveTextContent("没有匹配");
 });
 
+test("quick actions retain a developer entry for the hidden research workbench", async () => {
+  const onExecute = vi.fn(); const user = userEvent.setup();
+  render(<WorkbenchCommandsDialog onClose={vi.fn()} onExecute={onExecute} />);
+  await user.type(screen.getByRole("textbox", { name: "搜索快捷操作" }), "研究工作台");
+  const research = screen.getByRole("button", { name: /研究工作台（开发测试）/ });
+  expect(research).toBeEnabled();
+  await user.click(research);
+  expect(onExecute).toHaveBeenCalledWith("research-workbench");
+});
+
 test("the offline getting-started guide includes actual keyboard bindings and current library interactions", async () => {
   const article = await builtinHelpProviders[0].read("getting-started.basics", { signal: new AbortController().signal, locale: "zh-CN" });
   expect(article?.body).toContain("双击");

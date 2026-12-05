@@ -92,9 +92,8 @@ export function loadPaneLayoutPreference(): PaneLayoutPreference {
         collapsed: normalizePaneCollapseState(parsed.collapsed),
         layout: nestedLayout
       };
-      if (parsed.readingLayoutVersion !== 1 && preference.collapsed.bottom &&
-        !preference.collapsed.right && hasLegacyAssistantPlacementPreference()) {
-        preference.collapsed = { ...preference.collapsed, bottom: false, right: true };
+      if ((preference.collapsed.bottom || preference.collapsed.right) && hasLegacyAssistantPlacementPreference()) {
+        preference.collapsed = { ...preference.collapsed, bottom: false, right: false };
         try {
           savePaneLayoutPreference(preference);
         } catch {

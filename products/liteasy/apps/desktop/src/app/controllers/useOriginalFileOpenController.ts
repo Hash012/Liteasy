@@ -7,6 +7,7 @@ import {
 
 type Input = {
   scopeId: string;
+  accountPending?: boolean;
   onOpenPdf(file: OriginalFileDescriptor, bytes: Uint8Array): Promise<unknown>;
   onOpenEpub(file: OriginalFileDescriptor, bytes: Uint8Array): Promise<unknown>;
   onError(message: string): void;
@@ -21,9 +22,11 @@ export function useOriginalFileOpenController(input: Input) {
   const scope = input.scopeId;
   const service = useMemo(() => input.service ?? createOriginalFileService(scope, () => latest.current.scopeId), [scope, input.service]);
   const available = Boolean(input.service) || isOriginalFileOpenAvailable();
+  const ready = available && !input.accountPending;
   const [busy, setBusy] = useState(false);
   const session = useRef<Session>();
-  const valid = (state: Session) => state.live && session.current === state && latest.current.scopeId === scope;
+  const valid = (state: Session) => state.live && session.current === state &&
+    !latest.current.accountPending && latest.current.scopeId === scope;
   const report = (state: Session, error: unknown) => {
     if (valid(state)) latest.current.onError(error instanceof Error ? error.message : String(error));
   };
@@ -68,7 +71,7 @@ export function useOriginalFileOpenController(input: Input) {
       } catch (error) { report(state, error); }
       finally { state.busy = false; if (valid(state)) setBusy(false); }
     };
-    if (available) {
+    if (ready) {
       // Listen before draining so an event between startup and subscription is not lost.
       void service.subscribe(() => { void state.drain(); }).then((stop) => {
         if (!valid(state)) { stop(); return; }
@@ -77,15 +80,17 @@ export function useOriginalFileOpenController(input: Input) {
       }).catch((error) => report(state, error));
     }
     return () => { state.live = false; unsubscribe?.(); localDiagnostics.reset(); };
-  }, [scope, service, available]);
+  }, [scope, service, ready]);
 
   return {
     available,
     busy,
-    disabledReason: !available ? "请在桌面应用中打开原位置文件。" : busy ? "正在打开文件，请稍候。" : undefined,
+    disabledReason: !available ? "请在桌面应用中打开原位置文件。"
+      : input.accountPending ? "正在确认账号会话，请稍候。"
+      : busy ? "正在打开文件，请稍候。" : undefined,
     async openFile() {
       const state = session.current;
-      if (!available || !state || !valid(state) || state.busy) return;
+      if (!ready || !state || !valid(state) || state.busy) return;
       state.busy = true;
       setBusy(true);
       const diagnosticGeneration = localDiagnostics.getSnapshot().generation;

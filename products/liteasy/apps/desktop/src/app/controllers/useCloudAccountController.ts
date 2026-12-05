@@ -78,6 +78,7 @@ export function useCloudAccountController({
   const {
     accountMessage,
     accountPending,
+    accountReconnectPending,
     accountSession,
     loginPersonalAccount,
     loginPersonalAccountWithSystemBrowser,
@@ -133,6 +134,7 @@ export function useCloudAccountController({
     if (
       accountSession === null &&
       accountPending === false &&
+      accountReconnectPending === false &&
       shouldShowLoginReminder &&
       !suppressAutomaticLoginPrompt &&
       loginDialogDismissedThisSession === false
@@ -141,6 +143,7 @@ export function useCloudAccountController({
     }
   }, [
     accountPending,
+    accountReconnectPending,
     accountSession,
     loginDialogDismissedThisSession,
     shouldShowLoginReminder,

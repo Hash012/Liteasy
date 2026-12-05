@@ -140,8 +140,8 @@ test("opens login from a locked cloud region without replacing the local tree", 
   );
   await enterLocalWorkbench(user);
 
-  const collection = screen.getByRole("region", { name: "收藏" });
-  await user.click(within(collection).getByRole("button", { name: "登录" }));
+  const organization = screen.getByRole("region", { name: "组织文献库" });
+  await user.click(within(organization).getByRole("button", { name: "登录" }));
 
   expect(screen.getByRole("dialog", { name: "轻量登录面板" })).toBeInTheDocument();
   await waitFor(() => {
@@ -215,12 +215,25 @@ test("persists the local personalization switch from the logged-out personal cen
   expect(within(profile).getByRole("switch", { name: "从对话自动整理偏好" })).toBeEnabled();
 });
 
-
-test("expands the assistant into main without remounting or clearing its draft", async () => {
+test("opens the existing organization interface from the personal center", async () => {
   const user = userEvent.setup();
   render(<AppShell initialPapers={[]} localLibraryLoader={async () => localLibrarySnapshot} />);
   await enterLocalWorkbench(user);
-  const input = screen.getByPlaceholderText("输入你的问题或命令");
+  await user.click(screen.getByRole("button", { name: /个人中心 ·/ }));
+  const profile = screen.getByRole("region", { name: "个人中心" });
+  await user.click(within(profile).getByRole("tab", { name: "我的组织", exact: true }));
+  expect(within(profile).getByRole("region", { name: "左边栏组织" })).toBeInTheDocument();
+  expect(within(profile).getByRole("button", { name: "登录后使用组织空间" })).toBeEnabled();
+});
+
+
+test("opens the assistant in the right pane and expands it into main without clearing its draft", async () => {
+  const user = userEvent.setup();
+  render(<AppShell initialPapers={[]} localLibraryLoader={async () => localLibrarySnapshot} />);
+  await enterLocalWorkbench(user);
+  await user.click(screen.getByRole("button", { name: "Agent", exact: true }));
+  const input = await screen.findByPlaceholderText("输入你的问题或命令");
+  expect(input.closest('[data-region="right"]')).not.toBeNull();
   await user.type(input, "Preserve this research question");
   await user.click(screen.getByRole("button", { name: "更多会话操作" }));
   await user.click(screen.getByRole("menuitem", { name: "在主区打开对话" }));

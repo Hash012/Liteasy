@@ -14,17 +14,26 @@ const dockRegionIds = new Set<DockRegionId>([
 
 export type DynamicDockPlacements = Record<string, DockRegionId>;
 
-/** Upgrade the old default placement once; explicit split or populated bottom layouts stay intact. */
+function migrateOrganizationDockItem(layout: DockLayout): DockLayout {
+  const regions = Object.fromEntries(Object.entries(layout.regions).map(([id, region]) => {
+    const itemIds = [...new Set(region.itemIds.map((itemId) => itemId === "organization" ? "profile" : itemId))];
+    return [id, {
+      itemIds,
+      activeItemId: region.activeItemId === "organization" ? "profile" : region.activeItemId && itemIds.includes(region.activeItemId) ? region.activeItemId : itemIds[0] ?? null,
+    }];
+  })) as DockLayout["regions"];
+  return { ...layout, regions };
+}
+
+/** Upgrade the shipped bottom-chat default once; preserve layouts users placed elsewhere. */
 export function hasLegacyAssistantPlacementPreference(): boolean {
   const raw = window.localStorage.getItem(storageKey) ?? window.localStorage.getItem(legacyStorageKey);
   if (!raw) return true;
   try {
     const parsed = JSON.parse(raw);
-    if (parsed.readingLayoutVersion === 1) return false;
     const layout = normalizeDockLayout(parsed);
-    return layout.regions.right.itemIds.length === 1 &&
-      layout.regions.right.itemIds[0] === "assistant" &&
-      layout.regions.bottom.itemIds.length === 0 &&
+    return layout.regions.bottom.itemIds.length === 1 &&
+      layout.regions.bottom.itemIds[0] === "assistant" &&
       layout.horizontalOrder.join() === "left,main,right" &&
       layout.bottomOrder.join() === "bottom" &&
       Object.keys(layout.regionWidths).length === 0;
@@ -40,8 +49,8 @@ export function loadDockLayout(): DockLayout {
   }
 
   try {
-    const layout = normalizeDockLayout(JSON.parse(rawValue));
-    const next = hasLegacyAssistantPlacementPreference() ? moveDockItem(layout, "assistant", "bottom") : layout;
+    const layout = migrateOrganizationDockItem(normalizeDockLayout(JSON.parse(rawValue)));
+    const next = hasLegacyAssistantPlacementPreference() ? moveDockItem(layout, "assistant", "right") : layout;
     try {
       saveDockLayout(next);
     } catch {

@@ -22,18 +22,26 @@ test("persists and restores the dock tab arrangement", () => {
 });
 
 test.each(["liteasy.ui.dock-layout.v1", "liteasy.ui.dock-layout.v3"])("migrates the old default assistant and pane visibility once from %s", (key) => {
-  const legacy = moveDockItem(createDefaultDockLayout(), "assistant", "right");
+  const legacy = moveDockItem(createDefaultDockLayout(), "assistant", "bottom");
   localStorage.setItem(key, JSON.stringify({ ...legacy, version: key.endsWith("v1") ? 1 : 3 }));
   localStorage.setItem("liteasy.ui.pane-layout.v1", JSON.stringify({
     collapsed: { left: false, right: false, bottom: true }, layout: defaultPaneLayout
   }));
-  expect(loadPaneLayoutPreference().collapsed).toEqual({ left: false, right: true, bottom: false });
+  expect(loadPaneLayoutPreference().collapsed).toEqual({ left: false, right: false, bottom: false });
   const migrated = loadDockLayout();
-  expect(migrated.regions.bottom.itemIds).toEqual(["assistant"]);
-  expect(migrated.regions.right.itemIds).toEqual([]);
+  expect(migrated.regions.right.itemIds).toEqual(["assistant"]);
+  expect(migrated.regions.bottom.itemIds).toEqual([]);
   // Later explicit placement remains a preference, even when it resembles the old default.
   saveDockLayout(moveDockItem(migrated, "assistant", "right"));
   expect(loadDockLayout().regions.right.itemIds).toEqual(["assistant"]);
+});
+
+test("moves a saved organization page into the personal center during layout migration", () => {
+  const legacy = moveDockItem(createDefaultDockLayout(), "organization", "main");
+  localStorage.setItem("liteasy.ui.dock-layout.v3", JSON.stringify(legacy));
+  const migrated = loadDockLayout();
+  expect(migrated.regions.main.itemIds).toContain("profile");
+  expect(migrated.regions.main.itemIds).not.toContain("organization");
 });
 
 test("keeps existing populated bottom panes and custom split layouts", () => {

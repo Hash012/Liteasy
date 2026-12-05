@@ -90,11 +90,10 @@ pub async fn release_native_open_file(scope: String, id: String) -> Result<(), S
 
 #[tauri::command]
 pub async fn drain_native_open_requests(scope: String) -> Result<OpenBatch, String> {
-    check_scope(&scope)?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut files = files().lock().map_err(|_| "原文件读取授权暂时不可用。")?;
-        check_scope(&scope)?;
-        Ok(files.drain(&scope))
+        let current_scope = crate::desktop_identity::local_object_scope()?;
+        Ok(files.drain_current(&scope, &current_scope))
     })
     .await
     .map_err(|_| "原文件打开请求未完成，请重试。".to_string())?

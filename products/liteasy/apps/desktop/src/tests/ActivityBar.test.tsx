@@ -20,7 +20,7 @@ describe("ActivityBar", () => {
     const { rerender } = render(<ActivityBar activeView="library" onSelectView={onSelectView} />);
     const nav = screen.getByRole("navigation", { name: "左边栏导航" });
     expect(within(nav).getByRole("button", { name: "文献库", pressed: true })).toHaveClass("active");
-    for (const [view, name] of [["settings", "设置"], ["assistant", "Agent"], ["notes", "笔记"], ["research", "研究工作台"], ["help", "帮助"], ["extension-library", "扩展"], ["board", "研究白板"]]) {
+    for (const [view, name] of [["settings", "设置"], ["assistant", "Agent"], ["notes", "笔记"], ["help", "帮助"], ["extension-library", "扩展"], ["board", "研究白板"]]) {
       rerender(<ActivityBar activeView={view} onSelectView={onSelectView} />);
       expect(within(nav).getByRole("button", { pressed: true })).toHaveAccessibleName(name);
       expect(within(nav).getByRole("button", { pressed: true })).toHaveClass("active");
@@ -39,13 +39,13 @@ describe("ActivityBar", () => {
     expect(onSelectView).toHaveBeenNthCalledWith(2, "help");
     expect(within(nav).getByRole("button", { name: "Agent", exact: true })).toHaveAttribute("aria-pressed", "false");
   });
-  test("renders the VSCode-style left rail and activates the selected view", async () => {
+  test("keeps organization under the profile and omits unfinished research navigation", async () => {
     const onSelectView = vi.fn();
     const user = userEvent.setup();
 
     render(
       <ActivityBar
-        activeView="organization"
+        activeView="profile"
         accountSessionAvailable={false}
         onSelectView={onSelectView}
       />
@@ -54,7 +54,8 @@ describe("ActivityBar", () => {
     const activityBar = screen.getByLabelText("左边栏导航");
     expect(within(activityBar).getByRole("button", { name: "文献库" })).toBeInTheDocument();
     expect(within(activityBar).getByRole("button", { name: "产物库" })).toBeInTheDocument();
-    expect(within(activityBar).getByRole("button", { name: "组织" })).toHaveClass("active");
+    expect(within(activityBar).queryByRole("button", { name: "组织" })).not.toBeInTheDocument();
+    expect(within(activityBar).queryByRole("button", { name: "研究工作台" })).not.toBeInTheDocument();
     const profileButton = within(activityBar).getByRole("button", { name: /个人中心 ·/ });
     expect(profileButton).toBeInTheDocument();
     expect(profileButton).toHaveAccessibleName("个人中心 · 未登录");
@@ -67,8 +68,8 @@ describe("ActivityBar", () => {
     await user.click(within(activityBar).getByRole("button", { name: "产物库" }));
     expect(onSelectView).toHaveBeenCalledWith("artifact-library");
 
-    await user.click(within(activityBar).getByRole("button", { name: "组织" }));
-    expect(onSelectView).toHaveBeenCalledWith("organization");
+    await user.click(profileButton);
+    expect(onSelectView).toHaveBeenCalledWith("profile");
   });
 
   test("hides the profile login badge when a cloud account session exists", () => {

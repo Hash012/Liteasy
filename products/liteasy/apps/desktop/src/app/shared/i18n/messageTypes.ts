@@ -36,6 +36,8 @@ export interface MessageParameters {
   "commands.reading.title": undefined;
   "commands.research.description": undefined;
   "commands.research.title": undefined;
+  "commands.researchWorkbench.description": undefined;
+  "commands.researchWorkbench.title": undefined;
   "commands.settings.description": undefined;
   "commands.settings.title": undefined;
   "common.back": undefined;
