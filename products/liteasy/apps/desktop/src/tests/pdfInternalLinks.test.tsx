@@ -26,7 +26,13 @@ test("PDF annotation links preview on hover and navigate to the resolved locatio
   expect(screen.getAllByRole("link")).toHaveLength(1);
   expect(link.parentElement).toHaveStyle({ left: "5%", width: "25%", height: "5%" });
   expect(document.getDestination).not.toHaveBeenCalled();
-  fireEvent.mouseEnter(link);
+  vi.useFakeTimers();
+  try {
+    fireEvent.mouseEnter(link);
+    await act(async () => { await vi.runOnlyPendingTimersAsync(); });
+  } finally {
+    vi.useRealTimers();
+  }
   expect(await screen.findByLabelText("原始 PDF 预览")).toHaveTextContent('{"page":3,"topRatio":0.25,"shared":true}');
   expect(onNavigate).not.toHaveBeenCalled();
   fireEvent.click(link);
