@@ -8,6 +8,7 @@ test("dragging settings across chat clears previews on leave, cancellation and d
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.goto("/");
+  await page.getByRole("tab", { name: "Liteasy Chat", exact: true }).press("Alt+Shift+ArrowDown");
   const source = page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置", exact: true });
   const bottom = page.locator('[data-region="bottom"]');
   const chat = bottom.locator(".assistant-pane");

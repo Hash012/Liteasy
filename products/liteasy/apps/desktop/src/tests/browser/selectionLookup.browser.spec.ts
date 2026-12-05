@@ -153,8 +153,12 @@ test("automatically queries a reading-mode word with its sentence and shares the
   await page.getByRole("button", { name: "保存密钥", exact: true }).last().click();
   await page.getByRole("button", { name: "关闭 设置", exact: true }).click();
   await page.getByRole("tab", { name: "das24a.pdf", exact: true }).click();
-  await page.getByRole("button", { name: "MinerU 解析", exact: true }).click();
-  await page.getByRole("button", { name: "阅读模式", exact: true }).click();
+  const moreTools = page.getByRole("button", { name: "更多阅读工具", exact: true });
+  if (await moreTools.isVisible()) await moreTools.click();
+  await page.getByRole("button", { name: "MinerU 解析", exact: true }).click({ timeout: 8_000 });
+  const readingMode = page.getByRole("button", { name: "阅读模式", exact: true });
+  if (await moreTools.isVisible() && await moreTools.getAttribute("aria-expanded") !== "true") await moreTools.click();
+  await readingMode.click({ timeout: 8_000 });
   const reading = page.getByRole("region", { name: "论文阅读模式", exact: true });
   const paragraph = reading.locator(".mineru-markdown p").filter({ hasText: sentence });
   await paragraph.dblclick({ trial: true });

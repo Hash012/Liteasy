@@ -29,12 +29,13 @@ async function expectNativeResolution(page: Page) {
 
 for (const density of [1, 1.25, 1.5, 2]) {
   test.describe(`PDF raster at ${density}x screen density`, () => {
-    test.use({ deviceScaleFactor: density, viewport: { width: 1537, height: 1001 } });
+    test.use({ deviceScaleFactor: density, viewport: { width: 1920, height: 1001 } });
     test("keeps native resolution through fractional zooms and rapid zoom changes", async ({ page }, testInfo) => {
       const errors: string[] = [];
       page.on("console", (message) => { if (message.type() === "error" && /渲染失败|same canvas/.test(message.text())) errors.push(message.text()); });
       await openPdf(page);
       await expectNativeResolution(page);
+      await expect(page.getByRole("toolbar", { name: "PDF 导航工具栏" })).toHaveAttribute("data-compact", "false");
       let zoom = 100;
       for (const target of [85, 125, 180, 100]) {
         const step = target > zoom ? 5 : -5;

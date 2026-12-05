@@ -18,10 +18,15 @@ function mapping(text, name, indent) {
 const jobs = mapping(workflow, "jobs", 0);
 const candidate = mapping(jobs, "candidate", 2);
 
-test("platform packaging requires explicit dispatch and cannot publish or alter Windows depth", () => {
+test("platform packaging requires an explicit manual selection or macOS opt-in on main", () => {
   const events = mapping(workflow, "on", 0);
   assert.match(events, /^  workflow_dispatch:/m);
-  assert.doesNotMatch(events, /^  (?:push|pull_request|pull_request_target|workflow_run|schedule):/m);
+  assert.match(mapping(events, "push", 2), /^    branches: \[main\]$/m);
+  assert.doesNotMatch(events, /^  (?:pull_request|pull_request_target|workflow_run|schedule):/m);
+  const select = mapping(jobs, "select", 2);
+  assert.match(select, /if: \$\{\{ github\.event_name == 'workflow_dispatch' \|\| contains\(github\.event\.head_commit\.message, '\[macos-installer\]'\) \}\}/);
+  assert.match(select, /CANDIDATE_SELECTION: \$\{\{ inputs\.platform \|\| 'macos-arm64' \}\}/);
+  assert.match(mapping(workflow, "concurrency", 0), /inputs\.platform \|\| \(contains\(github\.event\.head_commit\.message, '\[macos-installer\]'\) && 'macos-arm64'\) \|\| github\.run_id/);
   for (const id of candidateMatrix("both").map((item) => item.id)) assert.ok(events.includes(`- ${id}`));
   assert.match(workflow, /permissions:\n  contents: read/);
   assert.doesNotMatch(workflow, /continue-on-error|secrets:|gh release|publish|desktop-windows\.yml|build-installer:/);
@@ -33,6 +38,7 @@ test("platform packaging requires explicit dispatch and cannot publish or alter 
 
 test("native candidates reuse frontend validation and setup with default-feature locked production builds", () => {
   const frontend = mapping(jobs, "frontend", 2);
+  assert.match(frontend, /needs: select/);
   assert.match(frontend, /uses: \.\/\.github\/workflows\/desktop-frontend\.yml/);
   assert.match(frontend, /full-tests: true/);
   assert.match(candidate, /needs: \[select, frontend\]/);
@@ -79,7 +85,7 @@ test("outcomes and artifact evidence survive failures and skipped required jobs 
   assert.match(candidate, /name: Upload candidate artifacts and evidence\n        if: \$\{\{ always\(\) \}\}/);
   assert.match(candidate, /if-no-files-found: error/);
   const ready = mapping(jobs, "ready", 2);
-  assert.match(ready, /if: \$\{\{ always\(\) \}\}/);
+  assert.match(ready, /if: \$\{\{ always\(\) && needs\.select\.result != 'skipped' \}\}/);
   assert.match(ready, /needs: \[select, frontend, candidate\]/);
   assert.match(ready, /CI_RESULTS: \$\{\{ toJSON\(needs\) \}\}/);
   assert.match(ready, /platform-candidate.mjs require-success/);

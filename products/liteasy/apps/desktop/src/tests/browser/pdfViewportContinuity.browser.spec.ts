@@ -37,7 +37,7 @@ async function offset(page: Page, number: number, readingLine = 0) {
   const { height, topRatio } = await viewportPosition(page, number);
   return topRatio + readingLine / height;
 }
-test.use({ viewport: { width: 1537, height: 1001 } });
+test.use({ viewport: { width: 1920, height: 1001 } });
 test("mixed-size pages keep the reading line through zoom, resize and reopening", async ({ page }) => {
   test.setTimeout(90_000); const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
   await open(page, 12); await go(page, 6);
@@ -71,7 +71,10 @@ test("mixed-size pages keep the reading line through zoom, resize and reopening"
   }).toPass({ timeout: 5_000 });
   if (savedOffset === undefined) throw new Error("No matching PDF viewport checkpoint was saved.");
   await page.reload(); await expect(page.getByLabel("当前页码")).toHaveValue("6", { timeout: 30_000 });
+  const moreTools = page.getByRole("button", { name: "更多阅读工具", exact: true });
+  await moreTools.click();
   await expect(page.getByLabel("PDF 显示比例 140%")).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(page.locator('.pdf-page-shell[data-page="6"] .pdf-text-layer')).toContainText("PAGE 6");
   const expectedOffset = savedOffset;
   await expect.poll(async () => Math.abs(await offset(page, 6) - expectedOffset)).toBeLessThan(0.015);
@@ -90,6 +93,7 @@ test("a large wheel scroll followed by resize keeps the newly visible page", asy
   test.setTimeout(60_000); await open(page, 12);
   await page.getByLabel("PDF 页面滚动区").hover(); await page.mouse.wheel(0, 6000);
   const input = page.getByLabel("当前页码"); await expect(input).not.toHaveValue("1");
+  await settled(page);
   const current = Number(await input.inputValue());
   const readingPoint = await offset(page, current, 64);
   await page.setViewportSize({ width: 1200, height: 900 });

@@ -54,7 +54,7 @@ function Fixture() {
   } as ResearchWorkbenchModel;
   return <ApplicationThemeProvider><div className="app-frame workspace-frame">
     <WorkspaceCommandBar onOpenAi={() => record("ai")} onOpenSearch={() => record("search")}
-      windowControls={{ available: true, maximized, error: "", minimize: () => record("minimize"), toggleMaximize: () => setMaximized(!maximized), close: () => record("close") }}
+      windowControls={{ available: true, customTitleBar: true, maximized, error: "", minimize: () => record("minimize"), toggleMaximize: () => setMaximized(!maximized), close: () => record("close") }}
       state={{ title: "Liteasy · 研究工作台与长标题资料", actions: [{ id: "layout", label: "布局", icon: "layout", onSelect: () => record("layout") }], overflowActions: [{ id: "settings", label: "设置", icon: "settings", onSelect: () => record("settings") }] }} />
     <main style={{ minHeight: 0, overflow: "auto" }}>
       <div aria-label="测试控制"><ActionButton onClick={() => notifyAppearancePreference("light")}>浅色</ActionButton><ActionButton onClick={() => notifyAppearancePreference("dark")}>深色</ActionButton>

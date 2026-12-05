@@ -1,6 +1,8 @@
 name: Desktop platform candidates
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       platform:
@@ -21,11 +23,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-platform-candidates-${{ github.ref }}-${{ inputs.platform }}
+  group: desktop-platform-candidates-${{ github.ref }}-${{ inputs.platform || (contains(github.event.head_commit.message, '[macos-installer]') && 'macos-arm64') || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   select:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[macos-installer]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
@@ -35,10 +38,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - id: select
         env:
-          CANDIDATE_SELECTION: ${{ inputs.platform }}
+          CANDIDATE_SELECTION: ${{ inputs.platform || 'macos-arm64' }}
         run: node .github/scripts/platform-candidate.mjs select
 
   frontend:
+    needs: select
     uses: ./.github/workflows/desktop-frontend.yml
     with:
       full-tests: true
@@ -138,7 +142,7 @@ jobs:
 
   ready:
     name: Selected candidate build checks
-    if: ${{ always() }}
+    if: ${{ always() && needs.select.result != 'skipped' }}
     needs: [select, frontend, candidate]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
