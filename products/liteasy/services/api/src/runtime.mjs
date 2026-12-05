@@ -49,6 +49,7 @@ import { ThinReadingVisualizationSourceResolver } from "./thinReadingVisualizati
 import { LocalTesseractRasterOcr } from "./visualizationRasterOcr.mjs";
 import { PostgresDeviceControlRepository } from "./deviceControlRepository.mjs";
 import { DeviceControlService } from "../../../packages/device-control/src/service.mjs";
+import { MarketingContactService } from "./marketingContact.mjs";
 import { MarketingWaitlistService, createOssInstallerSigner } from "./marketingWaitlist.mjs";
 import { createProviderSecretCipher } from "./providerSecretCipher.mjs";
 import { PostgresProviderCredentialRepository } from "./providerCredentialRepository.mjs";
@@ -306,6 +307,7 @@ export async function startCloudRuntime(config, dependencies = {}) {
       aiDiagnosticsRepository: dependencies.aiDiagnosticsRepository ?? new PostgresAiDiagnosticsRepository(pool),
       inboxRepository: dependencies.inboxRepository ?? new PostgresInboxRepository(pool, identityAdminClient),
       objectStore,
+      marketingContact: config.marketingContact ? new MarketingContactService(pool, config.marketingContact) : undefined,
       marketingWaitlist,
       organizationGovernanceRepository,
       organizationPolicyRepository,

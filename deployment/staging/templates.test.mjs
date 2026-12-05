@@ -88,7 +88,9 @@ test("staging containers rotate local Docker logs", () => {
 
 test("marketing submissions use the API and gateway replaces spoofable client IP headers", () => {
   const caddy = fs.readFileSync(new URL("Caddyfile", directory), "utf8");
-  assert.match(caddy, /handle \/api\/waitlist\s*\{\s*reverse_proxy liteasy-api:8787/);
+  const paths = caddy.match(/^[ \t]*@marketing_forms path (.+)$/m)?.[1].split(/[ \t]+/);
+  assert.deepEqual(paths?.sort(), ["/api/contact-applications", "/api/waitlist"]);
+  assert.match(caddy, /handle @marketing_forms\s*\{\s*reverse_proxy liteasy-api:8787\s*\{\s*header_up X-Liteasy-Client-IP \{remote_host\}/);
   assert.equal(caddy.match(/header_up X-Liteasy-Client-IP \{remote_host\}/g)?.length, 2);
 });
 

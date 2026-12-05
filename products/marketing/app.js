@@ -1,16 +1,14 @@
 const workflowData = {
   open: {
     image: "assets/new/workflow-1.webp",
-    original: "assets/new/workflow-1.png",
     alt: "从文献库打开 Q-VLM 论文，PDF 原文与批注在同一工作台中显示",
     detail: "文献库与 PDF 原文",
     number: "01 / 05",
     title: "打开文献",
-    copy: "把当前真正想理解的文献带进桌面阅读工作台。"
+    copy: "在桌面阅读工作台打开研究文献"
   },
   core: {
     image: "assets/new/workflow-2.webp",
-    original: "assets/new/workflow-2.png",
     alt: "Q-VLM 薄读结果中的一句话总览、核心方法与可深入概念",
     detail: "一句话总览与核心方法",
     number: "02 / 05",
@@ -19,7 +17,6 @@ const workflowData = {
   },
   explore: {
     image: "assets/new/workflow-3.webp",
-    original: "assets/new/workflow-3.png",
     alt: "深入跨层依赖与块级搜索，阅读核心机制及下一层概念",
     detail: "沿着概念进入下一层",
     number: "03 / 05",
@@ -28,7 +25,6 @@ const workflowData = {
   },
   verify: {
     image: "assets/new/workflow-4.webp",
-    original: "assets/new/workflow-4.png",
     alt: "薄读结果中的论文原图、实验表格及原文第 7 页标记",
     detail: "原图、表格与原文页码",
     number: "04 / 05",
@@ -37,7 +33,6 @@ const workflowData = {
   },
   keep: {
     image: "assets/new/workflow-5.webp",
-    original: "assets/new/workflow-5.png",
     alt: "论文原文与研究白板并排，笔记卡片保留原文和个人理解",
     detail: "笔记、原文与研究白板",
     number: "05 / 05",
@@ -97,39 +92,6 @@ const resultData = {
 
 };
 
-const associationData = {
-  anchors: {
-    kicker: "从正文里开始",
-    title: "标出概念",
-    copy: "点开“相关推荐”，正文中的关键概念会变成可以继续探索的入口。",
-    use: "相关推荐 · 概念锚点 · 原位置保留",
-    canvasNote: "点击概念锚点，关联推荐从当前正文位置展开。",
-    className: "association-anchors-preview",
-    ariaLabel: "正文中的相关推荐概念标记预览",
-    markup: `<div class="association-toolbar"><span>薄读 / 正文</span><button type="button">相关推荐</button></div><p>Late interaction 让查询与文档 token 保持细粒度匹配。</p><div class="association-anchor-chip">细粒度匹配 <span>3 篇关联论文</span></div><div class="association-anchor-chip association-anchor-chip--second">Late interaction <span>查看关联</span></div>`
-  },
-  focus: {
-    kicker: "只看当前线索",
-    title: "聚焦关联",
-    copy: "选择一个概念后，其他正文变得安静，相关锚点、连线和文献节点留在视野中央。",
-    use: "聚焦概念 · 其他内容弱化 · 关联线索突出",
-    canvasNote: "当前概念被高亮，其他正文淡出，关联节点和连线成为视觉主线。",
-    className: "association-focus-preview",
-    ariaLabel: "聚焦概念及其关联文献预览",
-    markup: `<div class="association-toolbar"><span>正在聚焦「Late interaction」</span><button type="button">返回正文</button></div><div class="association-graph-mini"><span class="association-node-mini association-node-mini--root">Late interaction</span><span class="association-node-mini association-node-mini--one">方法来源</span><span class="association-node-mini association-node-mini--two">后续研究</span><span class="association-node-mini association-node-mini--three">相关概念</span><i></i><i></i><i></i></div>`
-  },
-  paper: {
-    kicker: "在路径上阅读",
-    title: "打开文献",
-    copy: "点击关联文献节点，阅读卡片会在当前路径中打开，告诉你它与正在阅读的内容如何相关。",
-    use: "关联文献 · 关系类型 · 推荐理由",
-    canvasNote: "点击论文节点，查看它与当前概念的关系和推荐理由。",
-    className: "association-paper-preview",
-    ariaLabel: "关联文献阅读卡片预览",
-    markup: `<div class="association-toolbar"><span>关联文献 / 1 of 3</span><button type="button">返回关联图</button></div><div class="association-reading-card"><p class="association-card-label">CITES TARGET</p><h4>Efficient and Effective Passage Search</h4><p>从当前概念继续，查看这篇文献如何承接方法脉络。</p><div><span>推荐理由</span><strong>方法关系 · 高相关</strong></div></div>`
-  },
-};
-
 const header = document.querySelector("[data-header]");
 const menuButton = document.querySelector("[data-menu-toggle]");
 const navigation = document.querySelector("[data-site-nav]");
@@ -151,6 +113,42 @@ navigation.querySelectorAll("a").forEach((link) => {
   });
 });
 
+// Use the rendered header and footer heights when allocating the desktop chapters.
+if ("ResizeObserver" in window) {
+  const footer = document.querySelector(".site-footer");
+  const chromeObserver = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const property = target === header ? "--header-height" : "--footer-height";
+      document.documentElement.style.setProperty(property, `${target.getBoundingClientRect().height}px`);
+    }
+  });
+  chromeObserver.observe(header, { box: "border-box" });
+  chromeObserver.observe(footer, { box: "border-box" });
+}
+
+const chapterMedia = matchMedia("screen and (min-width: 1024px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
+if ("IntersectionObserver" in window) {
+  const revealTargets = document.querySelectorAll("[data-chapter-reveal]");
+  const chapterObserver = new IntersectionObserver((entries, observer) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      target.classList.add("has-entered");
+      observer.unobserve(target);
+    }
+  }, { rootMargin: "0px 0px 72px 0px" });
+
+  function observeChapterMedia() {
+    chapterObserver.disconnect();
+    if (!chapterMedia.matches) return;
+    for (const target of revealTargets) {
+      if (!target.classList.contains("has-entered")) chapterObserver.observe(target);
+    }
+  }
+
+  observeChapterMedia();
+  chapterMedia.addEventListener("change", observeChapterMedia);
+}
+
 const workflowButtons = [...document.querySelectorAll('[role="tab"][data-step]')];
 const workflowTitle = document.querySelector("[data-workflow-title]");
 const workflowCopy = document.querySelector("[data-workflow-copy]");
@@ -160,7 +158,6 @@ const workflowPanel = document.querySelector("#workflow-panel");
 
 const workflowScenes = [...document.querySelectorAll("[data-workflow-scene]")];
 const workflowDetail = document.querySelector("[data-workflow-detail]");
-const workflowOriginal = document.querySelector("[data-workflow-original]");
 let workflowRequest = 0;
 
 // Cache requested screenshots while keeping the current picture visible during loading.
@@ -193,7 +190,11 @@ async function updateWorkflow(step) {
   const current = workflowScenes.find((scene) => scene.classList.contains("is-active"));
   if (current.dataset.step !== step) {
     const incoming = workflowScenes.find((scene) => scene !== current);
-    const image = incoming.querySelector("img");
+    let image = incoming.querySelector("img");
+    if (!image) {
+      image = new Image();
+      incoming.prepend(image);
+    }
     image.src = data.image;
     image.alt = data.alt;
     incoming.dataset.step = step;
@@ -213,7 +214,6 @@ async function updateWorkflow(step) {
   workflowTitle.textContent = data.title;
   workflowCopy.textContent = data.copy;
   workflowDetail.textContent = data.detail;
-  workflowOriginal.href = data.original;
   workflowMedia.dataset.focus = step;
   workflowPanel.setAttribute("aria-labelledby", `step-${step}`);
 }
@@ -270,89 +270,107 @@ resultButtons.forEach((button) => {
   });
 });
 
-const associationButtons = [...document.querySelectorAll("[data-association]")];
-const associationKicker = document.querySelector("[data-association-kicker]");
-const associationTitle = document.querySelector("[data-association-title]");
-const associationCopy = document.querySelector("[data-association-copy]");
-const associationUse = document.querySelector("[data-association-use]");
-const associationPreview = document.querySelector("[data-association-preview]");
-const associationPanel = document.querySelector("#association-panel");
-const associationCanvas = document.querySelector("[data-association-canvas]");
-const associationCanvasNote = document.querySelector("[data-association-canvas-note]");
+const releaseMedia = JSON.parse(document.querySelector("#release-media-config").textContent);
 
-function updateAssociation(state) {
-  const data = associationData[state];
-  associationButtons.forEach((button) => {
-    const active = button.dataset.association === state;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-selected", String(active));
-  });
-  associationKicker.textContent = data.kicker;
-  associationTitle.textContent = data.title;
-  associationCopy.textContent = data.copy;
-  associationUse.textContent = data.use;
-  associationCanvas?.classList.toggle("is-focus", state === "focus");
-  associationCanvas?.classList.toggle("is-paper", state === "paper");
-  associationCanvasNote.textContent = data.canvasNote;
-  associationPanel.setAttribute("data-association-state", state);
+document.querySelectorAll("[data-release]").forEach((platform) => {
+  const release = releaseMedia[platform.dataset.release];
+  if (!release?.url) return;
+
+  const link = platform.querySelector("[data-release-link]");
+  link.href = release.url;
+  link.removeAttribute("aria-disabled");
+  const status = platform.querySelector("[data-release-status]");
+  status.textContent = [
+    release.version, release.requirements, release.size
+  ].filter(Boolean).join(" · ");
+  status.hidden = !status.textContent;
+});
+
+const installHelpEntry = document.querySelector("[data-install-help-open]");
+const installHelpPicker = document.querySelector("[data-install-help-picker]");
+const installHelpGuides = new Map([...document.querySelectorAll("[data-install-help-guide]")]
+  .map((dialog) => [dialog.dataset.installHelpGuide, dialog]));
+
+function showInstallHelp(dialog) {
+  dialog.showModal();
+  dialog.scrollTop = 0;
+  dialog.querySelector("h2, [data-install-help-platform]").focus();
 }
 
-associationButtons.forEach((button) => {
-  button.addEventListener("click", () => updateAssociation(button.dataset.association));
-  button.addEventListener("keydown", (event) => {
-    if (!["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].includes(event.key)) return;
-    event.preventDefault();
-    const currentIndex = associationButtons.indexOf(button);
-    const direction = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
-    const nextIndex = (currentIndex + direction + associationButtons.length) % associationButtons.length;
-    associationButtons[nextIndex].focus();
-    updateAssociation(associationButtons[nextIndex].dataset.association);
+installHelpEntry.addEventListener("click", () => showInstallHelp(installHelpPicker));
+// The picker is transparent between its cards. For a guide, only clicks
+// outside the panel count as backdrop clicks, even when retargeted to it.
+for (const dialog of [installHelpPicker, ...installHelpGuides.values()]) {
+  const isOutside = (event) => {
+    if (dialog === installHelpPicker) return !event.target.closest("[data-install-help-platform]");
+    if (event.target !== dialog) return false;
+    const bounds = dialog.getBoundingClientRect();
+    return event.clientX < bounds.left || event.clientX >= bounds.right ||
+      event.clientY < bounds.top || event.clientY >= bounds.bottom;
+  };
+  let startedOutside = false;
+  dialog.addEventListener("pointerdown", (event) => { startedOutside = isOutside(event); });
+  dialog.addEventListener("pointercancel", () => { startedOutside = false; });
+  dialog.addEventListener("click", (event) => {
+    if (startedOutside && isOutside(event)) dialog.close();
+    startedOutside = false;
+  });
+}
+installHelpPicker.addEventListener("close", () => {
+  if (![...installHelpGuides.values()].some((dialog) => dialog.open)) installHelpEntry.focus();
+});
+installHelpPicker.querySelectorAll("[data-install-help-platform]").forEach((card) => {
+  const guide = installHelpGuides.get(card.dataset.installHelpPlatform);
+  card.addEventListener("click", () => {
+    installHelpPicker.close();
+    showInstallHelp(guide);
+  });
+  guide.addEventListener("close", () => {
+    if (!installHelpPicker.open) installHelpEntry.focus();
   });
 });
 
-const waitlistUrl = window.LITEASY_WAITLIST_URL || "/api/waitlist";
-const waitlistForm = document.querySelector("[data-waitlist-form]");
-const formStatus = document.querySelector("[data-form-status]");
-const submitButton = waitlistForm.querySelector('button[type="submit"]');
-const submitButtonLabel = submitButton.innerHTML;
+const film = releaseMedia.video;
+if (film?.url) {
+  const cover = document.querySelector("[data-film-cover]");
+  const player = document.querySelector("[data-film-player]");
+  const play = document.querySelector("[data-film-play]");
+  const status = document.querySelector("[data-film-status]");
+  const link = document.querySelector("[data-film-link]");
+  if (film.poster) cover.src = film.poster;
+  link.href = film.url;
+  link.hidden = false;
+  status.textContent = "";
+  play.hidden = false;
 
-document.querySelectorAll("[data-download-link]").forEach((link) => {
-  link.addEventListener("click", () => {
-    formStatus.textContent = "安装包面向已提交体验申请的用户开放。请先完成下方申请，提交后即可获取当前版本。";
-  });
-});
-
-waitlistForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!waitlistForm.reportValidity()) return;
-
-  submitButton.disabled = true;
-  submitButton.textContent = "正在提交申请...";
-  formStatus.textContent = "";
-
-  try {
-    const response = await fetch(waitlistUrl, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(Object.fromEntries(new FormData(waitlistForm)))
+  play.addEventListener("click", () => {
+    if (film.captions && !player.querySelector("track")) {
+      player.crossOrigin = "anonymous";
+      const track = document.createElement("track");
+      track.kind = "captions";
+      track.srclang = "zh";
+      track.label = "中文字幕";
+      track.src = film.captions;
+      track.default = true;
+      player.append(track);
+    }
+    player.hidden = false;
+    player.focus();
+    cover.hidden = true;
+    play.hidden = true;
+    status.textContent = "";
+    player.src = film.url;
+    player.play().catch(() => {
+      if (!player.error) status.textContent = "请在播放器中点击播放。";
     });
-    const result = await response.json().catch(() => ({}));
+  });
 
-    if (!response.ok || !result.ok) {
-      throw new Error(result.error || "申请提交失败，请稍后重试。");
-    }
-
-    if (!result.downloadUrl) {
-      formStatus.textContent = result.message || "体验申请已记录，安装包暂未开放下载。";
-      return;
-    }
-
-    formStatus.textContent = "体验申请已提交，安装包即将开始下载。";
-    window.location.assign(result.downloadUrl);
-  } catch (error) {
-    formStatus.textContent = error.message || "申请提交失败，请稍后重试。";
-  } finally {
-    submitButton.disabled = false;
-    submitButton.innerHTML = submitButtonLabel;
-  }
-});
+  player.addEventListener("error", () => {
+    player.hidden = true;
+    cover.hidden = false;
+    play.hidden = false;
+    play.setAttribute("aria-label", "重试播放");
+    status.textContent = "视频暂时无法播放。";
+    if (document.activeElement === player) play.focus();
+  });
+}

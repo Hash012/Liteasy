@@ -1,4 +1,5 @@
 import { parseVisualizationSecrets } from "./visualizationSecretStore.mjs";
+import { loadMarketingContactConfig } from "./marketingContact.mjs";
 import { loadMarketingWaitlistConfig } from "./marketingWaitlist.mjs";
 import { createProviderSecretCipher } from "./providerSecretCipher.mjs";
 
@@ -414,6 +415,7 @@ export function loadCloudConfig(env = process.env) {
         60_000
       )
     }),
+    marketingContact: loadMarketingContactConfig(env),
     marketingWaitlist: loadMarketingWaitlistConfig(env),
     s3: Object.freeze({
       bucket,

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 
 const root = new URL("../", import.meta.url);
@@ -28,26 +28,24 @@ test("keeps development language and the retired brand out of public copy", () =
   }
 });
 
-test("connects the forum, download gate, and real application flow", () => {
-  assert.ok((html.match(/href="#waitlist"/g) ?? []).length >= 2);
-  assert.match(html, /data-waitlist-form/);
-  assert.match(html, /href="https:\/\/community\.staging\.liteasyclaw\.com\/"/);
-  assert.match(html, /data-download-link>Download/);
-  assert.match(html, /提交体验申请并获取安装包/);
-  assert.match(script, /fetch\(waitlistUrl/);
-  assert.match(script, /安装包面向已提交体验申请的用户开放/);
-  assert.match(script, /window\.location\.assign\(result\.downloadUrl\)/);
-  assert.match(html, /styles\.css\?v=20261011-1/);
-  assert.match(html, /app\.js\?v=20261011-2/);
+test("provides a direct download area and a deferred video", () => {
+  assert.ok((html.match(/href="#download"/g) ?? []).length >= 2);
+  assert.doesNotMatch(html.split('<dialog class="contact-dialog"')[0], /<form\b/);
+  assert.match(html, /请点击此处下载 Windows 版/);
+  assert.match(html, /请点击此处下载 macOS 版/);
+  assert.ok(html.indexOf('id="product-video"') < html.indexOf('id="workflow"'));
+  assert.match(html, /PRODUCT WALKTHROUGH/);
+  assert.match(html, /一篇论文，<br \/>怎么读下去？/);
+  assert.match(html, /<video controls playsinline preload="none"/);
 });
 
 test("declares the preserved semantic page framework", () => {
-  for (const section of ["hero", "workflow", "evidence", "results", "associations", "intuecho", "waitlist"]) {
+  for (const section of ["hero", "video", "workflow", "evidence", "results", "intuecho", "download"]) {
     assert.match(html, new RegExp(`data-marketing-section="${section}"`));
   }
   assert.match(html, /role="tablist"[^>]*aria-label="薄读工作流"/);
   assert.match(html, /role="tablist"[^>]*aria-label="薄读多模态呈现"/);
-  assert.match(html, /aria-live="polite"/);
+  assert.match(html, /data-film-status role="status"/);
 });
 
 test("offers the approved five-step researcher workflow", () => {
@@ -57,6 +55,9 @@ test("offers the approved five-step researcher workflow", () => {
   for (const key of ["open", "core", "explore", "verify", "keep"]) {
     assert.match(script, new RegExp(`\\b${key}: \\{`));
   }
+  assert.match(html, /LITEASY \/ EVIDENCE-LED READING/);
+  assert.match(html, /在桌面阅读工作台打开研究文献/);
+  assert.doesNotMatch(html, /查看完整截图|data-workflow-original/);
 });
 
 test("offers Thin Reading's parallel multimodal understanding modes", () => {
@@ -72,15 +73,9 @@ test("offers Thin Reading's parallel multimodal understanding modes", () => {
   }
 });
 
-test("presents association recommendations as an interactive reading canvas", () => {
-  for (const label of ["标出概念", "聚焦关联", "打开文献"]) {
-    assert.match(`${html}\n${script}`, new RegExp(label));
-  }
-  for (const key of ["anchors", "focus", "paper"]) assert.match(script, new RegExp(`\\b${key}: \\{`));
-  assert.doesNotMatch(`${html}\n${script}`, /逐层返回/);
-  assert.match(html, /从一个概念，<br \/>走进一片研究/);
-  assert.match(html, /相关推荐/);
-  assert.match(html, /association-graph-product\.webp/);
+test("omits the retired association chapter and its interactive controls", () => {
+  assert.doesNotMatch(html, /id="associations"|data-association|FOLLOW THE THREAD/);
+  assert.doesNotMatch(script, /updateAssociation|associationData/);
 });
 
 test("ships an accessible Intuecho shared-reading visual", async () => {
@@ -107,9 +102,11 @@ test("declares an accessible mobile navigation toggle", () => {
 });
 
 test("gives every marketing SVG a title and description", async () => {
-  for (const file of ["map-visual.svg", "tree-visual.svg", "thin-reading-visual.svg", "intuecho-reading-visual.svg", "science-optics.svg"]) {
-    const svg = await readFile(new URL(`assets/${file}`, root), "utf8");
-    assert.match(svg, /<title\b[^>]*>[^<]+<\/title>/);
-    assert.match(svg, /<desc\b[^>]*>[^<]+<\/desc>/);
+  const assets = new URL("assets/", root);
+  const files = await readdir(assets, { recursive: true });
+  for (const file of files.filter((name) => name.endsWith(".svg"))) {
+    const svg = await readFile(new URL(file, assets), "utf8");
+    assert.match(svg, /<title\b[^>]*>[^<]+<\/title>/, file);
+    assert.match(svg, /<desc\b[^>]*>[^<]+<\/desc>/, file);
   }
 });

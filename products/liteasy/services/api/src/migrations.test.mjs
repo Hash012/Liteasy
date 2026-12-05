@@ -133,6 +133,7 @@ test("production migration set includes visualization and literature projections
     "034_visualization_dashboard.sql",
     "035_ai_diagnostics.sql",
     "036_provider_credentials.sql",
+    "037_marketing_contact_applications.sql",
     "038_default_inbox_notice.sql",
     "039_visualization_request_evidence.sql",
     "040_unified_model_usage.sql"

@@ -40,11 +40,18 @@
 {$MARKETING_HOST} {
 	import access_log
 	import static_security
-	handle /api/waitlist {
+	@marketing_forms path /api/waitlist /api/contact-applications
+	handle @marketing_forms {
 		reverse_proxy liteasy-api:8787 {
 			header_up X-Liteasy-Client-IP {remote_host}
 		}
 	}
+
+	handle /videos/liteasy-intro-v1.mp4 {
+		root * /srv/marketing-media
+		file_server
+	}
+
 	handle {
 		root * /srv/marketing
 		file_server

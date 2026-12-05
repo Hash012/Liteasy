@@ -29,6 +29,7 @@ import { handleVisualizationRequest } from "./visualizationRoutes.mjs";
 import { handleProviderAdministration } from "./providerAdminRoutes.mjs";
 import { handleDeviceControl } from "../../../packages/device-control/src/routes.mjs";
 import { DeviceControlError } from "../../../packages/device-control/src/service.mjs";
+import { MarketingContactError, startContactMailer } from "./marketingContact.mjs";
 import { MarketingWaitlistError } from "./marketingWaitlist.mjs";
 import { startDefaultNoticeDelivery } from "./defaultInboxNotice.mjs";
 import { handleInbox, InboxError, inboxMaximumJsonBytes } from "../../../packages/shared/inbox.mjs";
@@ -346,6 +347,35 @@ export function createCloudRequestHandler(runtime, config) {
     let diagnosticFailure;
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
+      if (url.pathname === "/api/contact-applications") {
+        response.setHeader("cache-control", "no-store");
+        if (request.method !== "POST") {
+          response.setHeader("allow", "POST");
+          return sendJson(response, 405, { ok: false, error: "请使用联系表单提交。" });
+        }
+        if (!runtime.marketingContact) return sendJson(response, 503, { ok: false, error: "联系表单暂未开放，请稍后再试。" });
+        try {
+          if (request.headers.origin !== config.marketingContact.origin) {
+            throw new MarketingContactError(403, "请从官方网站提交申请。");
+          }
+          if (request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
+            throw new MarketingContactError(415, "请使用联系表单提交。");
+          }
+          const result = await runtime.marketingContact.submit(await readJsonBody(request, 16 * 1024), {
+            origin: request.headers.origin,
+            clientIp: String(request.headers["x-liteasy-client-ip"] ?? request.socket.remoteAddress)
+          });
+          return sendJson(response, 200, result);
+        } catch (error) {
+          const known = error instanceof MarketingContactError || error instanceof LibraryRepositoryError;
+          if (!known) console.error("[marketing-contact] submission_failed", traceId);
+          if (known && error.status === 429) response.setHeader("retry-after", "600");
+          return sendJson(response, known ? error.status : 500, {
+            ok: false,
+            error: error instanceof MarketingContactError ? error.message : "申请提交失败，请检查填写内容或稍后重试。"
+          });
+        }
+      }
       if (url.pathname === "/api/waitlist") {
         if (request.method !== "POST") {
           response.setHeader("allow", "POST");
@@ -1322,11 +1352,13 @@ export async function startCloudServer(config = loadCloudConfig(), dependencies 
     await runtime.close();
     throw error;
   }
+  const stopContactMailer = startContactMailer(runtime.pool, config.marketingContact);
   const stopDefaultNotice = runtime.inboxRepository.defaultNotice
     ? startDefaultNoticeDelivery(runtime.inboxRepository.defaultNotice) : undefined;
   return {
     close: async () => {
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await stopContactMailer();
       await stopDefaultNotice?.();
       await runtime.close();
     },

@@ -39,6 +39,7 @@ services:
     volumes:
       - caddy-config:/config
       - caddy-data:/data
+      - /srv/liteasy/marketing-videos:/srv/marketing-media/videos:ro
     networks:
       edge:
       backend:
