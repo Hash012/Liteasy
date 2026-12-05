@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { createSeededSettingsStore } from "../app/features/settings/settingsStateHelpers";
@@ -12,7 +12,7 @@ describe("AssistantSidebar", () => {
       searchEntries={[{ id: "memory", title: "Memory research", format: "pdf", tags: ["精读"] }, { id: "translation", title: "Memory translation", format: "pdf", tags: ["翻译"] }]} />);
     // Preserve the focus wrapper installed by Fluent's Keyborg during render.
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "添加上下文" }));
+    fireEvent.click(screen.getByRole("button", { name: "添加上下文" }));
     await user.type(await screen.findByRole("textbox", { name: "搜索全部上下文资产" }), "/memory/i tag:精读 -tag:翻译 format:pdf");
     expect(await screen.findByRole("button", { name: "预览 Memory research" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "预览 Memory translation" })).not.toBeInTheDocument();
