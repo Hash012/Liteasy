@@ -212,7 +212,9 @@ async function verifyContact(page) {
       await dialog.getByRole("button", { name: "确认加入" }).click();
       await dialog.getByText("请稍后再试", { exact: true }).waitFor();
       await dialog.getByRole("button", { name: "确认加入" }).click();
-      await dialog.getByText("二维码待补充").waitFor();
+      await dialog.getByRole("img", { name: "内测群二维码" }).waitFor();
+      assert.equal(await dialog.getByRole("img", { name: "内测群二维码" }).getAttribute("src"), "assets/URCode.png");
+      await dialog.getByRole("link", { name: "2025203021@ruc.edu.cn" }).waitFor();
       assert.equal(requests[0].requestId, requests[1].requestId);
       assert.equal(requests[1].confirmed, true);
       assert.equal(requests[1].intent, undefined);
@@ -332,7 +334,15 @@ try {
   await page.screenshot({ path: `${screenshotDir}/liteasy-marketing-desktop.png`, fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const desktopAgent = navigator.userAgent;
+    Object.defineProperty(navigator, "userAgent", { get: () => window.innerWidth <= 720
+      ? "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile"
+      : desktopAgent });
+  });
   await page.reload({ waitUntil: "networkidle" });
+  assert.equal(await page.getByText("请在电脑浏览器打开网页进行下载").isVisible(), true);
+  assert.equal(await page.locator("[data-release-link]").first().isVisible(), false);
   await page.locator("[data-menu-toggle]").click();
   await page.getByRole("link", { name: "下载 Liteasy", exact: true }).first().click();
   assert.equal(await page.locator("[data-menu-toggle]").getAttribute("aria-expanded"), "false");
@@ -348,7 +358,7 @@ try {
   assert.match(await mobileForum.evaluate(async (image) => {
     await image.decode();
     return image.currentSrc;
-  }), /\/assets\/intuecho-reading-visual\.svg$/);
+  }), /\/assets\/intuecho\.png$/);
   await page.screenshot({ path: `${screenshotDir}/liteasy-marketing-mobile.png`, fullPage: true });
 
   await page.emulateMedia({ reducedMotion: "reduce" });

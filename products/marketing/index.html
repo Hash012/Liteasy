@@ -15,7 +15,7 @@
     <meta property="og:type" content="website" />
     <title>Liteasy | 先读懂最想知道的，再像研究者一样深入探索</title>
     <link rel="preload" href="assets/new/desktop.webp" as="image" type="image/webp" />
-    <link rel="stylesheet" href="styles.css?v=chapter-summary-5" />
+    <link rel="stylesheet" href="styles.css?v=marketing-update-1" />
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳到正文</a>
@@ -216,10 +216,7 @@
       <section id="intuecho" class="section frontier-section" data-marketing-section="intuecho" aria-labelledby="intuecho-title">
         <div class="content-shell frontier-layout">
           <div class="frontier-visual" data-chapter-reveal>
-            <picture>
-              <source media="screen and (min-width: 1024px) and (hover: hover) and (pointer: fine)" srcset="assets/intuecho.png" width="3113" height="1817" />
-              <img class="frontier-image" src="assets/intuecho-reading-visual.svg" alt="Intuecho 共同阅读：查看共享批注和它关联的论文" loading="lazy" decoding="async" />
-            </picture>
+            <img class="frontier-image" src="assets/intuecho.png" width="3113" height="1817" alt="Intuecho 论坛界面截图" loading="lazy" decoding="async" />
           </div>
           <div class="frontier-copy">
             <div>
@@ -248,7 +245,8 @@
           <div class="release-intro">
             <h2 id="download-title">下载 Liteasy</h2>
           </div>
-          <div class="release-platforms">
+          <p class="release-device-message" data-release-device-message>请在电脑浏览器打开网页进行下载</p>
+          <div class="release-platforms" data-desktop-download hidden>
             <article class="release-platform" data-release="windows">
               <h3>Windows</h3>
               <p>x64 · Intel / AMD 64 位</p>
@@ -262,7 +260,7 @@
               <a class="release-download" data-release-link role="link" aria-disabled="true" aria-label="请点击此处下载 macOS 版">请点击此处下载</a>
             </article>
           </div>
-          <button class="install-help-trigger" type="button" data-install-help-open aria-haspopup="dialog">下载/安装中遇到问题？<span>查看解决方案</span></button>
+          <button class="install-help-trigger" type="button" data-install-help-open data-desktop-download hidden aria-haspopup="dialog">下载/安装中遇到问题？<span>查看解决方案</span></button>
         </div>
       </section>
     </main>
@@ -371,8 +369,8 @@
         <p data-contact-feedback-thanks hidden>感谢您的反馈，我们会及时处理并努力改进！</p>
         <div data-contact-welcome hidden>
           <p>欢迎加入内测计划，请扫描下方二维码进群</p>
-          <div class="contact-qr" data-contact-qr>二维码待补充</div>
-          <p>管理员联系方式：</p>
+          <div class="contact-qr"><img src="assets/URCode.png" alt="内测群二维码" /></div>
+          <p>管理员邮箱：<a href="mailto:2025203021@ruc.edu.cn">2025203021@ruc.edu.cn</a></p>
         </div>
       </div>
     </dialog>
@@ -392,7 +390,7 @@
         "video": {"url": "/videos/liteasy-intro-v1.mp4"}
       }
     </script>
-    <script src="app.js?v=install-help-4"></script>
-    <script src="contact.js?v=4" defer></script>
+    <script src="app.js?v=marketing-update-1"></script>
+    <script src="contact.js?v=marketing-update-1" defer></script>
   </body>
 </html>

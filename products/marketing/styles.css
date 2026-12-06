@@ -242,7 +242,7 @@ h2 { margin-bottom: 0; font-family: var(--serif); font-size: clamp(34px, 4vw, 57
   .workflow-scene.is-active { transform: scale(1.03); }
   .workflow-spotlight { box-shadow: 0 0 0 1200px rgba(24,32,29,.12); }
   .visual-explanation { grid-template-columns: 1fr; }.visual-bars { height: 120px; }.document-preview { width: 88%; min-height: 290px; padding: 26px; }
-.frontier-visual { min-height: 340px; }.frontier-image { height: 340px; }.frontier-root { left: 32%; width: 122px; height: 122px; font-size: 18px; }.branch-one { left: 6%; }.branch-two { right: 6%; }.branch-three { right: 6%; }
+.frontier-visual { min-height: 0; }.frontier-image { height: auto; }.frontier-root { left: 32%; width: 122px; height: 122px; font-size: 18px; }.branch-one { left: 6%; }.branch-two { right: 6%; }.branch-three { right: 6%; }
   .footer-layout { grid-template-columns: 1fr; gap: 14px; }
 }
 
@@ -289,6 +289,8 @@ h2 { margin-bottom: 0; font-family: var(--serif); font-size: clamp(34px, 4vw, 57
 .film-link { color: var(--moss-dark); justify-self: start; }
 .release-section { background: var(--moss-light); }
 .release-layout { display: grid; gap: 28px; }
+.release-device-message { margin: 0; }
+.release-layout [hidden] { display: none; }
 .release-platforms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-block: 1px solid #a8b9ae; }
 .release-platform { padding: 24px clamp(16px, 3vw, 36px); }
 .release-platform + .release-platform { border-inline-start: 1px solid #a8b9ae; }
@@ -677,6 +679,7 @@ h2 { margin-bottom: 0; font-family: var(--serif); font-size: clamp(34px, 4vw, 57
 .contact-wide { grid-column: 1 / -1; }
 .contact-note { margin: 0; font-size: .875rem; }
 .contact-error { color: #9c3121; }
+.contact-confirm { margin-top: 2.5rem; }
 .contact-confirm .button:not(.button-primary) { border-color: var(--line); background: transparent; color: inherit; }
 .contact-result a { text-decoration: underline; }
 .contact-qr { display: grid; place-items: center; width: min(13rem, 100%); aspect-ratio: 1; margin-inline: auto; border: 1px dashed var(--muted); background: var(--paper-strong); }

@@ -105,8 +105,6 @@
     form.reset();
     fields.forEach((field) => setFieldError(field));
     updateContact();
-    delete find("[data-contact-qr]").dataset.url;
-    find("[data-contact-qr]").textContent = "二维码待补充";
     find("[data-contact-org]").textContent = kind === "business" ? "学校/企事业单位" : "学校/企业";
     const feedback = kind === "feedback";
     for (const label of dialog.querySelectorAll("[data-contact-identity]")) {
@@ -183,17 +181,6 @@
       find("[data-contact-thanks]").hidden = kind === "beta" || kind === "feedback";
       find("[data-contact-feedback-thanks]").hidden = kind !== "feedback";
       find("[data-contact-welcome]").hidden = kind !== "beta";
-      if (kind === "beta" && payload.qrUrl) {
-        const img = new Image();
-        img.alt = "内测群二维码";
-        img.onload = () => {
-          if (dialog.open && !result.hidden && kind === "beta" && find("[data-contact-qr]").dataset.url === payload.qrUrl) {
-            find("[data-contact-qr]").replaceChildren(img);
-          }
-        };
-        find("[data-contact-qr]").dataset.url = payload.qrUrl;
-        img.src = payload.qrUrl;
-      }
       result.hidden = false;
       result.focus();
       form.reset();

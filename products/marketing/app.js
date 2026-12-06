@@ -271,6 +271,15 @@ resultButtons.forEach((button) => {
 });
 
 const releaseMedia = JSON.parse(document.querySelector("#release-media-config").textContent);
+const deviceAgent = navigator.userAgent;
+const isDesktopDevice = /Windows NT|Macintosh|X11|CrOS/i.test(deviceAgent) &&
+  !/Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(deviceAgent) &&
+  !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+if (isDesktopDevice) {
+  document.querySelector("[data-release-device-message]").hidden = true;
+  document.querySelectorAll("[data-desktop-download]").forEach((element) => { element.hidden = false; });
+}
 
 document.querySelectorAll("[data-release]").forEach((platform) => {
   const release = releaseMedia[platform.dataset.release];
