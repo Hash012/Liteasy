@@ -120,6 +120,7 @@ curl -fsS https://community.staging.liteasyclaw.com/readyz
 ## 5. Keycloak 与管理端
 
 - 已有的 `liteasy` realm 不会被容器启动时的 `--import-realm` 覆盖。默认通知依赖 `REGISTER` 和 `VERIFY_EMAIL` 用户事件，模板保留 7 天。`liteasy-keycloak-admin` 服务账号需要 `realm-management` 下的 `view-events` 和 `view-realm`。此前事件读取出现过 403。确认实际 realm 设置与事件读取后，用测试账号验证邮件验证、通知预览、发布、首次补发和重复投递控制。 [realm 模板](keycloak/liteasy-staging-realm.json)
+- 验证邮件使用仓库自定义主题 `liteasy-zh`，中文主题和 realm 设置位于 `keycloak/themes/liteasy-zh/` 与 realm JSON。Compose 将主题只读挂载进 Keycloak 容器。发布时先将这些文件同步到 ECS 的 `/opt/liteasy/deploy/`，再执行 `dc up -d --force-recreate keycloak`。现有 realm 不会被 realm 导入覆盖，因此还需在 Keycloak 管理控制台选择 `liteasy` realm，进入 `Realm settings → Themes`，将 `Email theme` 设为 `liteasy-zh` 并保存。使用测试账号触发验证邮件，确认中文标题、纯文本和 HTML 正文、注册链接及有效期均正确。主题只覆盖邮箱验证邮件的标题和正文，其他邮件仍继承 Keycloak 主题。 [主题属性](keycloak/themes/liteasy-zh/email/messages/messages_en.properties)
 - MFA 新鲜度由 Liteasy 和 Intuecho API 判断，OIDC 令牌有效期与 SSO 空闲超时由 Keycloak 管理。仓库的 `liteasy-admin-public` 客户端令牌和 realm SSO 空闲超时仍为 1800 秒，管理前端关闭自动续期。候选 API 把 MFA 窗口改为 3600 秒。交付完整的一小时窗口时，在现有 realm 的 `Clients → liteasy-admin-public → Advanced → Access Token Lifespan` 同步该客户端的设置。重新认证后核对实际令牌和 SSO 会话表现，分别验证持续操作和空闲 30 分钟后的管理写入，以及超过一小时后的重新认证。 [管理端 OIDC 客户端](../../products/liteasy/apps/admin/src/auth.ts)
 - 当前环境已有产品平台管理员时从管理端治理。首次引导使用 `npm run bootstrap:admin`，目标是已经在 IdP 建立的 subject。验证管理写入使用 `liteasy-admin` audience、所需平台角色和新鲜 MFA。 [API 管理员引导](../../products/liteasy/services/api/README.md)
 

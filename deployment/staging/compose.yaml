@@ -81,6 +81,7 @@ services:
     volumes:
       - ${RDS_CA_CERT_FILE:?set RDS_CA_CERT_FILE}:/run/certs/aliyun-rds-ca.pem:ro
       - ./keycloak/liteasy-staging-realm.json:/opt/keycloak/data/import/liteasy-realm.json:ro
+      - ./keycloak/themes/liteasy-zh:/opt/keycloak/themes/liteasy-zh:ro
     networks:
       - backend
       - egress

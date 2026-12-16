@@ -47,6 +47,7 @@ test("the staging realm has four PKCE clients and separated service identities",
     client.directAccessGrantsEnabled === false
   ), true);
   assert.equal(realm.accessTokenLifespan, 300);
+  assert.equal(realm.emailTheme, "liteasy-zh");
   assert.deepEqual(realm.clients
     .filter((client) => client.attributes?.["access.token.lifespan"] !== undefined)
     .map((client) => [client.clientId, client.attributes["access.token.lifespan"]]), [["liteasy-admin-public", "1800"]]);
@@ -57,6 +58,18 @@ test("the staging realm has four PKCE clients and separated service identities",
   const configured = environment("keycloak");
   const referencedVariables = [...source.matchAll(/\$\{([A-Z0-9_]+)\}/g)].map((match) => match[1]);
   assert.equal(referencedVariables.every((name) => configured[name]), true);
+});
+
+test("the staging Chinese email theme overrides verification subject and both message bodies", () => {
+  const themeDirectory = new URL("keycloak/themes/liteasy-zh/email/", directory);
+  const properties = fs.readFileSync(new URL("messages/messages_en.properties", themeDirectory), "utf8");
+  assert.match(fs.readFileSync(new URL("theme.properties", themeDirectory), "utf8"), /^parent=keycloak$/m);
+  assert.match(properties, /^emailVerificationSubject=.*验证.*$/m);
+  assert.match(properties, /^emailVerificationBody=.*\{0\}.*\{3\}.*$/m);
+  assert.match(properties, /^emailVerificationBodyHtml=.*href=\\?"\{0\}\\?".*\{3\}.*$/m);
+  assert.doesNotMatch(properties, /Verify email|Someone has created|This link will expire/);
+  const compose = fs.readFileSync(new URL("compose.yaml", directory), "utf8");
+  assert.match(compose, /\.\/keycloak\/themes\/liteasy-zh:\/opt\/keycloak\/themes\/liteasy-zh:ro/);
 });
 
 test("the gateway restricts Keycloak administration to explicit operator CIDRs", () => {

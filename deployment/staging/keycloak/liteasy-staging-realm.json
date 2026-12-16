@@ -5,6 +5,7 @@
   "eventsEnabled": true,
   "eventsExpiration": 604800,
   "enabledEventTypes": ["REGISTER", "VERIFY_EMAIL"],
+  "emailTheme": "liteasy-zh",
   "registrationAllowed": true,
   "registrationEmailAsUsername": true,
   "loginWithEmailAllowed": true,
