@@ -4,10 +4,11 @@ import { localRecommendationScope } from "./recommendationEvidence";
 import { updateRecommendationRow } from "./recommendationCoordinator";
 import type { RecommendationItem } from "./recommendation.types";
 type Impression = { id: string; candidateId: string; snapshotId: string; at: number; topics: string[]; position: number; visibleFraction: number; visibleMilliseconds: number };
-export function useRecommendationExposure(root: RefObject<HTMLDivElement | null>, items: RecommendationItem[]) {
+export function useRecommendationExposure(root: RefObject<HTMLDivElement | null>, items: RecommendationItem[], enabled = true) {
   const scope = localRecommendationScope(), exposure = useRef<Record<string, number>>({}), topicExposure = useRef<Record<string, number>>({});
   const key = "recommendation/v2/impressions";
   useEffect(() => {
+    if (!enabled) return;
     exposure.current = {}; topicExposure.current = {};
     const storage = createObjectStorage(scope, localRecommendationScope);
     void storage.get(key).then(row => {
@@ -16,8 +17,9 @@ export function useRecommendationExposure(root: RefObject<HTMLDivElement | null>
         for (const topic of event.topics) topicExposure.current[topic] = (topicExposure.current[topic] ?? 0) + 1;
       }
     }).catch(() => {});
-  }, [scope]);
+  }, [scope, enabled]);
   useEffect(() => {
+    if (!enabled) return;
     if (!root.current || typeof IntersectionObserver === "undefined") return;
     const timers = new Map<Element, ReturnType<typeof setTimeout>>();
     const observer = new IntersectionObserver(entries => {
@@ -42,6 +44,6 @@ export function useRecommendationExposure(root: RefObject<HTMLDivElement | null>
     const hidden = () => { if (document.visibilityState !== "visible") { timers.forEach(clearTimeout); timers.clear(); } };
     document.addEventListener("visibilitychange", hidden);
     return () => { observer.disconnect(); timers.forEach(clearTimeout); document.removeEventListener("visibilitychange", hidden); };
-  }, [scope, items.map(item => `${item.feedSnapshotId}:${item.id}`).join("|")]);
+  }, [scope, enabled, items.map(item => `${item.feedSnapshotId}:${item.id}`).join("|")]);
   return { exposure, topicExposure };
 }

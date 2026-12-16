@@ -1,5 +1,5 @@
 /** Pure recommendation algorithms. No network, storage, app or dev-server dependency. */
-export const rankingVersion = "personalized-hybrid-v1";
+export const rankingVersion = "personalized-hybrid-v2";
 const stop = new Set("a an and are as at be been by can did do does for from has have how in into is it its not of on or our that the their these this those to use used using was we were what which will with without study based approach analysis research paper present propose proposed results show shows new method methods system systems general other such through across than also more most however demonstrate performance effective efficient different problem work works large novel high first one two three against existing describes compares suggest suggests directions future emphasis role useful reliable practical limitations approaches techniques empirical 的 了 和 与 在 是 对 一种 一个 如何 通过 研究 方法 本文 我们 这个".split(" "));
 const aliases = new Map([["llm", "language model"], ["llms", "language model"], ["rag", "retrieval augmented generation"], ["gnn", "graph neural network"], ["gnns", "graph neural network"], ["大语言模型", "language model"], ["知识图谱", "knowledge graph"], ["数据库", "database"], ["事务", "transaction"], ["并发", "concurrency"], ["记忆", "memory"], ["情景", "episodic"], ["推理", "reasoning"], ["检索", "retrieval"], ["向量", "vector"], ["神经网络", "neural"], ["图像", "image"], ["优化", "optimization"]]);
 const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
@@ -44,13 +44,16 @@ export function rrf(routes, k = 10) {
   return result;
 }
 const candidateText = (item) => [item.title, item.abstract, ...(item.subjects || []), ...(item.keywords || [])].filter(Boolean).join(" ");
-const viewWeights = { document: .55, annotation: .30, profile: .15 };
+const viewWeights = { document: .50, annotation: .28, profile: .12, citation: .10 };
+function stableSourceId(view) {
+  return view.sourceId || (view.kind === "document" && view.id.startsWith("paper:") ? view.id.slice("paper:".length) : undefined);
+}
 export function hybridRank(candidates, views, options = {}) {
   const pool = candidates.slice(0, 200), texts = pool.map(candidateText), scorer = corpusScorer(texts), docTerms = scorer.rows.map((row) => new Set(row.counts.keys()));
   const activeViews = views.filter((view) => terms(view.text).length);
   const counts = Object.fromEntries(Object.keys(viewWeights).map((kind) => [kind, activeViews.filter((view) => view.kind === kind).reduce((sum, view) => sum + (view.importance ?? 1), 0)]));
   const routes = [], evidence = new Map(pool.map((item) => [item.id, []]));
-  const eligible = new Set();
+  const eligible = new Set(), citationRows = [];
   for (const view of activeViews) {
     const lexical = scorer.score(view.text), q = [...new Set(terms(view.text))];
     const semantic = pool.map((item) => options.semanticScores?.[view.id]?.[item.id] ?? cosine(view.vector, item.vector));
@@ -62,18 +65,52 @@ export function hybridRank(candidates, views, options = {}) {
       participation[index] = sufficient;
       if (view.kind !== "profile" && sufficient) eligible.add(item.id);
       if (sufficient) evidence.get(item.id).push({ viewId: view.id, kind: view.kind, title: view.title, path: view.path, anchorRef: view.anchorRef,
-        matched: matched.slice(0, 6), lexical: lexical[index], semantic: semantic[index] });
+        sourceId: stableSourceId(view), matched: matched.slice(0, 6), lexical: lexical[index], semantic: semantic[index] });
     });
     const hasSemantic = semantic.some((value) => value > 0);
     routes.push({ id: `${view.id}:lexical`, weight: weight * (hasSemantic ? .65 : 1), scores: pool.map((item, i) => ({ id: item.id, score: participation[i] ? lexical[i] : 0 })) });
     if (hasSemantic) routes.push({ id: `${view.id}:semantic`, weight: weight * .35, scores: pool.map((item, i) => ({ id: item.id, score: participation[i] ? Math.max(0, semantic[i]) : 0 })) });
   }
-  if (!activeViews.some((view) => view.kind !== "profile")) pool.forEach((item) => eligible.add(item.id));
+  const documentViews = new Map(activeViews.filter(view => view.kind === "document").flatMap((view) => {
+    const id = stableSourceId(view);
+    return id ? [[id, view]] : [];
+  }));
+  for (const item of pool) {
+    const references = item.relatedDocumentEvidence || (item.relatedDocumentIds || []).map((sourceId) => ({ sourceId, title: item.relatedDocumentTitle || "", relation: item.relation }));
+    const linkedViews = references.flatMap((reference) => {
+      if (!["cites_target", "cited_by_target"].includes(reference.relation) || !documentViews.has(reference.sourceId)) return [];
+      const view = documentViews.get(reference.sourceId);
+      return view ? [{ reference, view }] : [];
+    });
+    if (!linkedViews.length) continue;
+    eligible.add(item.id);
+    for (const { reference, view } of linkedViews) evidence.get(item.id).push({ viewId: `citation:${reference.sourceId}`, kind: "citation", title: view.title,
+      sourceId: reference.sourceId, matched: [reference.relation], lexical: 0, semantic: 0 });
+    citationRows.push(item);
+  }
+  if (citationRows.length) {
+    const ordered = [...citationRows].sort((a, b) => (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0) || (b.citationCount ?? 0) - (a.citationCount ?? 0));
+    const citationScores = new Map(ordered.map((item, index) => [item.id, item.relevanceScore ?? Math.max(.1, .5 - index * .01)]));
+    routes.push({ id: "citation:verified-relation", weight: viewWeights.citation, scores: pool.map(item => ({ id: item.id, score: citationScores.get(item.id) ?? 0 })) });
+  }
+  const multiSeedBoosts = new Map(), multiSeedSupports = new Map();
+  for (const [id, values] of evidence) {
+    const relatedSeeds = new Set(values.filter(value => value.kind !== "profile" && value.sourceId).map(value => value.sourceId));
+    multiSeedSupports.set(id, relatedSeeds.size);
+    if (relatedSeeds.size < 2) continue;
+    const item = pool.find(candidate => candidate.id === id);
+    if (item) {
+      const boost = Math.min(.08, (relatedSeeds.size - 1) * .025);
+      multiSeedBoosts.set(item.id, boost);
+      eligible.add(item.id);
+    }
+  }
+  if (!activeViews.some((view) => view.kind !== "profile") && !citationRows.length) pool.forEach((item) => eligible.add(item.id));
   const fusion = rrf(routes), contributions = new Map(pool.map((item) => [item.id, []]));
   const activeRoutes = routes.filter((route) => route.scores.some((row) => row.score > 0));
   const totalWeight = activeRoutes.reduce((sum, route) => sum + route.weight, 0) || 1;
   for (const route of activeRoutes) route.scores.filter((row) => row.score > 0).sort((a,b) => b.score - a.score || a.id.localeCompare(b.id)).forEach((row,index) => {
-    contributions.get(row.id).push({ id: route.id.endsWith(":semantic") ? "semantic" : route.id.startsWith("profile:") ? "personalization" : "lexical_bm25",
+    contributions.get(row.id).push({ id: route.id.startsWith("citation:") ? "citation" : route.id.endsWith(":semantic") ? "semantic" : route.id.startsWith("profile:") ? "personalization" : "lexical_bm25",
       rank: index + 1, score: row.score, weight: route.weight / totalWeight, contribution: rrfContribution(route.weight / totalWeight * 11,index + 1,10) });
   });
   const now = options.year || new Date().getUTCFullYear();
@@ -81,7 +118,9 @@ export function hybridRank(candidates, views, options = {}) {
     const age = Number.isFinite(item.publishedYear) && item.publishedYear <= now ? Math.max(0, now - item.publishedYear) : 5;
     const citations = Math.min(1, Math.log1p(Math.max(0, item.citationCount || 0)) / Math.log(1001));
     const preference = options.style === "frontier" ? .06 * Math.exp(-age / 2) : options.style === "classic" ? .06 * citations * Math.min(1, age / 10) : 0;
-    return { ...item, hybrid: { version: rankingVersion, score: (fusion.get(item.id) || 0) + preference + (item.saved ? .015 : 0), preference, evidence: evidence.get(item.id), routes: contributions.get(item.id), diversityPenalty: 0 } };
+    const multiSeedBoost = Math.min(.08, multiSeedBoosts.get(item.id) || 0);
+    const score = (fusion.get(item.id) || 0) + preference + multiSeedBoost + (item.saved ? .015 : 0);
+    return { ...item, hybrid: { version: rankingVersion, score, preference, multiSeedBoost, multiSeedSupport: multiSeedSupports.get(item.id) || 0, evidence: evidence.get(item.id), routes: contributions.get(item.id), diversityPenalty: 0 } };
   });
   return diversify(remaining, options);
 }

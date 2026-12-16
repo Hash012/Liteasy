@@ -6,7 +6,7 @@ test("researchers can choose and persist their paper discovery style", async ({ 
   page.on("pageerror", (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
-  const settingsButton = page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置", exact: true });
+  const settingsButton = page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true });
   await settingsButton.click();
   const style = page.getByRole("combobox", { name: "推荐风格", exact: true });
   await expect(style).toHaveValue("balanced");

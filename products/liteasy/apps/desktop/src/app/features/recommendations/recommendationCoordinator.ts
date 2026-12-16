@@ -76,7 +76,7 @@ export class RecommendationFeedCoordinator {
   async clear() { this.controller?.abort(); return this.edit(value => ({ ...empty(), epoch: value.epoch + 1, hidden: value.hidden, saved: value.saved, feedback: value.feedback, automaticRuns: value.automaticRuns.length ? value.automaticRuns : [this.now()] })); }
   async invalidateEvidence() {
     this.controller?.abort();
-    return this.edit(value => ({ ...value, epoch: value.epoch + 1, lease: undefined, pending: undefined,
+    return this.edit(value => ({ ...value, epoch: value.epoch + 1, lease: undefined, pending: undefined, previous: undefined,
       current: value.current ? { ...value.current, id: crypto.randomUUID(), sourceRevision: this.options.sourceRevision?.(), items: value.current.items.filter(item => !item.resourcePath && !item.contextEvidence?.length && !item.researchReason) } : undefined }));
   }
   cancel() { this.controller?.abort(); }

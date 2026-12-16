@@ -162,9 +162,10 @@ test("an empty pool keeps AI discovery available and secondary feed actions insi
   const curate = vi.fn().mockResolvedValue(undefined), apply = vi.fn().mockResolvedValue(undefined);
   render(<RecommendationList items={[]} pendingIds={[]} canSave onSave={vi.fn()} onDismiss={vi.fn()} onCurate={curate} onApplyPreferences={apply} />);
   const user = userEvent.setup();
-  expect(screen.getByRole("button", { name: "AI 精选" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "更多推荐", exact: true }));
+  expect(screen.getByRole("menuitem", { name: "AI 精选" })).toBeEnabled();
   expect(screen.queryByRole("menuitem", { name: "应用反馈" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "AI 精选" }));
+  await user.click(screen.getByRole("menuitem", { name: "AI 精选" }));
   expect(curate).toHaveBeenCalledWith();
   await user.click(screen.getByRole("button", { name: "更多推荐操作" }));
   await user.click(screen.getByRole("menuitem", { name: "应用反馈" }));

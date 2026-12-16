@@ -12,6 +12,9 @@ export type RecommendationContentEvidence = {
 };
 
 export type RecommendationItem = {
+  discoveryScore?: number;
+  multiSeedSupport?: number;
+  rankingVersion?: string;
   feedSnapshotId?: string;
   facetId?: string;
   feedbackState?: import("./recommendationFeedbackProjection").FeedbackProjection[];
@@ -74,6 +77,8 @@ export type RecommendationItem = {
   publishedYear?: number;
   relatedDocumentTitle: string;
   relatedDocumentTitles?: string[];
+  relatedDocumentIds?: string[];
+  relatedDocumentEvidence?: Array<{ sourceId: string; title: string; relation: NonNullable<RecommendationItem["relation"]> }>;
   relation?: "cited_by_target" | "cites_target" | "related" | "topic_search";
   relevanceBand: "high" | "medium" | "low";
   relevanceScore: number;
@@ -90,7 +95,7 @@ export type RecommendationItem = {
     k: number;
     routes: Array<{
       contribution: number;
-      id: "lexical_bm25" | "personalization" | "provider" | "semantic";
+      id: "citation" | "lexical_bm25" | "personalization" | "provider" | "semantic";
       rank: number;
       score: number;
       weight: number;
@@ -105,6 +110,7 @@ export type RecommendationItem = {
     finalScore: number;
     fusionScore?: number;
     lexicalRelevance?: number;
+    multiSeedBoost?: number;
     preference: number;
     preRerankerScore?: number;
     preFusionRelevance?: number;

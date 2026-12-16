@@ -1,10 +1,14 @@
 import { importDownloadedPdf, releaseDownloadedPdf } from "../features/paper-services/paperFullTextTransport";
 import { useEffect, useRef, useState } from "react";
 import { createLocalLibraryClient } from "../features/library/localLibraryClient";
-import { createLocalLibraryFolder, persistPdfByteStream } from "../features/library/libraryFileSystemClient";
+import { createLocalLibraryFolder, ensureLocalLibraryRelativeFolder, persistPdfByteStream } from "../features/library/libraryFileSystemClient";
 import { sanitizeExternalPdfFileName } from "../features/library/externalPdfDownload";
 import { displayPath } from "../features/resource-filesystem/displayPath";
-import { libraryFolderKey } from "../features/library/libraryFolderMembership";
+import { isPersonalCloudCollectionEnabled, localCollectionFolderName } from "../features/library/personalCollection";
+import { createCloudLibraryStorageClient } from "../features/library/cloudLibraryStorageClient";
+import type { LibraryResourceTransferTarget, LibraryResourceTransferSource } from "../features/library/libraryResourceTransfer.types";
+import { getAccountSessionGeneration } from "../features/account/accountSessionStorage";
+import { libraryFolderKey, normalizedLibraryPath } from "../features/library/libraryFolderMembership";
 import { downloadRecommendationPdf } from "../features/recommendations/recommendationPdfClient";
 import type { RecommendationDownloadOptions, RecommendationItem } from "../features/recommendations/recommendation.types";
 import type { PaperServiceConfig } from "../features/paper-services/paperServiceTransport";
@@ -16,6 +20,12 @@ import { loadRecommendationMetadata } from "../features/recommendations/recommen
 export function useRecommendationLibraryController(input: {
   endpoint: string;
   scopeKey: string;
+  collection?: {
+    root?: string;
+    userId?: string;
+    local: boolean;
+    transfer: (source: LibraryResourceTransferSource, target: LibraryResourceTransferTarget) => Promise<void>;
+  };
   transport?: ModelTransport;
   service?: PaperServiceConfig;
   metadataClient?: LiteratureAuthorityClient;
@@ -121,7 +131,44 @@ export function useRecommendationLibraryController(input: {
     pending.current.set(key, task);
     return task;
   }
-  return { selected: selection?.scopeKey === input.scopeKey ? selection.item : undefined,
+  const saving = useRef(new Set<string>());
+  const [savingIds, setSavingIds] = useState<string[]>([]);
+  const [saveError, setSaveError] = useState("");
+  const cloudEnabled = isPersonalCloudCollectionEnabled();
+  const cloudTarget = cloudEnabled && !input.collection?.local;
+  const canSave = Boolean(cloudTarget ? input.collection?.userId : input.collection?.root);
+  async function save(item: RecommendationItem) {
+    const collection = input.collection;
+    if (!collection || !canSave || item.resourcePath || saving.current.has(item.id)) return;
+    const generation = getAccountSessionGeneration();
+    const active = () => currentScope.current === input.scopeKey && generation === getAccountSessionGeneration();
+    saving.current.add(item.id);
+    setSavingIds([...saving.current]);
+    setSaveError("");
+    try {
+      let target: LibraryResourceTransferTarget;
+      if (cloudTarget) {
+        const scope = { scopeId: collection.userId!, scopeType: "user" as const };
+        const { tree } = await createCloudLibraryStorageClient({ endpoint: input.endpoint }).getTree(scope);
+        target = { area: "collection", scope, expectedRevision: tree.revision };
+      } else {
+        const root = collection.root!;
+        const path = cloudEnabled ? root : await ensureLocalLibraryRelativeFolder(localCollectionFolderName);
+        if (!cloudEnabled && libraryFolderKey(path) !== libraryFolderKey(`${normalizedLibraryPath(root)}/${localCollectionFolderName}`)) {
+          throw new Error("本地文献库已切换，请重新操作。");
+        }
+        target = { area: "local", localFolderPath: path };
+      }
+      if (active()) await collection.transfer({ area: "recommendation", recommendation: item }, target);
+    } catch (error) {
+      if (active()) setSaveError(error instanceof Error ? error.message : "保存收藏失败。");
+    } finally {
+      saving.current.delete(item.id);
+      setSavingIds([...saving.current]);
+    }
+  }
+  useEffect(() => { setSaveError(""); }, [input.scopeKey]);
+  return { save, canSave, savingIds, saveError, selected: selection?.scopeKey === input.scopeKey ? selection.item : undefined,
     preview: preview?.scopeKey === input.scopeKey ? preview : undefined, open,
     select: (item: RecommendationItem) => setSelection({ scopeKey: input.scopeKey, item }),
     clear: () => setSelection(undefined), download, importPaper };

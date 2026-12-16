@@ -4,7 +4,7 @@ import { DisclosureSection } from "../../shared/ui/productPrimitives";
 import { useEffect, useRef, useState } from "react";
 import { Button, Field, Input, Switch } from "@fluentui/react-components";
 import { clearSemanticScope } from "../semantic-index/semanticIndexClient";
-import { useRecommendationPreferences, saveRecommendationPreferences } from "./recommendationPreferences";
+import { addRecommendationExternalTopic, useRecommendationPreferences, saveRecommendationPreferences } from "./recommendationPreferences";
 import { embedTexts, rerankTexts } from "../semantic-index/embeddingProvider";
 import { deletePaperServiceKey, hasPaperServiceKey, savePaperServiceKey, validatePaperService } from "../paper-services/paperServiceTransport";
 import { resolveLocalAccountKey } from "../library/localAccountKey";
@@ -13,6 +13,7 @@ export function RecommendationIntelligenceSettings() {
   const preferences = useRecommendationPreferences();
   const [draft, setDraft] = useState(preferences);
   const [secret, setSecret] = useState({ embedding: "", reranker: "" });
+  const [topicDraft, setTopicDraft] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController>();
@@ -20,6 +21,11 @@ export function RecommendationIntelligenceSettings() {
   useEffect(() => { setDraft(preferences); }, [preferences]);
   useEffect(() => { setSecret({ embedding: "", reranker: "" }); return () => request.current?.abort(); }, [account]);
   const save = (next: typeof preferences) => { try { saveRecommendationPreferences(next); setMessage("推荐设置已保存。"); } catch { setMessage("无法保存推荐设置，请检查本机存储。"); } };
+  const addExternalTopic = () => {
+    const result = addRecommendationExternalTopic(draft.externalTopics, topicDraft);
+    if (result.error) { setMessage(result.error); return; }
+    setDraft({ ...draft, externalTopics: result.topics }); setTopicDraft(""); setMessage("");
+  };
   async function test(provider: "embedding" | "reranker") {
     const config = draft[provider]; const task = new AbortController(); request.current?.abort(); request.current = task; setBusy(true); setMessage("正在检查服务…");
     try {
@@ -40,12 +46,18 @@ export function RecommendationIntelligenceSettings() {
     finally { if (request.current === task) setBusy(false); }
   }
   return <section className="recommendation-intelligence-settings" aria-label="关联分析设置">
+    <DisclosureSection title={`联网检索主题 · ${draft.externalTopics.length}/6`}>
+      <p>这些主题会作为检索词发送给当前文献服务。主题由你手动添加，不会自动复制私人笔记或研究画像。</p>
+      <div className="recommendation-feed-actions"><Field label="添加联网检索主题"><Input value={topicDraft} maxLength={100} placeholder="例如：低资源机器翻译" onChange={(_, data) => setTopicDraft(data.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addExternalTopic(); } }} /></Field><Button disabled={draft.externalTopics.length >= 6} onClick={addExternalTopic}>添加主题</Button></div>
+      {draft.externalTopics.map(topic => <div key={topic} className="recommendation-feed-actions"><span>{topic}</span><Button appearance="subtle" onClick={() => setDraft({ ...draft, externalTopics: draft.externalTopics.filter(value => value !== topic) })}>移除</Button></div>)}
+    </DisclosureSection>
     <Switch label="增强关联推荐" checked={draft.hybridEnabled} onChange={(_, data) => setDraft({ ...draft, hybridEnabled: data.checked })} />
     <p>围绕文献内容、你的阅读问题和研究方向排序。未配置语义服务时使用本地词项匹配；随时可以关闭。</p>
-    <Switch label="结合相关批注与笔记" checked={draft.useAnnotations} onChange={(_, data) => setDraft({ ...draft, useAnnotations: data.checked })} />
+    <Switch label="在本机结合批注和高亮" checked={draft.useAnnotations && draft.signals.annotations} onChange={(_, data) => setDraft({ ...draft, useAnnotations: data.checked, signals: { ...draft.signals, annotations: data.checked } })} />
+    <Switch label="在本机结合笔记和白板" checked={draft.signals.notes} onChange={(_, data) => setDraft({ ...draft, signals: { ...draft.signals, notes: data.checked } })} />
     <Switch label="结合已确认的用户画像" checked={draft.useProfile} onChange={(_, data) => setDraft({ ...draft, useProfile: data.checked })} />
-    <Switch label="允许向外部服务发送笔记、批注和画像" checked={draft.sendPrivateText} onChange={(_, data) => setDraft({ ...draft, sendPrivateText: data.checked })} />
-    <p>关闭时，这些内容只在本机匹配；公开题录仍可用于联网检索。使用本机模型无需向外部发送。</p>
+    <Switch label="允许向外部 AI 服务发送笔记、批注和画像文本" checked={draft.sendPrivateText} onChange={(_, data) => setDraft({ ...draft, sendPrivateText: data.checked })} />
+    <p>联网检索主题和公开题录会发送给文献服务。笔记、批注和画像默认只在本机使用，只有开启上方授权后才会发送给外部 AI 服务。</p>
     <Field label="每组推荐数量"><OptionPicker aria-label="每组推荐数量" value={String(draft.feed.displayCount)} options={[1, 2, 3, 4, 5].map(value => ({ value: String(value), label: String(value) }))} onValueChange={value => setDraft({ ...draft, feed: { ...draft.feed, displayCount: Number(value) } })} /></Field>
     <Field label="自动检查频率"><OptionPicker aria-label="自动检查频率" value={String(draft.feed.automaticHours)} options={[{ value: "0", label: "仅手动" }, { value: "24", label: "每天一次" }, { value: "72", label: "每三天一次" }, { value: "168", label: "每周一次" }]} onValueChange={value => setDraft({ ...draft, feed: { ...draft.feed, automaticHours: Number(value) } })} /></Field>
     <Switch label="在本机记录有效阅读" checked={draft.signals.readingActivity} onChange={(_, data) => setDraft({ ...draft, signals: { ...draft.signals, readingActivity: data.checked } })} />

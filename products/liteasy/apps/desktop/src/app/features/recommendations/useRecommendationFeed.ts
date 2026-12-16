@@ -13,7 +13,7 @@ import { resolveLocalAccountKey } from "../library/localAccountKey";
 import { RecommendationFeedCoordinator, feedHash, isRecommendationHidden, recommendationStatePrefix, type FeedState, type RecommendationTask, type RecommendationFeedbackMeaning } from "./recommendationCoordinator";
 import type { RecommendationContext } from "./recommendationContext";
 import type { RecommendationPreferences } from "./recommendationPreferences";
-import type { RecommendationItem, RecommendationResearchProfile, RecommendationStatus, RecommendationStyle } from "./recommendation.types";
+import type { RecommendationItem, RecommendationRequestDocument, RecommendationResearchProfile, RecommendationStatus, RecommendationStyle } from "./recommendation.types";
 import type { PaperServiceConfig } from "../paper-services/paperServiceTransport";
 import type { AccountSession } from "../account/account.types";
 import type { AgentAssetService } from "../resource-filesystem/agentAssetService";
@@ -26,6 +26,7 @@ import { rankContextRecommendations } from "./recommendationHybridPipeline";
 import { createRecommendationFeedbackClient, type RecommendationFeedbackTransport } from "./recommendationFeedbackClient";
 import type { RecommendationCacheScope } from "./recommendationCache.types";
 export type FeedInput = { modelSettings?: SettingsState; enabled: boolean; direct: boolean; accountSession: AccountSession | null; endpoint: string; scope: string; workspace: string;
+  publicDocuments?: RecommendationRequestDocument[];
   context: RecommendationContext; pending: boolean; preferences: RecommendationPreferences; profile?: RecommendationResearchProfile; style: RecommendationStyle; sort?: "relevance" | "retrieved_at";
   config?: PaperServiceConfig; assets?: AgentAssetService; transport?: RecommendationTransport; feedbackTransport?: RecommendationFeedbackTransport;
   generator?: { fetch: (input: RecommendationRuntimeInput) => Promise<RecommendationItem[]> }; seedId?: string;
@@ -36,12 +37,12 @@ export function useRecommendationFeed(input: FeedInput) {
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const latest = useRef(input); latest.current = input;
-  const contextVersion = feedHash([input.context.views.map(view => [view.id, view.revision]), input.profile, input.modelSettings ? [getActiveModelProvider(input.modelSettings), getModelForSettings(input.modelSettings), input.modelSettings["models.connection_mode"]] : null]);
+  const contextVersion = feedHash([input.context.views.map(view => [view.id, view.revision]), input.context.documents.map(document => [document.id, document.doi, document.title]), input.profile, input.modelSettings ? [getActiveModelProvider(input.modelSettings), getModelForSettings(input.modelSettings), input.modelSettings["models.connection_mode"]] : null]);
   const latestContextVersion = useRef(contextVersion); latestContextVersion.current = contextVersion;
   const previousContext = useRef<{ identity: string; version: string }>();
   const localAccount = resolveLocalAccountKey();
   const owner = input.scope === "local" && localAccount !== "guest" ? localAccount : input.scope;
-  const policy = feedHash([input.enabled, input.direct, input.config, input.endpoint, [input.accountSession?.userId ?? input.accountSession?.email, input.accountSession?.issuer, input.accountSession?.membershipTier], input.preferences.consentEpoch, input.preferences.generationEnabled, input.preferences.sendPrivateText, input.preferences.useAnnotations, input.preferences.useProfile, input.preferences.hybridEnabled, input.preferences.embedding, input.preferences.reranker]);
+  const policy = feedHash([input.enabled, input.direct, input.config, input.endpoint, [input.accountSession?.userId ?? input.accountSession?.email, input.accountSession?.issuer, input.accountSession?.membershipTier], input.preferences.consentEpoch, input.preferences.externalTopics, input.preferences.signals, input.preferences.generationEnabled, input.preferences.sendPrivateText, input.preferences.useAnnotations, input.preferences.useProfile, input.preferences.hybridEnabled, input.preferences.embedding, input.preferences.reranker]);
   const identity = feedHash([owner, input.workspace, policy, input.seedId ?? "ordinary"]);
   const identityRef = useRef(identity); identityRef.current = identity;
   const currentOwner = useRef(owner); currentOwner.current = owner;
@@ -65,7 +66,7 @@ export function useRecommendationFeed(input: FeedInput) {
   const [phase, setPhase] = useState<{ identity: string; message: string }>();
   const reportProgress = (message: string) => { if (mounted.current && identityRef.current === identity) setPhase({ identity, message }); };
   const evidenceEpoch = useRef<{ identity: string; epoch: number }>();
-  const read = async () => { try { let value = await coordinator.read(); if (!latest.current.pending && value.current && value.current.sourceRevision !== latestContextVersion.current) value = await coordinator.invalidateEvidence(); if (mounted.current && identityRef.current === identity) setState({ identity, value }); } catch (error) { if (mounted.current && identityRef.current === identity) setState({ identity, error: String(error) }); } };
+  const read = async () => { try { let value = await coordinator.read(); if (identityRef.current === identity && !latest.current.pending && value.current && value.current.sourceRevision !== latestContextVersion.current) value = await coordinator.invalidateEvidence(); if (mounted.current && identityRef.current === identity) setState({ identity, value }); } catch (error) { if (mounted.current && identityRef.current === identity) setState({ identity, error: String(error) }); } };
   const prepareContext = async (task: RecommendationTask) => {
     // Snapshot the authorized input once. No closure reads after a request starts.
     const version = latestContextVersion.current;
@@ -82,51 +83,68 @@ export function useRecommendationFeed(input: FeedInput) {
     const liveAnnotations = new Set(context.views.map(view => view.id));
     const evidenceStorage = createObjectStorage(owner, () => currentOwner.current);
     for (const event of projected) {
-      if (event.type === "user_question_committed" && !await evidenceStorage.get(`assistant/v2/message/${encodeURIComponent(event.sourceId.slice(5))}/${encodeURIComponent(event.revision)}`)) continue;
+      if (event.type === "user_question_committed" && (!preferences.signals.userQuestions || !await evidenceStorage.get(`assistant/v2/message/${encodeURIComponent(event.sourceId.slice(5))}/${encodeURIComponent(event.revision)}`))) continue;
       if (evidence.facets.some(facet => facet.status === "paused" && facet.evidenceIds.includes(event.id))) continue;
-      if (event.type === "qualified_reading_interval" && !liveIds.has(event.sourceId) || event.type === "annotation_committed" && !liveAnnotations.has(event.sourceId)) continue;
+      if (event.type === "qualified_reading_interval" && (!preferences.signals.readingActivity || !liveIds.has(event.sourceId)) || event.type === "annotation_committed" && (!preferences.signals.annotations || !preferences.useAnnotations || !liveAnnotations.has(event.sourceId))) continue;
       context.views.push({ id: event.id, title: event.text.slice(0, 80), text: event.text, revision: event.revision, private: true, kind: "profile", provenance: "profile", importance: event.weight });
     }
-    for (const facet of evidence.facets.filter(facet => ["confirmed", "pinned"].includes(facet.status))) {
+    for (const facet of (preferences.useProfile ? evidence.facets : []).filter(facet => ["confirmed", "pinned"].includes(facet.status))) {
       context.views.push({ id: facet.id, title: facet.label, text: facet.problem, revision: facet.version, private: true, kind: "profile", provenance: "profile", importance: 1 });
     }
-    return { version, current, context, preferences, evidenceStore, evidence, projected };
+    if (!current.seedId) {
+      preferences.externalTopics.forEach((topic, index) => context.views.push({
+        id: `external-topic:${index}`, title: topic, text: topic, revision: topic,
+        kind: "document", provenance: "metadata", private: false
+      }));
+    }
+    return { version, current, context, preferences, evidenceStore, evidence };
   };
   const run = async (task: RecommendationTask) => {
     reportProgress("正在检索相关论文…");
-    const { version, current, context, preferences, evidenceStore, evidence, projected } = await prepareContext(task);
-    const documents = context.documents.filter(doc => preferences.sendPrivateText || !context.views.find(view => view.id === doc.id || view.id === `paper:${doc.id}`)?.private);
-    const profile = preferences.sendPrivateText && preferences.useProfile ? current.profile : undefined;
+    const { version, current, context, preferences, evidenceStore, evidence } = await prepareContext(task);
+    // Only confirmed bibliography may leave the workspace as a document. AI consent is separate.
+    const publicIds = new Set(context.views.filter(view => view.provenance === "metadata" && !view.private).map(view => view.id));
+    const allowedIds = new Set(context.documents.map(doc => doc.id));
+    const documents = current.publicDocuments
+      ? current.publicDocuments.filter(doc => allowedIds.has(doc.id) && !evidence.tombstones.includes(`paper:${doc.id}`))
+      : context.documents.filter(doc => publicIds.has(`paper:${doc.id}`) || publicIds.has(doc.id));
+    const topics = current.seedId ? [] : preferences.externalTopics;
+    const derived = !current.seedId && preferences.privacy.externalDerivedQueries
+      ? evidence.facets.filter(facet => facet.status === "confirmed" || facet.status === "pinned").map(facet => facet.label).slice(0, 6)
+      : [];
+    const queries = [...topics, ...derived, ...documents].slice(0, 16);
+    if (!queries.length) throw new Error(current.seedId
+      ? "所选论文缺少可联网检索的公开题录，请先获取元数据或确认文献身份。"
+      : "请添加联网检索主题，或先选择论文开展选集探索。");
+    const citations = preferences.hybridEnabled || Boolean(current.seedId?.startsWith("paper:"));
     let items: RecommendationItem[];
     if (navigator.onLine === false) throw new Error("当前离线，显示本机缓存。");
     if (current.direct) {
-      const derived = preferences.privacy.externalDerivedQueries ? evidence.facets.filter(facet => facet.status !== "paused").map(facet => facet.label).slice(0, 6) : [];
-      const queries = derived.length ? [...derived, ...documents].slice(0, 6) : documents.length ? documents : [...(profile?.topics ?? []), ...(profile?.methods ?? [])].slice(0, 6);
-      if (!queries.length) throw new Error("请先选中一篇论文并选择“按此选集探索”，或在推荐设置中添加研究主题。");
       if (!current.config) throw new Error("请在设置中配置文献服务。");
-      items = await fetchLocalRecommendations(current.config, queries, current.style, task.signal, { citations: preferences.hybridEnabled, task, onSourceFailure: () => reportProgress("所选文献服务暂不可用，正在改用公开来源检索…") });
+      items = await fetchLocalRecommendations(current.config, queries, current.style, task.signal, { citations, task, onSourceFailure: () => reportProgress("所选文献服务暂不可用，正在改用公开来源检索…") });
     } else {
       if (!current.accountSession) throw new Error("请登录后检查新论文。");
-      if (!documents.length && !profile?.topics?.length && !profile?.methods?.length) throw new Error("请先选中一篇论文并选择“按此选集探索”，或在推荐设置中添加研究主题。");
+      const queryDocuments = queries.map((query, index) => typeof query === "string"
+        ? { id: `external-topic:${index}`, title: query } : query);
       task.upstreamUnknown();
       try {
         items = await task.request("provider", () => (current.generator?.fetch ?? (request => fetchCloudRecommendations(request, { transport: current.transport })))({
-          controlPlaneEndpoint: current.endpoint, sessionId: current.accountSession!.sessionId, selectedDocuments: documents.slice(0, 3), researchProfile: profile, style: current.style, sortMode: "relevance", signal: task.signal }));
+          controlPlaneEndpoint: current.endpoint, sessionId: current.accountSession!.sessionId, selectedDocuments: queryDocuments, style: current.style, sortMode: "relevance", signal: task.signal }));
       } catch (error) {
         task.signal.throwIfAborted();
-        // A cloud outage must not force account setup for public bibliographic discovery.
-        // Private notes/profile text are never redirected to a public registry.
-        const publicDocuments = documents.filter(doc => context.views.some(view => (view.id === doc.id || view.id === `paper:${doc.id}`) && !view.private && view.provenance === "metadata"));
-        if (!publicDocuments.length) throw error;
+        // Keep topics as strings so short terms are not validated as paper titles.
+        const fallback = [...topics, ...documents].slice(0, 16);
+        if (!fallback.length) throw error;
         reportProgress("推荐服务暂不可用，正在通过公开文献信息检索…");
-        items = await fetchLocalRecommendations({ provider: "crossref", endpoint: "https://api.crossref.org" }, publicDocuments.slice(0, 3), current.style, task.signal, { task });
+        items = await fetchLocalRecommendations({ provider: "crossref", endpoint: "https://api.crossref.org" }, fallback, current.style, task.signal, { task, citations });
       }
     }
     if (!await task.active() || (await evidenceStore.read()).revision !== evidence.revision) throw new DOMException("Task evidence changed", "AbortError");
     items = rankRecommendations(items.slice(0, 200), { style: current.style, sortMode: "relevance", selectedDocuments: context.documents });
-    if ((preferences.hybridEnabled || projected.length || evidence.facets.length) && context.views.length) {
-      items = (await rankContextRecommendations({ assets: current.assets, items, context, preferences, scope: owner, workspace: current.workspace, style: current.style, signal: task.signal,
-        active: () => !task.signal.aborted && identityRef.current === identity, task })).items;
+    if (context.views.length) {
+      const ranked = await rankContextRecommendations({ assets: current.assets, items, context, preferences, scope: owner, workspace: current.workspace, style: current.style, signal: task.signal,
+        active: () => !task.signal.aborted && identityRef.current === identity, task });
+      if (ranked.items.length) items = ranked.items;
     }
     if (version !== latestContextVersion.current || (await evidenceStore.read()).revision !== evidence.revision) throw new DOMException("Task evidence changed", "AbortError");
     const projection = (await coordinator.read()).feedbackProjection ?? [];
@@ -162,8 +180,10 @@ export function useRecommendationFeed(input: FeedInput) {
           && JSON.stringify(latest.current.modelSettings) === modelSnapshot && latest.current.preferences.consentEpoch === preferences.consentEpoch
           && (await coordinator.read()).feedbackRevision === before.feedbackRevision && (await evidenceStore.read()).revision === evidence.revision;
         const selected = only ? snapshot.items.filter(row => row.id === only.id) : rankRecommendations(snapshot.items.filter(row => !isRecommendationHidden(row, before)).map(item => ({ ...item, preferencePenalty: feedbackForPaper(before.feedbackProjection ?? [], item).some(row => row.dimension === "difficulty") ? .12 : 0 })), { style: current.style });
-        reportProgress(`正在获取 ${Math.min(selected.length, 24)} 篇候选的摘要与 Introduction…`);
-        const enriched = await enrichRecommendationCandidates(current.config, selected, task.signal, { ...task, active });
+        const publicCandidates = selected.filter(item => !item.resourcePath);
+        if (!publicCandidates.length) throw new Error("请选择有公开题录的论文进行 AI 精选。");
+        reportProgress(`正在获取 ${Math.min(publicCandidates.length, 24)} 篇候选的摘要与 Introduction…`);
+        const enriched = await enrichRecommendationCandidates(current.config, publicCandidates, task.signal, { ...task, active });
         if (!await active()) throw new Error("研究依据已变化，请重新精选。");
         reportProgress("AI 正在阅读摘要与 Introduction，并整理推荐理由…");
         const result = await curateRecommendationSnapshot({ assets: current.assets, items: enriched, context, preferences, settings: current.modelSettings, task: { ...task, active }, mode: only ? "explain" : "curate", feedbackRevision: before.feedbackRevision, snapshotId: snapshot.id });
@@ -181,7 +201,7 @@ export function useRecommendationFeed(input: FeedInput) {
     if (!token) return;
     if (mounted.current) setState(current => ({ ...current, error: undefined }));
     try {
-      if (!(await coordinator.read()).current) {
+      if (!input.seedId && !input.preferences.externalTopics.length && !(await coordinator.read()).current) {
         let legacy: RecommendationItem[] = [];
         if (input.direct) {
           try { const rows = JSON.parse(localStorage.getItem(`liteasy.local-recommendations.v1:${localAccount}:${input.workspace}`) || "[]"); if (Array.isArray(rows)) legacy = rows.flatMap(row => Array.isArray(row.items) ? row.items : []).slice(0, 200); } catch { /* Invalid legacy cache is not migrated. */ }
@@ -226,9 +246,21 @@ export function useRecommendationFeed(input: FeedInput) {
   useEffect(() => () => coordinator.cancel(), [identity]);
   const error = state.identity === identity ? state.error : undefined;
   const value = state.identity === identity && input.enabled ? state.value : undefined;
-  const items = useMemo(() => (value?.current?.selection === "ai" ? (rows: RecommendationItem[]) => rows : rankRecommendations)(value?.current?.items.filter(item => !isRecommendationHidden(item, value)).map(item => ({ ...item, feedSnapshotId: value.current!.id, feedbackState: feedbackForPaper(value.feedbackProjection ?? [], item), ...(value.saved.includes(item.canonicalId ?? item.id) ? { saved: true } : {}) })) ?? [], { style: input.style, sortMode: input.sort ?? "relevance" }), [value?.current?.id, value?.hidden.join("|"), value?.saved.join("|"), JSON.stringify(value?.feedback), identity, input.style, input.sort]);
-  return { recommendationItems: items, recommendationStatus: (!input.enabled ? "disabled" : running && !items.length ? "loading" : value?.current ? "ready" : error ? "error" : "idle") as RecommendationStatus,
-    recommendationPending: running, recommendationMessage: (running && phase?.identity === identity ? phase.message : undefined) ?? error ?? value?.message ?? (value?.current && navigator.onLine === false ? "当前离线，显示本机缓存。" : value?.current ? value.current.selection === "ai" ? `AI 已精选 ${items.length} 篇 · 已阅读 ${value.current.items[0]?.researchReason?.evaluatedCount ?? items.length} 篇候选的可用摘要与引言` : value.current.generatedAt ? `上次更新：${new Date(value.current.generatedAt).toLocaleString()}` : "旧版题录缓存 · 待更新" : "根据资料库和研究兴趣提供推荐；也可明确按选集探索。"),
+  const discoveryItems = useMemo(() => {
+    if (!value?.current) return [];
+    const snapshot = value.current;
+    const rows = snapshot.items.flatMap(item => {
+      const feedbackState = feedbackForPaper(value.feedbackProjection ?? [], item);
+      if (isRecommendationHidden(item, value) && (!feedbackState.some(row => row.action === "read")
+        || feedbackState.some(row => ["snoozed", "not_relevant", "legacy_suppression"].includes(row.action)))) return [];
+      return [{ ...item, feedSnapshotId: snapshot.id, feedbackState,
+        ...(value.saved.includes(item.canonicalId ?? item.id) ? { saved: true } : {}) }];
+    });
+    return snapshot.selection === "ai" ? rows : rankRecommendations(rows, { style: input.style, sortMode: input.sort ?? "relevance" });
+  }, [value?.current?.id, value?.feedbackRevision, JSON.stringify(value?.feedback), value?.saved.join("|"), identity, input.style, input.sort]);
+  const items = useMemo(() => discoveryItems.filter(item => !item.feedbackState?.some(row => row.action === "read")), [discoveryItems]);
+  return { discoveryItems, recommendationItems: items, recommendationStatus: (!input.enabled ? "disabled" : running && !items.length ? "loading" : value?.current ? "ready" : error || value?.message ? "error" : "idle") as RecommendationStatus,
+    recommendationPending: running, recommendationMessage: !input.enabled ? "请在推荐设置中开启联网推荐。" : (running && phase?.identity === identity ? phase.message : undefined) ?? error ?? value?.message ?? (value?.current && navigator.onLine === false ? "当前离线，显示本机缓存。" : value?.current ? value.current.selection === "ai" ? `AI 已精选 ${items.length} 篇 · 已阅读 ${value.current.items[0]?.researchReason?.evaluatedCount ?? items.length} 篇候选的可用摘要与引言` : value.current.generatedAt ? `上次更新：${new Date(value.current.generatedAt).toLocaleString()}` : "旧版题录缓存 · 待更新" : "根据资料库和研究兴趣提供推荐；也可明确按选集探索。"),
     recordSignal: async (item: RecommendationItem, action: RecommendationFeedbackMeaning, command?: FeedbackRequest) => { const receipt = await coordinator.recordFeedback(item.canonicalId ?? item.id, action, item.feedSnapshotId, feedbackFacet(item), command); await read(); return receipt; },
     adoptBrief: async (item: RecommendationItem) => { if (!latest.current.assets) throw new Error("当前工作区不能保存笔记。"); return adoptRecommendationBrief(item, latest.current.assets, async source => {
       const controller = new AbortController();
@@ -244,7 +276,7 @@ export function useRecommendationFeed(input: FeedInput) {
       if (action === "dismissed") await coordinator.recordFeedback(candidate.canonicalId ?? candidate.id, "not_relevant", candidate.feedSnapshotId, feedbackFacet(candidate));
       else await coordinator.feedback(candidate.canonicalId ?? candidate.id, action);
       await read();
-      if (!input.direct && input.accountSession) {
+      if (!input.direct && input.accountSession && !candidate.resourcePath) {
         try { await createRecommendationFeedbackClient({ endpoint: input.endpoint, transport: input.feedbackTransport })({ sessionId: input.accountSession.sessionId, candidate, action }); }
         catch { /* Local suppression remains authoritative if cloud feedback is offline. */ }
       }

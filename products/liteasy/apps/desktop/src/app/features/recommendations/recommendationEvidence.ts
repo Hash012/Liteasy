@@ -13,7 +13,7 @@ export function createRecommendationEvidenceStore(scope = localRecommendationSco
   return { read,
     async record(event: LocalEvidence) {
       const preferences = loadRecommendationPreferences();
-      if ((event.type === "qualified_reading_interval" && !preferences.signals.readingActivity) || (event.type === "user_question_committed" && !preferences.signals.userQuestions) || (event.type === "annotation_committed" && !preferences.useAnnotations) || event.epoch !== preferences.consentEpoch) return;
+      if ((event.type === "qualified_reading_interval" && !preferences.signals.readingActivity) || (event.type === "user_question_committed" && !preferences.signals.userQuestions) || (event.type === "annotation_committed" && (!preferences.signals.annotations || !preferences.useAnnotations)) || event.epoch !== preferences.consentEpoch) return;
       if (!["annotation_committed", "user_question_committed", "qualified_reading_interval"].includes(event.type) || !event.text.trim() || event.text.length > 8000 || !Number.isFinite(event.at)) return;
       await edit(value => {
         if (event.epoch !== loadRecommendationPreferences().consentEpoch || value.tombstones.includes(event.sourceId) || value.events.some(row => row.id === event.id)) return value;

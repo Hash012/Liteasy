@@ -103,6 +103,59 @@ test("a cloud outage falls back to public bibliographic seeds without redirectin
   expect(JSON.stringify(discover.mock.calls[0][1])).not.toContain("PRIVATE");
 });
 
+test("public papers remain bibliographic seeds while private asset text is never sent to discovery", async () => {
+  const input = setup(), cloud = vi.fn().mockRejectedValue(new Error("Cloud unavailable"));
+  input.direct = false;
+  input.accountSession = { sessionId: "session", email: "test@example.test", name: "Test", membershipTier: "pro", expiresAt: "2027-01-01" };
+  input.generator = { fetch: cloud };
+  const paper = { id: "paper-current", title: "Current paper", abstract: "Public abstract for database transactions", doi: "10.1234/public" };
+  const selection = { id: "selection-current", title: "Selection paper", abstract: "Public selection abstract", doi: "10.1234/selection" };
+  const privateAsset = { id: "asset-secret", title: "PRIVATE unpublished title", abstract: "PRIVATE unpublished question" };
+  input.context.documents = [paper, selection, privateAsset];
+  input.context.views = [
+    { id: "paper:paper-current", title: paper.title, revision: "p1", kind: "document", provenance: "metadata", private: false, text: paper.abstract },
+    { id: "paper:selection-current", title: selection.title, revision: "p1", kind: "document", provenance: "metadata", private: false, text: selection.abstract },
+    { id: "asset-secret", title: privateAsset.title, revision: "a1", kind: "document", provenance: "asset", private: true, text: privateAsset.abstract },
+  ];
+  input.seedId = "selection:selection-current";
+  input.preferences = { ...input.preferences, sendPrivateText: true, signals: { ...input.preferences.signals, notes: true } };
+  const hook = renderHook(() => useRecommendationFeed(input));
+  await waitFor(() => expect(discover).toHaveBeenCalledOnce());
+  const docs = discover.mock.calls[0][1];
+  expect(cloud).toHaveBeenCalledOnce();
+  expect(JSON.stringify(cloud.mock.calls[0][0].selectedDocuments)).not.toContain("PRIVATE");
+  expect(docs.map((doc: { id: string }) => doc.id)).toEqual(["paper-current", "selection-current"]);
+  expect(JSON.stringify(docs)).not.toContain("PRIVATE");
+  hook.unmount();
+});
+
+test("explicit external topics are sent to discovery while private documents stay excluded", async () => {
+  const input = setup();
+  input.preferences = { ...input.preferences, externalTopics: ["low resource translation"] };
+  const hook = renderHook(() => useRecommendationFeed(input));
+  await waitFor(() => expect(discover).toHaveBeenCalledOnce());
+  expect(discover.mock.calls[0][1][0]).toBe("low resource translation");
+  hook.unmount();
+});
+
+test("short external topics stay strings when cloud discovery falls back to public metadata", async () => {
+  const input = setup(), cloud = vi.fn().mockRejectedValue(new Error("Cloud unavailable"));
+  input.direct = false;
+  input.accountSession = { sessionId: "session", email: "test@example.test", name: "Test", membershipTier: "pro", expiresAt: "2027-01-01" };
+  input.generator = { fetch: cloud };
+  input.preferences = { ...input.preferences, externalTopics: ["AI"] };
+  input.context.documents = [{ id: "seed", title: "Public paper", abstract: "Public metadata about networks", doi: "10.1234/seed" }];
+  input.context.views = [{ id: "paper:seed", title: "Public paper", revision: "p1", kind: "document", provenance: "metadata", private: false, text: "Public metadata about networks" }];
+  const hook = renderHook(() => useRecommendationFeed(input));
+  await waitFor(() => expect(discover).toHaveBeenCalledOnce());
+  expect(cloud).toHaveBeenCalledOnce();
+  const fallbackQueries = discover.mock.calls[0][1];
+  expect(fallbackQueries[0]).toBe("AI");
+  expect(typeof fallbackQueries[0]).toBe("string");
+  expect(fallbackQueries.map((query: { id?: string } | string) => typeof query === "string" ? query : query.id)).toEqual(["AI", "seed"]);
+  hook.unmount();
+});
+
 test("a concurrent refresh cannot clear AI progress or start another discovery", async () => {
   const input = setup();
   let finish!: (value: ReturnType<typeof answer>) => void, prompt = "";
@@ -119,4 +172,33 @@ test("a concurrent refresh cannot clear AI progress or start another discovery",
   await act(async () => { finish(answer(prompt)); await pending; });
   expect(hook.result.current.recommendationPending).toBe(false);
   expect(hook.result.current.recommendationMessage).toContain("AI 已精选");
+});
+
+test.each(["paper:seed", "selection:seed"])("%s uses only the selected public record through a cloud outage with sharing off", async seedId => {
+  const input = setup();
+  input.seedId = seedId;
+  input.direct = false;
+  input.accountSession = { sessionId: "session", email: "test@example.test", name: "Test", membershipTier: "pro", expiresAt: "2027-01-01" };
+  const cloud = vi.fn().mockRejectedValue(new Error("Cloud unavailable"));
+  input.generator = { fetch: cloud };
+  input.publicDocuments = [{ id: "seed", title: "Filtered vector search", doi: "10.1234/seed" }];
+  input.context.documents = [{ id: "seed", title: "PRIVATE", abstract: "PRIVATE unpublished draft" }];
+  input.context.views[0] = { ...input.context.views[0], private: true, provenance: "asset", text: "PRIVATE" };
+  const hook = renderHook(() => useRecommendationFeed(input));
+  await waitFor(() => expect(hook.result.current.recommendationItems).toHaveLength(1));
+  expect(cloud.mock.calls[0][0].selectedDocuments).toEqual(input.publicDocuments);
+  expect(discover.mock.calls[0][1]).toEqual(input.publicDocuments);
+  expect(generate).not.toHaveBeenCalled();
+  hook.unmount();
+});
+
+test("read feedback hides compact results but remains visible to the discovery read filter", async () => {
+  const input = setup();
+  const hook = renderHook(() => useRecommendationFeed(input));
+  await waitFor(() => expect(hook.result.current.recommendationItems).toHaveLength(1));
+  const item = hook.result.current.recommendationItems[0];
+  await act(async () => { await hook.result.current.recordSignal(item, "read"); });
+  expect(hook.result.current.recommendationItems).toEqual([]);
+  expect(hook.result.current.discoveryItems[0].feedbackState).toEqual([expect.objectContaining({ action: "read" })]);
+  hook.unmount();
 });

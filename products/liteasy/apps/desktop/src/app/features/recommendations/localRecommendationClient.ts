@@ -50,6 +50,7 @@ async function fetchProviderRecommendations(config: PaperServiceConfig, queries:
   const seeds = queries.slice(0, 16);
   const failures: unknown[] = [];
   let sourceUnavailable = false;
+  const sourceOrder = new Map(seeds.flatMap((seed, index) => typeof seed === "string" ? [] : [[seed.id, index] as const]));
   const graphSeeds = new Set(seeds.filter((seed) => typeof seed !== "string" && seed.doi).slice(0, 3));
   const groups = new Map<string, string[]>();
   async function retrieve(seed: string | RecommendationRequestDocument) {
@@ -91,7 +92,9 @@ async function fetchProviderRecommendations(config: PaperServiceConfig, queries:
   }
   function ingest(seed: string | RecommendationRequestDocument, items: unknown[], relation: RecommendationItem["relation"] = "topic_search") {
     const label = typeof seed === "string" ? seed : seed.title;
-    const group = groups.get(label) ?? []; groups.set(label, group);
+    const sourceId = typeof seed === "string" ? undefined : seed.id;
+    const groupKey = sourceId ?? `topic:${label}`;
+    const group = groups.get(groupKey) ?? []; groups.set(groupKey, group);
     for (const [index, raw] of items.slice(0, 200).entries()) {
       const item = record(raw);
       const title = readableBibliographicTitle(text(config.provider === "crossref" ? array(item.title)[0] : item.title ?? item.display_name));
@@ -106,21 +109,41 @@ async function fetchProviderRecommendations(config: PaperServiceConfig, queries:
       const year = number(item.year ?? item.publication_year ?? (metadata.publishedAt ? Number(metadata.publishedAt.slice(0, 4)) : undefined));
       const sourceUrl = doi ? `https://doi.org/${doi}` : text(item.URL ?? item.url ?? item.id);
       const topicScore = typeof seed === "string" ? undefined : recommendationTopicalScore(seed, { title, authors, ...metadata });
-      if (topicScore === 0) continue;
-      const relevanceScore = topicScore === undefined ? Math.max(0.3, 0.9 - index * 0.015) : Math.min(1, 0.15 + topicScore * 0.8 + Math.max(0, 0.05 - index * 0.002));
+      // Keep weak lexical matches in the candidate pool. Context and semantic
+      // ranking may establish relevance after retrieval, especially across fields.
+      const isCitation = relation !== "topic_search";
+      const relevanceScore = topicScore === undefined ? Math.max(0.3, 0.9 - index * 0.015)
+        : topicScore === 0 ? isCitation ? 0.28 : 0.12
+          : Math.min(1, 0.15 + topicScore * 0.8 + Math.max(0, 0.05 - index * 0.002));
       const openAccessPdfUrl = pdfUrl(item, config.provider);
+      const sourceRelation = relation ?? "topic_search";
+      const sourceEvidence = sourceId ? { sourceId, title: label, relation: sourceRelation } : undefined;
       const candidate: RecommendationItem = { ...metadata, id, canonicalId: id, title, authors, publishedYear: year,
         citationCount: number(item["is-referenced-by-count"] ?? item.cited_by_count ?? item.citationCount),
-        discoveredAt: new Date().toISOString(), relatedDocumentTitle: label, relation, relevanceBand: relevanceScore >= 0.65 ? "high" : "medium",
+        discoveredAt: new Date().toISOString(), relatedDocumentTitle: label, relation: sourceRelation, relevanceBand: relevanceScore >= 0.65 ? "high" : "medium",
         relevanceScore, source: config.provider, sourceKind: "live",
         sourceUrl: /^https?:\/\//i.test(sourceUrl) ? sourceUrl : undefined,
         ...(openAccessPdfUrl ? { openAccessPdfUrl, openAccessAvailable: true } : {}),
+        ...(sourceEvidence ? { relatedDocumentIds: [sourceEvidence.sourceId], relatedDocumentEvidence: [sourceEvidence] } : {}),
         reason: relation !== "topic_search" ? `${relation === "cites_target" ? "引用了" : "被引用于"}《${label}》；来源：${config.provider}。` : `根据《${label}》${typeof seed === "string" ? "" : "的题名与主题元信息"}检索；来源：${config.provider}。`,
+        ...(topicScore === 0 && !isCitation ? { relevanceBand: "low" as const } : {}),
       };
       const prior = found.get(id);
       if (!group.includes(id)) group.push(id);
       const merged = !prior || prior.relevanceScore < relevanceScore ? candidate : prior;
-      found.set(id, { ...merged, relatedDocumentTitles: [...new Set([...(prior?.relatedDocumentTitles ?? []), label])] });
+      const relatedDocumentEvidence = [...new Map([...(prior?.relatedDocumentEvidence ?? []), ...(candidate.relatedDocumentEvidence ?? [])]
+        .map((evidence) => [`${evidence.sourceId}\u0000${evidence.relation}`, evidence])).values()]
+        .sort((left, right) => (sourceOrder.get(left.sourceId) ?? Number.MAX_SAFE_INTEGER) - (sourceOrder.get(right.sourceId) ?? Number.MAX_SAFE_INTEGER)
+          || left.sourceId.localeCompare(right.sourceId) || left.relation.localeCompare(right.relation));
+      const citationEvidence = relatedDocumentEvidence.filter((evidence) => evidence.relation === "cites_target" || evidence.relation === "cited_by_target");
+      const primaryCitation = citationEvidence[0];
+      const titles = [...new Set([...(prior?.relatedDocumentTitles ?? []), label])];
+      const citationTitles = [...new Set(citationEvidence.map((evidence) => evidence.title))];
+      const relatedDocumentTitles = [...citationTitles, ...titles.filter((title) => !citationTitles.includes(title))];
+      const primaryRelation = primaryCitation?.relation ?? merged.relation;
+      found.set(id, { ...merged, relatedDocumentTitle: primaryCitation?.title ?? relatedDocumentTitles[0] ?? merged.relatedDocumentTitle,
+        relatedDocumentTitles, relation: primaryRelation, ...(primaryCitation ? { reason: `${primaryRelation === "cites_target" ? "引用了" : "被引用于"}《${primaryCitation.title}》；来源：${merged.source}。` } : {}),
+        relatedDocumentIds: [...new Set(relatedDocumentEvidence.map((evidence) => evidence.sourceId))], relatedDocumentEvidence });
     }
     if (found.size) options.onCandidates?.([...found.values()].slice(0, 200));
   }

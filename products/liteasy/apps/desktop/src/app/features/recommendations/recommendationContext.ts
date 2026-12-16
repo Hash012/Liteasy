@@ -12,7 +12,7 @@ import { recommendationDocument } from "./recommendationSeed";
 import type { RecommendationPreferences } from "./recommendationPreferences";
 
 export type RecommendationAssetSelection = { path: string; title?: string; abstract?: string; revision?: string };
-export type RecommendationContextView = View & { representation?: "user-context"; revision: string; provenance: "metadata" | "asset" | "user-note" | "highlight" | "profile"; private: boolean };
+export type RecommendationContextView = View & { sourceId?: string; representation?: "user-context"; revision: string; provenance: "metadata" | "asset" | "user-note" | "highlight" | "profile"; private: boolean };
 export type RecommendationContext = { localCandidates?: RecommendationItem[]; views: RecommendationContextView[]; documents: RecommendationRequestDocument[]; warnings: string[] };
 function prose(text: string, kind: string) {
   if (!/board|canvas/.test(kind)) return text;
@@ -25,11 +25,12 @@ export async function buildRecommendationContext(input: { scope: string; papers:
   projects?: ReturnType<typeof createPaperProjectRepository>; repository?: ObjectRepository; profile?: RecommendationResearchProfile; preferences: RecommendationPreferences; signal: AbortSignal }): Promise<RecommendationContext> {
   const views: RecommendationContextView[] = [], warnings: string[] = [], documents = input.papers.map(recommendationDocument);
   const add = (view: RecommendationContextView) => { if (view.text.trim() && !views.some((old) => old.id === view.id)) views.push({ ...view, text: view.text.slice(0, 8000) }); };
-  for (const doc of documents) add({ id: `paper:${doc.id}`, kind: "document", title: doc.title,
+  for (const doc of documents) add({ id: `paper:${doc.id}`, sourceId: doc.id, kind: "document", title: doc.title,
     revision: JSON.stringify(doc),
     text: [doc.title, doc.abstract, ...(doc.subjects ?? []), ...(doc.keywords ?? []), doc.venue].filter(Boolean).join("\n"), provenance: "metadata", private: false });
   for (const selection of (input.selected ?? []).slice(0, 8)) {
     input.signal.throwIfAborted();
+    if (!input.preferences.signals.notes) continue;
     if (!input.assets) continue;
     try {
       const asset = await input.assets.stat(selection.path, { signal: input.signal });
@@ -43,11 +44,12 @@ export async function buildRecommendationContext(input: { scope: string; papers:
       documents.push({ id: asset.path, title: asset.title, abstract: content.slice(0, 4000) });
     } catch (error) { input.signal.throwIfAborted(); warnings.push(`无法读取《${selection.title || "所选资产"}》：${String(error)}`); }
   }
-  if (input.preferences.useAnnotations) {
+  if (input.preferences.useAnnotations && input.preferences.signals.annotations) {
     const annotations = await loadPdfNotes(input.papers, () => warnings.push("部分批注暂不可用，仍可按文献推荐。"));
     for (const note of annotations.slice(0, 48)) {
       const annotation = note.annotation!;
       // Generated explanations are not evidence of a user's interests.
+      if (annotation.quickAsk?.question && !input.preferences.signals.userQuestions) continue;
       if (annotation.aiGuide && !annotation.quickAsk?.question?.trim()) continue;
       const userText = [!annotation.aiGuide ? annotation.note?.trim() : "", !annotation.aiGuide && (annotation.kind === "text" || annotation.kind === "note") ? annotation.text?.trim() : "", annotation.quickAsk?.question?.trim()].filter(Boolean).join("\n");
       const path = liteasyPath(input.scope, { kind: "pdf-annotation", paperId: note.paper!.id, annotationId: annotation.id });
@@ -55,11 +57,13 @@ export async function buildRecommendationContext(input: { scope: string; papers:
       try {
         const read = await input.assets.read(path, { maxCharacters: 2000, signal: input.signal, preparation: "cached" });
         if (!read.asset.revision) continue;
-        add({ id: `annotation:${note.paper!.id}:${annotation.id}`, kind: "annotation", title: note.title,
+        add({ id: `annotation:${note.paper!.id}:${annotation.id}`, sourceId: note.paper!.id, kind: "annotation", title: note.title,
           path, anchorRef: path, revision: read.asset.revision, text: read.userContext?.text ?? "", representation: "user-context",
           provenance: userText ? "user-note" : "highlight", importance: userText ? 1 : .25, private: true });
       } catch { input.signal.throwIfAborted(); warnings.push("部分批注依据暂不可用，已保留其原文。"); }
     }
+  }
+  if (input.preferences.signals.notes) {
     if (input.projects && input.assets) {
       const selectedIds = new Set(input.papers.map((paper) => paper.id));
       const selectedPaths = new Set((input.selected ?? []).map((selection) => selection.path));
@@ -71,14 +75,14 @@ export async function buildRecommendationContext(input: { scope: string; papers:
           if (selectedPaths.has(path)) continue;
           try {
             const read = await input.assets.read(path, { maxCharacters: 4000, signal: input.signal });
-            add({ id: path, path, kind: "annotation", title: member.title, revision: read.asset.revision || member.ref.revision,
+            add({ id: path, sourceId: project.paperId, path, kind: "annotation", title: member.title, revision: read.asset.revision || member.ref.revision,
               text: prose(read.text, read.asset.kind), provenance: "user-note", private: true });
           } catch { input.signal.throwIfAborted(); warnings.push(`关联笔记《${member.title}》暂不可用。`); }
         }
       }
     }
   }
-  if (input.preferences.useAnnotations && input.repository && input.assets) {
+  if (input.preferences.signals.notes && input.repository && input.assets) {
     for (const selection of (input.selected ?? []).slice(0, 8)) {
       input.signal.throwIfAborted();
       try {
@@ -91,6 +95,7 @@ export async function buildRecommendationContext(input: { scope: string; papers:
           const path = liteasyPath(input.scope, { kind: "object", ref: other, followLatest: true });
           const asset = await input.assets.stat(path, { signal: input.signal });
           if (!/note|annotation/.test(asset.kind)) continue;
+          if (/annotation/.test(asset.kind) && !input.preferences.signals.annotations) continue;
           const read = await input.assets.read(path, { maxCharacters: 4000, signal: input.signal });
           add({ id: path, path, kind: "annotation", title: asset.title, revision: read.asset.revision || other.revision,
             text: read.text, provenance: "user-note", private: true });
@@ -105,7 +110,7 @@ export async function buildRecommendationContext(input: { scope: string; papers:
     }
   }
   const localCandidates: RecommendationItem[] = [];
-  if (input.preferences.hybridEnabled && input.repository) {
+  if (input.preferences.hybridEnabled && input.preferences.signals.notes && input.repository) {
     const selectedIds = new Set((input.selected ?? []).flatMap((selection) => {
       try { const target = parseLiteasyPath(selection.path, input.scope); return target.kind === "object" ? [target.ref.objectId] : []; } catch { return []; }
     }));

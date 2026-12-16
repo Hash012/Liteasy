@@ -114,3 +114,20 @@ test("public paper discovery works without a Liteasy account or a local-service 
   expect(url.origin).toBe("https://api.crossref.org");
   expect(url.searchParams.get("query.bibliographic")).toBe(title);
 });
+
+test("opening discovery retains the last open PDF until its tab closes", async () => {
+  const request = fetchMock();
+  const hook = renderHook(({ activePaper, openPapers }: { activePaper: Paper | null; openPapers: Paper[] }) =>
+    useKnowledgeSyncController({ ...input, activePaper, openPapers, selectedPapers: [] }),
+    { initialProps: { activePaper: confirmed as Paper | null, openPapers: [confirmed] } });
+  hook.rerender({ activePaper: null, openPapers: [confirmed] });
+  expect(hook.result.current.model.currentPaperAvailable).toBe(true);
+  act(() => hook.result.current.actions.exploreCurrentPaper());
+  await waitFor(() => expect(hook.result.current.model.recommendationStatus).toBe("ready"));
+  expect(hook.result.current.model.recommendationMode).toBe("paper");
+  expect(request.mock.calls.some(([url]) => String(url).includes("query.bibliographic"))).toBe(true);
+  hook.rerender({ activePaper: null, openPapers: [] });
+  expect(hook.result.current.model.currentPaperAvailable).toBe(false);
+  expect(hook.result.current.model.recommendationMode).toBe("daily");
+  hook.unmount();
+});

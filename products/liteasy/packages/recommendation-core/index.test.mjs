@@ -17,6 +17,33 @@ test("specific annotation questions change ordering; removing a view removes its
   assert.equal(rank("optimistic concurrency transaction scheduling timestamps")[0].id, "cc");
   assert.ok(hybridRank(pool, [document]).every((row) => row.hybrid.evidence.every((value) => value.kind !== "annotation")));
 });
+test("verified citation relations remain eligible and contribute traceable ranking evidence", () => {
+  const citationView = { ...document, sourceId: "seed" };
+  const citation = { id: "citing", title: "Unrelated title wording", relation: "cites_target", relatedDocumentTitle: "Cicada", relatedDocumentIds: ["seed"], relevanceScore: .4 };
+  const ranked = hybridRank([...pool, citation], [citationView]);
+  const result = ranked.find(item => item.id === "citing");
+  assert.ok(result);
+  assert.ok(result.hybrid.evidence.some(row => row.kind === "citation" && row.title === "Cicada" && row.viewId === "citation:seed"));
+  assert.ok(result.hybrid.routes.some(row => row.id === "citation"));
+});
+test("distinct seeds and verified citations use stable paper identities, not homonymous titles", () => {
+  const sameTitleOne = { id: "paper-1", sourceId: "paper-1", kind: "document", title: "Same title", text: "database transaction ordering" };
+  const sameTitleTwo = { id: "paper-2", sourceId: "paper-2", kind: "document", title: "Same title", text: "database transaction ordering" };
+  const target = { id: "target", title: "Transaction ordering", abstract: "database transaction ordering", relevanceScore: .5 };
+  const ranked = hybridRank([target], [sameTitleOne, sameTitleTwo]);
+  assert.equal(ranked[0].hybrid.multiSeedBoost, .025);
+  assert.deepEqual(new Set(ranked[0].hybrid.evidence.map((row) => row.sourceId)), new Set(["paper-1", "paper-2"]));
+  const repeatedAnnotations = hybridRank([target], [
+    { id: "annotation:1", kind: "annotation", title: "First", text: "database transaction ordering", sourceId: "paper-1" },
+    { id: "annotation:2", kind: "annotation", title: "Second", text: "database transaction ordering", sourceId: "paper-1" },
+  ]);
+  assert.equal(repeatedAnnotations[0].hybrid.multiSeedBoost, 0);
+  const citation = { id: "citation-target", title: "Off-topic unrelated wording", relation: "cites_target", relatedDocumentIds: ["paper-2"], relevanceScore: .2 };
+  assert.ok(hybridRank([citation], [sameTitleOne])[0] === undefined);
+  const confirmed = hybridRank([citation], [sameTitleTwo])[0];
+  assert.ok(confirmed);
+  assert.ok(confirmed.hybrid.evidence.some((row) => row.kind === "citation" && row.viewId === "citation:paper-2"));
+});
 test("Chinese segmentation and exact vector dimensions are explicit", () => {
   assert.ok(terms("数据库事务并发控制").includes("database"));
   assert.deepEqual(terms("LLM"), terms("Large language models"));

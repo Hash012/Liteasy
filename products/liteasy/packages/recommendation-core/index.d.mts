@@ -1,8 +1,9 @@
-export type View = { importance?: number; id: string; kind: "document" | "annotation" | "profile"; title: string; text: string; path?: string; anchorRef?: string; vector?: number[] };
-export type Candidate = { id: string; title: string; abstract?: string; subjects?: string[]; keywords?: string[]; publishedYear?: number; citationCount?: number; vector?: number[]; saved?: boolean };
-export type Evidence = { viewId: string; kind: View["kind"]; title: string; path?: string; anchorRef?: string; matched: string[]; lexical: number; semantic: number };
-export type FusionRoute = { id: "lexical_bm25" | "semantic" | "personalization"; rank: number; score: number; weight: number; contribution: number };
-export type Hybrid = { routes: FusionRoute[]; version: string; score: number; preference: number; diversityPenalty: number; evidence: Evidence[] };
+export type View = { importance?: number; id: string; sourceId?: string; kind: "document" | "annotation" | "profile"; title: string; text: string; path?: string; anchorRef?: string; vector?: number[] };
+export type Candidate = { id: string; title: string; abstract?: string; subjects?: string[]; keywords?: string[]; publishedYear?: number; citationCount?: number; vector?: number[]; saved?: boolean;
+  relation?: "cited_by_target" | "cites_target" | "related" | "topic_search"; relatedDocumentIds?: string[]; relatedDocumentEvidence?: Array<{ sourceId: string; title: string; relation?: "cited_by_target" | "cites_target" | "related" | "topic_search" }> };
+export type Evidence = { viewId: string; sourceId?: string; kind: View["kind"] | "citation"; title: string; path?: string; anchorRef?: string; matched: string[]; lexical: number; semantic: number };
+export type FusionRoute = { id: "citation" | "lexical_bm25" | "semantic" | "personalization"; rank: number; score: number; weight: number; contribution: number };
+export type Hybrid = { routes: FusionRoute[]; version: string; score: number; preference: number; multiSeedBoost?: number; multiSeedSupport?: number; diversityPenalty: number; evidence: Evidence[] };
 export type Keyword = { value: string; label: string; kind: "method" | "object" | "subject"; source: "provider" | "text" };
 export const rankingVersion: string;
 export function terms(value: string): string[];

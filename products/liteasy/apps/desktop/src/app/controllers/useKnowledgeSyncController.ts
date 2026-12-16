@@ -1,5 +1,7 @@
+import { useRecommendationPreferences } from "../features/recommendations/recommendationPreferences";
+import { recommendationDocument } from "../features/recommendations/recommendationSeed";
 import { createRecommendationEvidenceStore } from "../features/recommendations/recommendationEvidence";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRecommendationFeed } from "../features/recommendations/useRecommendationFeed";
 import { useRecommendationContextController, type RecommendationResourceInput } from "./useRecommendationContextController";
 import { hasRecommendationMetadata, useRecommendationMetadataController } from "./useRecommendationMetadataController";
@@ -19,6 +21,7 @@ import type {
 } from "../features/recommendations/recommendation.types";
 import type { RecommendationCacheScope } from "../features/recommendations/recommendationCache.types";
 import type { RecommendationFeedbackTransport } from "../features/recommendations/recommendationFeedbackClient";
+import { selectRecommendationSeeds } from "../features/recommendations/recommendationSeedSelection";
 
 type UseKnowledgeSyncControllerInput = {
   recommendationModelSettings?: SettingsState;
@@ -52,6 +55,8 @@ type UseKnowledgeSyncControllerInput = {
   personalizationEnabled: boolean;
   researchProfile?: RecommendationResearchProfile;
   selectedPapers: Paper[];
+  activePaper?: Paper | null;
+  openPapers?: Paper[];
   recommendationResources?: RecommendationResourceInput;
   prepareRecommendationPaper?: (paper: Paper) => Promise<Paper | undefined>;
   workspaceRevision: number;
@@ -75,7 +80,7 @@ export function useKnowledgeSyncController({
   personalizationVersion,
   personalizationEnabled,
   researchProfile,
-  selectedPapers,
+  selectedPapers, activePaper, openPapers,
   recommendationResources,
   prepareRecommendationPaper,
   workspaceRevision,
@@ -94,15 +99,40 @@ export function useKnowledgeSyncController({
   }, [documentScope, documents.map(paper => paper.id).join("|")]);
   const directRecommendations = localMode || Boolean(localService) || !accountSession;
   const publicService: PaperServiceConfig = localService ?? { provider: "crossref", endpoint: "https://api.crossref.org" };
-  const [seed, setSeed] = useState<{ workspace: string; id: string; papers: Paper[]; resources?: RecommendationResourceInput }>();
-  const activeSeed = seed?.workspace === workspaceSourceKey ? seed : undefined;
+  const [seed, setSeed] = useState<{ scope: string; mode: "paper" | "selection"; id: string; papers: Paper[]; selected: RecommendationResourceInput["selected"] }>();
+  // Opening discovery displaces the active PDF in the main dock. Retain only its ID while the PDF stays open.
+  const lastReader = useRef<{ scope: string; id: string }>();
+  const currentPaper = activePaper ?? (lastReader.current?.scope === documentScope
+    ? openPapers?.find(paper => paper.id === lastReader.current?.id) : undefined);
+  useEffect(() => {
+    lastReader.current = currentPaper ? { scope: documentScope, id: currentPaper.id } : undefined;
+  }, [documentScope, currentPaper?.id]);
+  const activeSeed = seed?.scope === documentScope && (seed.mode !== "paper" || !openPapers ||
+    openPapers.some(paper => paper.id === seed.papers[0].id)) ? seed : undefined;
+  useEffect(() => {
+    if (seed && !activeSeed) setSeed(undefined);
+  }, [seed, activeSeed]);
+  const explore = (mode: "paper" | "selection", papers: Paper[]) => {
+    if (!papers.length) return;
+    setSeed({ scope: documentScope, mode, id: `${mode}:${papers.map(paper => paper.id).sort().join("|")}`,
+      papers: structuredClone(papers), selected: structuredClone(recommendationResources?.selected ?? []) });
+  };
+  const preferences = useRecommendationPreferences();
+  const profile = preferences.useProfile ? researchProfile : undefined;
+  const dailySeeds = useMemo(() => {
+    const available = documents.filter(hasRecommendationMetadata);
+    const byId = new Map(available.map(paper => [paper.id, paper]));
+    const topics = [...preferences.externalTopics, ...(profile?.topics ?? [])];
+    return selectRecommendationSeeds(available.map(recommendationDocument), topics, 16).map(row => byId.get(row.id)!);
+  }, [documents, preferences.externalTopics, JSON.stringify(profile?.topics)]);
   const metadata = useRecommendationMetadataController({ enabled: recommendationsEnabled,
-    papers: activeSeed?.papers ?? documents.filter(hasRecommendationMetadata).slice(0, 16), workspace: workspaceSourceKey, prepare: activeSeed ? prepareRecommendationPaper : undefined });
+    papers: activeSeed?.papers ?? dailySeeds, workspace: workspaceSourceKey, prepare: activeSeed ? prepareRecommendationPaper : undefined });
   const context = useRecommendationContextController({ enabled: recommendationsEnabled, papers: metadata.papers,
-    resources: activeSeed?.resources ?? (recommendationResources ? { ...recommendationResources, selected: [] } : undefined), profile: researchProfile });
+    resources: recommendationResources ? { ...recommendationResources, selected: activeSeed?.selected ?? [] } : undefined, profile });
   const recommendations = useRecommendationFeed({ enabled: recommendationsEnabled, direct: directRecommendations,
     accountSession, endpoint: controlPlaneEndpoint, scope: recommendationResources?.scope ?? "local", workspace: workspaceSourceKey,
-    context: context.context, pending: context.pending || metadata.blocked, preferences: context.preferences, profile: researchProfile,
+    publicDocuments: metadata.papers.map(recommendationDocument),
+    context: context.context, pending: context.pending || metadata.blocked, preferences: context.preferences, profile,
     style: recommendationStyle ?? "balanced", sort: recommendationSortMode, config: publicService, assets: recommendationResources?.assets,
     transport: recommendationTransport, feedbackTransport: recommendationFeedbackTransport, generator: recommendationGeneratorDeps,
     modelSettings: recommendationModelSettings, legacyCache: recommendationCacheDeps, seedId: activeSeed?.id });
@@ -124,7 +154,8 @@ export function useKnowledgeSyncController({
       adoptRecommendationBrief: recommendations.adoptBrief,
       clearRecommendationCache: recommendations.clearRecommendationCache,
       refreshRecommendations: () => metadata.blocked ? metadata.retry() : recommendations.refreshRecommendations(),
-      exploreSelectedPapers: () => setSeed({ workspace: workspaceSourceKey, id: crypto.randomUUID(), papers: structuredClone(selectedPapers), resources: recommendationResources ? { ...recommendationResources, selected: structuredClone(recommendationResources.selected ?? []) } : undefined }),
+      exploreSelectedPapers: () => explore("selection", selectedPapers),
+      exploreCurrentPaper: () => { if (currentPaper) explore("paper", [currentPaper]); },
       showOrdinaryRecommendations: () => setSeed(undefined),
       acceptPendingRecommendations: recommendations.acceptPending,
       recordRecommendationSaved: (recommendation: RecommendationItem) =>
@@ -141,7 +172,10 @@ export function useKnowledgeSyncController({
       documentMetadataSyncMessage: documentMetadataSync.message,
       documentMetadataSyncResult: documentMetadataSync.lastResult,
       documentMetadataSyncStatus: documentMetadataSync.status,
-      recommendationItems: recommendations.recommendationItems,
+      currentPaperAvailable: Boolean(currentPaper),
+      recommendationMode: activeSeed?.mode ?? ("daily" as const),
+      discoveryItems: metadata.blocked ? [] : recommendations.discoveryItems,
+      recommendationItems: metadata.blocked ? [] : recommendations.recommendationItems,
       recommendationMessage: metadata.blocked ? metadata.message : recommendations.recommendationMessage,
       recommendationPending: metadata.blocked ? metadata.pending : recommendations.recommendationPending,
       recommendationStatus: metadata.blocked ? metadata.pending ? "loading" as const : "error" as const : recommendations.recommendationStatus

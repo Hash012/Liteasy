@@ -4,7 +4,7 @@ import { useRecommendationLibraryController } from "../app/controllers/useRecomm
 import type { RecommendationItem } from "../app/features/recommendations/recommendation.types";
 import type { LiteratureAuthorityClient } from "../app/features/paper-identity/literatureAuthorityClient";
 
-const io = vi.hoisted(() => ({ load: vi.fn(), createLocalLibraryFolder: vi.fn(), persistPdfByteStream: vi.fn(), downloadRecommendationPdf: vi.fn() }));
+const io = vi.hoisted(() => ({ ensureLocalLibraryRelativeFolder: vi.fn(), load: vi.fn(), createLocalLibraryFolder: vi.fn(), persistPdfByteStream: vi.fn(), downloadRecommendationPdf: vi.fn() }));
 vi.mock("../app/features/library/localLibraryClient", () => ({ createLocalLibraryClient: () => io.load }));
 vi.mock("../app/features/library/libraryFileSystemClient", () => io);
 vi.mock("../app/features/recommendations/recommendationPdfClient", () => io);
@@ -124,4 +124,20 @@ test("batch imports return persisted identity and resolver metadata, and cancell
   io.downloadRecommendationPdf.mockImplementation(async () => { abort.abort(); return { bytes: new Uint8Array(), contentHash: "hash" }; });
   await expect(result.current.importPaper(item, {}, abort.signal)).rejects.toThrow();
   expect(io.persistPdfByteStream).not.toHaveBeenCalled();
+});
+
+test("discovery saving transfers the recommendation into the library before recording feedback", async () => {
+  const transfer = vi.fn().mockRejectedValueOnce(new Error("保存失败")).mockResolvedValue(undefined);
+  io.ensureLocalLibraryRelativeFolder.mockResolvedValue("D:/Library/收藏");
+  const onSaved = vi.fn();
+  const hook = renderHook(() => useRecommendationLibraryController({ scopeKey: "local", endpoint: "",
+    collection: { local: true, root: "D:/Library", transfer }, refreshLocalLibrary: vi.fn(), onSaved }));
+  await act(async () => { await hook.result.current.save(item); });
+  expect(transfer).toHaveBeenCalledWith({ area: "recommendation", recommendation: item }, { area: "local", localFolderPath: "D:/Library/收藏" });
+  expect(hook.result.current.saveError).toBe("保存失败");
+  expect(onSaved).not.toHaveBeenCalled();
+  await act(async () => { await Promise.all([hook.result.current.save(item), hook.result.current.save(item)]); });
+  expect(transfer).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.saveError).toBe("");
+  expect(hook.result.current.savingIds).toEqual([]);
 });
