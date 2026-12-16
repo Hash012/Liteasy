@@ -124,7 +124,7 @@ describe("shared reference UI", () => {
     const browser = await screen.findByRole("dialog", { name: "上下文资产浏览器" });
     expect(within(browser).getByText("插入文件引用")).toBeInTheDocument();
     // Wait for Fluent's focus handoff from the reference popover to the dialog.
-    await user.click(await within(browser).findByRole("button", { name: "预览 CicN.md" }));
+    await user.click(await within(browser).findByRole("button", { name: "预览 CicN.md" }, { timeout: 3000 }));
     await user.click(await within(browser).findByRole("button", { name: "选择第 3 行" }));
     fireEvent.click(within(browser).getByRole("button", { name: "选择第 6 行" }), { shiftKey: true });
     await user.click(within(browser).getByRole("button", { name: "插入选中片段引用" }));

@@ -28,7 +28,7 @@ test("the tour restores useful pages without dropping existing tabs or custom re
 });
 
 function fixture() {
-  const ports = { resetPaneSizes: vi.fn(), restoreVisibility: vi.fn(), open: vi.fn(), openManual: vi.fn(), leaveFocus: vi.fn(), closeBoard: vi.fn() };
+  const ports = { resetPaneSizes: vi.fn(), restoreVisibility: vi.fn(), open: vi.fn(), openSettings: vi.fn(), openManual: vi.fn(), leaveFocus: vi.fn(), closeBoard: vi.fn() };
   const hook = renderHook(() => {
     const dock = useDockLayout();
     return { dock, tour: useOnboardingController({ ...ports, dock, activate: dock.activateItem }) };
@@ -57,6 +57,7 @@ test("first-run invitation is dismissible and manual replay resets layout and pr
   expect(ports.open).toHaveBeenLastCalledWith("library");
   for (let i = 0; i < onboardingSteps.length; i++) act(() => result.current.tour.next());
   expect(ports.open).toHaveBeenCalledWith("inbox");
+  expect(ports.openSettings).toHaveBeenCalled();
   expect(result.current.tour.index).toBeNull();
   expect(JSON.parse(localStorage.getItem(onboardingStorageKey)!)).toEqual({ version: 1, status: "completed" });
   act(() => result.current.tour.start());

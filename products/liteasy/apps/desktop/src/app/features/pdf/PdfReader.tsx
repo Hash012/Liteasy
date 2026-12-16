@@ -3901,8 +3901,8 @@ export function PdfReader({
             <>
               <div className="pdf-sidebar-controls">
               <div className="pdf-sidebar-switcher">
-                <button aria-label="变量总览" title="变量总览" type="button" aria-pressed={sidebarMode === "variables"}
-                  onClick={() => { closeOverview(); setSidebarMode("variables"); }}><MathFormulaRegular /></button>
+                <Button appearance="subtle" size="small" icon={<MathFormulaRegular />} aria-label="变量总览" title="变量总览" type="button" aria-pressed={sidebarMode === "variables"}
+                  onClick={() => { closeOverview(); setSidebarMode("variables"); }} />
                 <button aria-label="目录" aria-pressed={sidebarMode === "outline"}
                   className={sidebarMode === "outline" ? "active" : ""}
                   onClick={() => setSidebarMode("outline")} title="查看 PDF 书签目录" type="button">

@@ -1,3 +1,4 @@
+import { Button } from "@fluentui/react-components";
 import { message } from "../../shared/i18n/i18n";
 import { useUiTranslation } from "../../shared/i18n/useUiTranslation";
 import { DocumentRegular, FolderOpenRegular, BookOpenRegular, BeakerRegular, PlayCircleRegular, ArrowUndoRegular, AppsRegular, HistoryRegular, BookRegular, BotRegular, QuestionCircleRegular, SearchRegular, SettingsRegular } from "@fluentui/react-icons";
@@ -30,7 +31,7 @@ export function WorkbenchWelcome({ compact = false }: { compact?: boolean }) {
         <OnboardingInvitation />
         <h1>{message("welcome.heading")}</h1>
         <div className="workbench-task-presets" role="group" aria-label={message("welcome.layouts")}>
-          {workbenchCommands.filter(command => command.id.startsWith("preset-")).map(command => <button key={command.id} type="button" title={availability[command.id] ?? command.description} disabled={!execute || Boolean(availability[command.id])} onClick={() => execute?.(command.id)}><WorkbenchCommandIcon id={command.id} />{command.title}</button>)}
+          {workbenchCommands.filter(command => command.id.startsWith("preset-")).map(command => <Button key={command.id} type="button" title={availability[command.id] ?? command.description} disabled={!execute || Boolean(availability[command.id])} onClick={() => execute?.(command.id)}><WorkbenchCommandIcon id={command.id} />{command.title}</Button>)}
         </div>
         <div className="workbench-welcome-actions">
           {workbenchCommands.filter((command) => !["commands", "active-pages", "research-workbench"].includes(command.id) && !command.id.startsWith("preset-")).map((command) =>

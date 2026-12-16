@@ -1,4 +1,4 @@
-import { Button, Input, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tab, TabList } from "@fluentui/react-components";
+import { Button, Input, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Select, Tab, TabList } from "@fluentui/react-components";
 import { ArrowClockwiseRegular, SearchRegular } from "@fluentui/react-icons";
 import { useEffect, useMemo, useState } from "react";
 import type { RecommendationItem, RecommendationStyle } from "./recommendation.types";
@@ -105,21 +105,21 @@ export function RecommendationDiscoveryPage({ mode, onModeChange, modeAvailable,
     </TabList>
     <div className="recommendation-discovery-toolbar">
       <Input aria-label="搜索推荐论文" placeholder="搜索论文、作者或主题" contentBefore={<SearchRegular />} value={query} onChange={(_, data) => setQuery(data.value)} />
-      <label>关联类型 <select aria-label="关联类型筛选" value={relation} onChange={event => setRelation(event.currentTarget.value)}>
+      <label>关联类型 <Select size="small" aria-label="关联类型筛选" value={relation} onChange={event => setRelation(event.currentTarget.value)}>
         <option value="all">全部</option><option value="topic">主题相关</option><option value="cites_target">引用当前论文</option><option value="cited_by_target">被当前论文引用</option>
-      </select></label>
-      <label>主题 <select aria-label="推荐主题筛选" value={topic} onChange={event => setTopic(event.currentTarget.value)}><option value="all">全部主题</option>{topics.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
-      <label>年份 <select aria-label="推荐年份筛选" value={year} onChange={event => setYear(event.currentTarget.value)}><option value="all">全部年份</option><option value="recent1">最近一年</option><option value="recent3">最近三年</option>{years.map(value => <option key={value} value={String(value)}>{value}</option>)}</select></label>
-      <label>全文 <select aria-label="推荐全文筛选" value={access} onChange={event => setAccess(event.currentTarget.value)}><option value="all">全部</option><option value="pdf">有全文</option></select></label>
-      <label>收藏 <select aria-label="推荐收藏筛选" value={saved} onChange={event => setSaved(event.currentTarget.value)}><option value="all">全部</option><option value="yes">已收藏</option><option value="no">未收藏</option></select></label>
-      <label>阅读 <select aria-label="推荐阅读状态筛选" value={read} onChange={event => setRead(event.currentTarget.value)}><option value="all">全部</option><option value="yes">已读</option><option value="no">未读</option></select></label>
-      <label>来源 <select aria-label="推荐来源筛选" value={source} onChange={event => setSource(event.currentTarget.value)}><option value="all">全部来源</option>{sources.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+      </Select></label>
+      <label>主题 <Select size="small" aria-label="推荐主题筛选" value={topic} onChange={event => setTopic(event.currentTarget.value)}><option value="all">全部主题</option>{topics.map(value => <option key={value} value={value}>{value}</option>)}</Select></label>
+      <label>年份 <Select size="small" aria-label="推荐年份筛选" value={year} onChange={event => setYear(event.currentTarget.value)}><option value="all">全部年份</option><option value="recent1">最近一年</option><option value="recent3">最近三年</option>{years.map(value => <option key={value} value={String(value)}>{value}</option>)}</Select></label>
+      <label>全文 <Select size="small" aria-label="推荐全文筛选" value={access} onChange={event => setAccess(event.currentTarget.value)}><option value="all">全部</option><option value="pdf">有全文</option></Select></label>
+      <label>收藏 <Select size="small" aria-label="推荐收藏筛选" value={saved} onChange={event => setSaved(event.currentTarget.value)}><option value="all">全部</option><option value="yes">已收藏</option><option value="no">未收藏</option></Select></label>
+      <label>阅读 <Select size="small" aria-label="推荐阅读状态筛选" value={read} onChange={event => setRead(event.currentTarget.value)}><option value="all">全部</option><option value="yes">已读</option><option value="no">未读</option></Select></label>
+      <label>来源 <Select size="small" aria-label="推荐来源筛选" value={source} onChange={event => setSource(event.currentTarget.value)}><option value="all">全部来源</option>{sources.map(value => <option key={value} value={value}>{value}</option>)}</Select></label>
       <span>{visible.length} / {items.length} 篇</span>
     </div>
     <div className="recommendation-discovery-layout" style={{ gridTemplateColumns: `minmax(0, ${split}fr) 4px minmax(280px, ${1 - split}fr)` }}>
       <section className="recommendation-discovery-results" aria-label="推荐论文列表">
         {!pending && !visible.length && <p role="status">{items.length ? "没有符合条件的论文。" : message || "暂无关联推荐"}</p>}
-        <RecommendationList fullList onKeyword={setQuery} items={visible} service={service} selectedId={selectedPreview?.id} pendingIds={pendingIds} canSave={canSave} onInspect={item => { setPreviewId(item.id); onInspect(item); }} onOpen={onOpen} onSave={onSave} onDismiss={onDismiss} onFeedback={onFeedback} onCurate={onCurate} onRestore={onRestore} onApplyPreferences={onApplyPreferences} onAdoptBrief={onAdoptBrief} busy={pending} filterOptions={<span>推荐风格 <select aria-label="推荐风格" value={style} onChange={event => onStyleChange(event.currentTarget.value as RecommendationStyle)}><option value="balanced">均衡</option><option value="frontier">前沿</option><option value="classic">经典</option><option value="exploratory">探索</option></select></span>} />
+        <RecommendationList fullList onKeyword={setQuery} items={visible} service={service} selectedId={selectedPreview?.id} pendingIds={pendingIds} canSave={canSave} onInspect={item => { setPreviewId(item.id); onInspect(item); }} onOpen={onOpen} onSave={onSave} onDismiss={onDismiss} onFeedback={onFeedback} onCurate={onCurate} onRestore={onRestore} onApplyPreferences={onApplyPreferences} onAdoptBrief={onAdoptBrief} busy={pending} filterOptions={<span>推荐风格 <Select size="small" aria-label="推荐风格" value={style} onChange={event => onStyleChange(event.currentTarget.value as RecommendationStyle)}><option value="balanced">均衡</option><option value="frontier">前沿</option><option value="classic">经典</option><option value="exploratory">探索</option></Select></span>} />
       </section>
       <div role="separator" aria-label="调整推荐列表和预览宽度" aria-orientation="vertical" aria-valuemin={40} aria-valuemax={72} aria-valuenow={Math.round(split * 100)} tabIndex={0} className="recommendation-discovery-resizer" onKeyDown={event => { if (event.key === "ArrowLeft") setSplit(value => Math.max(.4, value - .02)); if (event.key === "ArrowRight") setSplit(value => Math.min(.72, value + .02)); }} onPointerDown={event => { const startX = event.clientX; const start = split; const parent = event.currentTarget.parentElement; if (!parent) return; const move = (next: PointerEvent) => setSplit(Math.max(.4, Math.min(.72, start + (next.clientX - startX) / Math.max(1, parent.clientWidth)))); const end = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", end); }; window.addEventListener("pointermove", move); window.addEventListener("pointerup", end, { once: true }); }} />
       <aside className="recommendation-discovery-preview" aria-label="论文预览" onKeyDown={event => { if (event.key === "Escape") setPreviewId(null); }}>

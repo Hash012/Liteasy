@@ -625,6 +625,33 @@
       "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
     },
     {
+      "path": "src/app/features/artifacts/ArtifactTaskPanel.tsx",
+      "batch": "M5",
+      "owner": "M5 surface owner / shared UI review",
+      "symbols": [
+        "stage",
+        "sourceTitles",
+        "ArtifactTaskPanel"
+      ],
+      "interactions": [],
+      "styles": [],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
       "path": "src/app/features/assistant/AgentActivityCard.tsx",
       "batch": "M3",
       "owner": "M3 surface owner / shared UI review",
@@ -1045,6 +1072,31 @@
       "owner": "M3 surface owner / shared UI review",
       "symbols": [
         "ContextUsageIndicator"
+      ],
+      "interactions": [],
+      "styles": [],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
+      "path": "src/app/features/assistant/GenerationConfirmationCard.tsx",
+      "batch": "M3",
+      "owner": "M3 surface owner / shared UI review",
+      "symbols": [
+        "GenerationConfirmationCard"
       ],
       "interactions": [],
       "styles": [],
@@ -3430,6 +3482,7 @@
         "IconButton",
         "NotesPanel",
         "NotesPanelContent",
+        "startBoard",
         "manageTrash",
         "trashFolder"
       ],
@@ -4274,6 +4327,38 @@
       "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
     },
     {
+      "path": "src/app/features/paper-variables/PaperVariablesPanel.tsx",
+      "batch": "M6",
+      "owner": "M6 surface owner / shared UI review",
+      "symbols": [
+        "PaperVariablesPanel"
+      ],
+      "interactions": [
+        "Dialog",
+        "DialogActions",
+        "DialogBody",
+        "DialogContent",
+        "DialogSurface",
+        "DialogTitle"
+      ],
+      "styles": [],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
       "path": "src/app/features/pdf/PaperReviewSharePanel.tsx",
       "batch": "M1",
       "owner": "M1 surface owner / shared UI review",
@@ -4831,6 +4916,8 @@
         "updateSearchHighlightRects",
         "renderPage",
         "PdfReader",
+        "persistRotation",
+        "rotate",
         "openOverview",
         "closeOverview",
         "navigateToPage",
@@ -4923,6 +5010,7 @@
         "input"
       ],
       "styles": [
+        "./pdfReadingTools.css",
         "./pdfAnnotationList.css",
         "./pdfNavigationViews.css"
       ],
@@ -4966,6 +5054,37 @@
         "filterPopover": false,
         "optionPicker": false,
         "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
+      "path": "src/app/features/pdf/PdfRotateControls.tsx",
+      "batch": "M1",
+      "owner": "M1 surface owner / shared UI review",
+      "symbols": [
+        "PdfRotateControls"
+      ],
+      "interactions": [
+        "Menu",
+        "MenuItem",
+        "MenuList",
+        "MenuPopover",
+        "MenuTrigger"
+      ],
+      "styles": [],
+      "migration": "product-primitives",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": true,
         "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
         "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
       },
@@ -5431,6 +5550,41 @@
         "filterPopover": false,
         "optionPicker": false,
         "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
+      "path": "src/app/features/recommendations/RecommendationDiscoveryPage.tsx",
+      "batch": "M4",
+      "owner": "M4 surface owner / shared UI review",
+      "symbols": [
+        "itemTopics",
+        "citationSummary",
+        "RecommendationDiscoveryPage"
+      ],
+      "interactions": [
+        "Menu",
+        "MenuItem",
+        "MenuList",
+        "MenuPopover",
+        "MenuTrigger"
+      ],
+      "styles": [
+        "./recommendationDiscovery.css"
+      ],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": true,
         "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
         "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
       },
@@ -6761,9 +6915,16 @@
       "batch": "M5",
       "owner": "M5 surface owner / shared UI review",
       "symbols": [
-        "VisualizationArtifactHost"
+        "VisualizationArtifactHost",
+        "sendFeedback"
       ],
-      "interactions": [],
+      "interactions": [
+        "Menu",
+        "MenuItem",
+        "MenuList",
+        "MenuPopover",
+        "MenuTrigger"
+      ],
       "styles": [],
       "migration": "existing-Fluent-adapter",
       "disclosure": {
@@ -6772,7 +6933,7 @@
         "infoPopover": false,
         "filterPopover": false,
         "optionPicker": false,
-        "commandMenu": false,
+        "commandMenu": true,
         "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
         "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
       },
@@ -7293,7 +7454,7 @@
       "styles": [
         "./workbenchWelcome.css"
       ],
-      "migration": "inherited-semantic-surface",
+      "migration": "existing-Fluent-adapter",
       "disclosure": {
         "contextualActions": false,
         "semanticSection": false,
@@ -7616,6 +7777,7 @@
         "openPaperInReader",
         "openLiteratureVersion",
         "openPaperResource",
+        "activateMovedPage",
         "openVisualization",
         "closeVisualization",
         "closePaperResource",
@@ -7633,6 +7795,7 @@
         "renderAssistantSurface",
         "renderReaderPaper",
         "closeDockRegion",
+        "finish",
         "moveDynamicTab",
         "getDockRegionTabs",
         "renderDockRegion",
@@ -7642,6 +7805,12 @@
       "interactions": [
         "AiWorkbenchDialog",
         "AppDialogs",
+        "Dialog",
+        "DialogActions",
+        "DialogBody",
+        "DialogContent",
+        "DialogSurface",
+        "DialogTitle",
         "GlobalSearchDialog",
         "InboxStartupDialog",
         "WorkbenchCommandsDialog",
@@ -7649,7 +7818,7 @@
         "button"
       ],
       "styles": [],
-      "migration": "inherited-semantic-surface",
+      "migration": "existing-Fluent-adapter",
       "disclosure": {
         "contextualActions": false,
         "semanticSection": false,

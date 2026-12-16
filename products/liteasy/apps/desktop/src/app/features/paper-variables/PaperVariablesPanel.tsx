@@ -4,6 +4,8 @@ import type { ArtifactTab, ArtifactTask } from "../artifacts/artifact.types";
 import type { Paper } from "../workspace/workspace.types";
 import type { RetrievalChunk } from "../retrieval/retrieval.types";
 import { PdfAnnotationMarkdown } from "../pdf/PdfAnnotationMarkdown";
+import { ContentView } from "../markdown/ContentView";
+import { legacyContent } from "../markdown/contentFragment";
 import { prepareVariables } from "./variableAnalysis";
 
 export type VariableAnalysisPort = {
@@ -71,7 +73,7 @@ export function PaperVariablesPanel(props: { port?: VariableAnalysisPort; pageCo
         {item.unit && <p>单位 · {item.unit}</p>}
         {item.evidenceIds.map(id => {
           const row = evidence.get(id);
-          return row && <div key={id}><blockquote>{row.text}</blockquote>
+          return row && <div key={id}><blockquote><ContentView content={legacyContent(row.text, "literal/v1")} /></blockquote>
             <Button size="small" onClick={() => props.onLocate(row.page, item.symbol)}>定位原文 · 第 {row.page} 页</Button>
             {props.onExplain && <Button size="small" onClick={() => props.onExplain?.("结合原文解释 " + item.symbol, row.page, row.text)}>进一步解释（可能消耗额度）</Button>}
           </div>;
