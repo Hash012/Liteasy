@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
@@ -7,7 +7,23 @@ import react from "@vitejs/plugin-react";
 export default defineConfig(({ mode }) => ({
   // Do not inherit .env.local endpoints or secrets in the isolated profile.
   envDir: mode === "local-only" ? process.env.LITEASY_LOCAL_DEV_PROFILE : undefined,
-  plugins: [react()],
+  plugins: [react(), {
+    name: "local-pdfjs-resources",
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url?.startsWith("/pdfjs/")) req.url = "/node_modules/pdfjs-dist/" + req.url.slice("/pdfjs/".length);
+        next();
+      });
+    },
+    generateBundle() {
+      for (const folder of ["cmaps", "standard_fonts", "wasm"]) {
+        const dir = new URL(`./node_modules/pdfjs-dist/${folder}/`, import.meta.url);
+        for (const name of readdirSync(dir)) {
+          this.emitFile({ type: "asset", fileName: `pdfjs/${folder}/${name}`, source: readFileSync(new URL(name, dir)) });
+        }
+      }
+    }
+  }],
   server: {
     fs: {
       allow: [

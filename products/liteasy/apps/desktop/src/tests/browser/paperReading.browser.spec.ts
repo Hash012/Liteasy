@@ -16,7 +16,7 @@ test("reading typography and comments stay consistent with the PDF and survive r
   await page.route("https://reading-parser.example.test/v1/pdf/mineru-extract", (route) => route.fulfill({ json: {
     pages: [{ page: 1, text }], markdown: `# 阅读测试\n\n${text}`, figures: [],
   } }));
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "论文与推荐" }).click();
   await page.getByLabel("论文内容解析").selectOption("custom");
   await page.getByLabel("MinerU API 地址").fill("https://reading-parser.example.test");
@@ -146,7 +146,7 @@ test("long-form navigation, bookmarks, themes and focus retain the reading parag
   } }));
   await page.setViewportSize({ width: 1600, height: 1050 });
   await page.goto("/?pdf-highlight-fixture#importable");
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "论文与推荐" }).click();
   await page.getByLabel("论文内容解析").selectOption("custom");
   await page.getByLabel("MinerU API 地址").fill("https://reading-navigation.example.test");
