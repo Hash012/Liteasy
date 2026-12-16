@@ -102,6 +102,7 @@ export type AgentActivityToolResult =
     };
 
 const artifactTypeLabels: Record<ArtifactType, string> = {
+  paper_variables: "变量总览",
   research_document: "科研文档",
   comparison_table: "对比表",
   layered_graph: "分层图",

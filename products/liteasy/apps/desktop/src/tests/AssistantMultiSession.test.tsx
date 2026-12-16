@@ -329,7 +329,7 @@ describe("AssistantPane multi-session registry", () => {
     );
 
     await waitFor(() => expect(screen.getByLabelText("当前会话")).toHaveAttribute("data-session-kind", "artifact_generation"));
-    expect(screen.getAllByText("生成：文献树").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("生成：提纲").length).toBeGreaterThan(0);
     expect(screen.getByText(/正在检索论文证据/)).toBeInTheDocument();
     expect(screen.getByText(/late interaction/)).toBeInTheDocument();
 
@@ -391,8 +391,8 @@ describe("AssistantPane multi-session registry", () => {
       expect(screen.getByLabelText("当前会话")).toHaveAttribute("data-session-kind", "conversation");
     });
     await user.click(screen.getByRole("button", { name: "任务", exact: true }));
-    expect(screen.getByRole("button", { name: "打开会话：生成：文献树" })).toHaveTextContent("已完成");
-    await user.click(screen.getByRole("button", { name: "打开会话：生成：文献树" }));
+    expect(screen.getByRole("button", { name: "打开会话：生成：提纲" })).toHaveTextContent("已完成");
+    await user.click(screen.getByRole("button", { name: "打开会话：生成：提纲" }));
 
     expect(screen.getByLabelText("当前会话")).toHaveAttribute("data-session-kind", "artifact_generation");
     expect(screen.getByText(/树形产物已保存/)).toBeInTheDocument();

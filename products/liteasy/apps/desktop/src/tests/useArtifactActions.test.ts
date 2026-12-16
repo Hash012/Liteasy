@@ -1,3 +1,4 @@
+import { createSettingsStore } from "../app/features/settings/settings.store";
 import { createLocalArtifactResultClient } from "../app/features/artifacts/localArtifactResultClient";
 import { createArtifactResultClient } from "../app/features/artifacts/artifactResultClient";
 import { clearStoredAccountSession, storeAccountSession } from "../app/features/account/accountSessionStorage";
@@ -221,6 +222,7 @@ const paper: Paper = {
 };
 
 function renderArtifactActions(options: {
+  variableTransport?: import("../app/features/models/modelHttpClient").ModelTransport;
   activeReaderPaper?: Paper | null;
   allPapers?: Paper[];
   assistantLanguage?: string;
@@ -270,6 +272,7 @@ function renderArtifactActions(options: {
   const hook = renderHook(() =>
     useArtifactActions({
       artifactStore,
+      ...(options.variableTransport ? { variableTransport: options.variableTransport, getGenerationSettings: () => createSettingsStore().getState() } : {}),
       artifactResultClient: {
         delete: deleteArtifactResult,
         list: vi.fn(async () => []),
@@ -602,7 +605,7 @@ describe("useArtifactActions", () => {
     expect(onArtifactTabsChanged).toHaveBeenLastCalledWith([
       expect.objectContaining({ title: "Literature PPT Outline", type: "ppt" })
     ]);
-    expect(runAgentAnalysis).toHaveBeenCalledWith("ppt", expect.any(Function), { sourcePaperIds: ["demo-1"], systemPrompt: getGenerationPrompt("ppt") });
+    expect(runAgentAnalysis).toHaveBeenCalledWith("ppt", expect.any(Function), { idempotencyKey: expect.stringMatching(/^artifact:ppt:/), sourcePaperIds: ["demo-1"], systemPrompt: getGenerationPrompt("ppt") });
     expect(saveArtifactResult).toHaveBeenCalledWith(
       expect.objectContaining({
         agent: expect.objectContaining({ runId: "run-artifact-1" }),
@@ -1685,8 +1688,15 @@ describe("useArtifactActions", () => {
     expect(artifactStore.getCatalog()).toEqual([]);
   });
 
+  test("rejects a comparison with only one paper before submission", () => {
+    const { result, artifactStore } = renderArtifactActions({ imported: true });
+    expect(result.current.startAnalysis("comparison_table")).toContain("两篇");
+    expect(artifactStore.getTasks()).toEqual([]);
+  });
+
   test("starts comparison-table analysis as a first-class artifact type", async () => {
     const { artifactStore, onArtifactTabsChanged, onArtifactTasksChanged, result } = renderArtifactActions({
+      selectedPapers: [paper, { ...paper, id: "second-paper" }],
       imported: true
     });
 
@@ -1923,8 +1933,8 @@ describe("useArtifactActions", () => {
       existingArtifacts: [expect.objectContaining({ artifactId: "artifact-saved-tree" })],
       papers: [paper, secondPaper]
     });
-    expect(message).toBe("已取消重复生成“树形展开”产物。");
-    expect(onAnalysisHint).toHaveBeenLastCalledWith("已取消重复生成“树形展开”产物。");
+    expect(message).toBe("已取消重复生成“提纲”产物。");
+    expect(onAnalysisHint).toHaveBeenLastCalledWith("已取消重复生成“提纲”产物。");
     expect(queueImportForPapers).not.toHaveBeenCalled();
     expect(runAgentAnalysis).not.toHaveBeenCalled();
     expect(onArtifactTasksChanged).not.toHaveBeenCalled();
@@ -1934,7 +1944,7 @@ describe("useArtifactActions", () => {
       recovery: { papers: [paper, secondPaper], chunks: {}, options: { supplementalContext: "original task input" } } });
     let receipt: { message: string; taskIds: string[] } | undefined;
     act(() => { receipt = result.current.startAnalysisWithReceipt("tree", [paper, secondPaper], { supplementalContext: "different requested input" }); });
-    expect(receipt).toEqual({ message: "已取消重复生成“树形展开”产物。", taskIds: [] });
+    expect(receipt).toEqual({ message: "已取消重复生成“提纲”产物。", taskIds: [] });
     expect(artifactStore.getTasks().map((task) => task.id)).toEqual([otherTask]);
   });
 
@@ -2007,7 +2017,7 @@ describe("useArtifactActions", () => {
       message = result.current.handleAssistantArtifact("tree");
     });
 
-    expect(message).toBe("已取消重复生成“树形展开”产物。");
+    expect(message).toBe("已取消重复生成“提纲”产物。");
     expect(runAgentAnalysis).not.toHaveBeenCalled();
     expect(artifactStore.getTasks()).toEqual([]);
   });
@@ -2135,6 +2145,7 @@ describe("useArtifactActions", () => {
       "tree",
       expect.any(Function),
       {
+        idempotencyKey: expect.stringMatching(/^artifact:tree:/),
         regeneratedFromArtifactId: "artifact-original",
         sourcePaperIds: [paper.id],
         supplementalContext: "请结合 Table 2 的 MRR@10 结果。",
@@ -2183,4 +2194,20 @@ test("waits for an interrupted run to settle before resuming the same task", asy
   expect(run).toHaveBeenCalledTimes(2);
   expect(save).toHaveBeenCalledOnce();
   expect(store.getTasks()).toHaveLength(1);
+});
+
+test("paper variable tasks deduplicate, validate the model evidence and publish without opening a tab", async () => {
+  const variableTransport = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ answer: JSON.stringify({
+    variables: [{ symbol: "x", name: "质量", role: "参数", category: "数学符号", definition: "mass", calculation: "", unit: "", scope: "", evidenceIds: ["e1"], interpretationSource: "原文明示" }]
+  }) }) }));
+  const { result, artifactStore, runAgentAnalysis, saveArtifactResult } = renderArtifactActions({ imported: true, variableTransport });
+  const first = result.current.startAnalysisWithReceipt("paper_variables", [paper]);
+  expect(first.taskIds).toHaveLength(1);
+  expect(result.current.startAnalysisWithReceipt("paper_variables", [paper]).taskIds).toEqual(first.taskIds);
+  await vi.waitFor(() => expect(artifactStore.getTasks()[0]).toMatchObject({ status: "completed" }));
+  expect(variableTransport).toHaveBeenCalledTimes(1);
+  expect(runAgentAnalysis).not.toHaveBeenCalled();
+  expect(saveArtifactResult).toHaveBeenCalledTimes(1);
+  expect(artifactStore.getCatalog()[0].variables?.items[0].symbol).toBe("x");
+  expect(artifactStore.getOpenTabs()).toHaveLength(0);
 });

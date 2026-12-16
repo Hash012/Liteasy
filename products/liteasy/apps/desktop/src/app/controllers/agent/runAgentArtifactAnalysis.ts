@@ -9,6 +9,7 @@ import { parseStreamingOutlineMarkdown } from "../../features/artifacts/artifact
 import type { AgentArtifactGenerationOptions } from "../../features/artifacts/useArtifactActions";
 
 const modalityLabels = {
+  paper_variables: "变量总览",
   research_document: "科研文档",
   comparison_table: "对比表",
   layered_graph: "分层关系图",
@@ -67,7 +68,7 @@ function mapArtifactProgressStage(
   return "generating_answer";
 }
 
-function createArtifactIdempotencyKey(artifactType: ArtifactType) {
+export function createArtifactIdempotencyKey(artifactType: ArtifactType) {
   const randomPart = globalThis.crypto?.randomUUID?.() ??
     `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return `artifact:${artifactType}:${randomPart}`;
@@ -124,6 +125,7 @@ export async function runAgentArtifactAnalysis(
   options?: AgentArtifactGenerationOptions
 ) {
   if (artifactType === "research_document") throw new Error("科研文档必须通过已选科研方法和明确保存目标生成");
+  if (artifactType === "paper_variables") throw new Error("请从论文阅读器生成变量总览。");
   if (artifactType === "skill_doc") {
     throw new Error("Skill 文档不是论文分析模态");
   }
@@ -147,7 +149,21 @@ export async function runAgentArtifactAnalysis(
   const message = artifactType === "thin_reading"
     ? `${sourceDescription}${supplementalInstruction}`
     : `${sourceDescription}。完整梳理论文结构、术语关系、方法细节、实验设计与结论边界，并提取可追溯证据。${outlineInstruction}${supplementalInstruction}`;
-  const idempotencyKey = createArtifactIdempotencyKey(artifactType);
+  const idempotencyKey = options?.idempotencyKey ?? createArtifactIdempotencyKey(artifactType);
+  if (options?.reconcileOnly) {
+    let receipt = await client.findRunByRequest?.(idempotencyKey);
+    for (const delay of [500, 1000, 2000]) {
+      if (!receipt?.ok || !receipt.data || ["completed", "failed", "cancelled"].includes(receipt.data.status)) break;
+      onProgress?.({ message: "原任务仍在执行，正在核对结果", progress: 20, stage: "generating_answer" });
+      await new Promise(resolve => setTimeout(resolve, delay));
+      receipt = await client.findRunByRequest?.(idempotencyKey);
+    }
+    if (!receipt?.ok || !receipt.data) throw new Error("无法核对原任务状态，未重复提交。请返回原会话检查。");
+    if (!["completed", "failed", "cancelled"].includes(receipt.data.status)) {
+      throw new Error("原任务仍在执行，请稍后再核对结果。");
+    }
+    return receipt.data;
+  }
   let targetRunId: string | null = null;
   let partialAnswer = "";
   const subtaskDrafts = new Map<string, { content: string; label: string }>();

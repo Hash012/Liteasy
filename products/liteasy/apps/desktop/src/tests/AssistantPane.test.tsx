@@ -1754,6 +1754,7 @@ test.each([["生成PPT", "ppt"], ["/制作提纲", "tree"]] as const)("lazy pape
   expect(await screen.findByRole("button", { name: "预览上下文：CicN" })).toBeInTheDocument();
   await user.type(input, command);
   await user.click(screen.getByRole("button", { name: "发送" }));
+  if (type === "ppt") await user.click(await screen.findByRole("button", { name: "生成 PPT" }));
   await waitFor(() => expect(fixture.prepare).toHaveBeenCalledWith(["cicada"]));
   expect(fixture.captureFulltext).not.toHaveBeenCalled();
   expect(generate).not.toHaveBeenCalled();

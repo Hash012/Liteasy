@@ -26,7 +26,10 @@ export type AiDiagnosticEvent = {
   attemptId: string;
   operationId: string;
   retryId?: string;
-  outcome: "failed" | "recovered";
+  outcome: "failed" | "recovered" | "created" | "started" | "succeeded" | "cancelled";
+  capability?: string;
+  durationMs?: number;
+  taskStage?: string;
   feature: AiFeature;
   mode: AiMode;
   phase: AiPhase;
@@ -98,12 +101,13 @@ export type AiDiagnosticAttempt = {
 
 export type AiOperation = ReturnType<typeof beginAiOperation>;
 
-export function beginAiOperation(feature: AiFeature, mode: AiMode, options: { sameAuthority?: boolean } = {}) {
+export function beginAiOperation(feature: AiFeature, mode: AiMode, options: { sameAuthority?: boolean; capability?: string; operationId?: string } = {}) {
   const session = currentAccount();
   const binding = session?.endpoint && aiDiagnosticsEnabled(session) ? captureBinding(session.endpoint) : undefined;
   const actor = binding?.actorKey;
   const revision = actor ? preferenceRevisions.get(actor) ?? 0 : 0;
-  const operationId = crypto.randomUUID();
+  const operationId = options.operationId ?? crypto.randomUUID();
+  const createdAt = Date.now();
   const failed = new Set<string>();
   const started = (retryId?: string): AiDiagnosticAttempt => ({
     attemptId: crypto.randomUUID(), operationId, feature, retryId,
@@ -114,12 +118,14 @@ export function beginAiOperation(feature: AiFeature, mode: AiMode, options: { sa
     return Boolean(actor && binding?.generation === getAccountSessionGeneration() &&
       (preferenceRevisions.get(actor) ?? 0) === revision && aiDiagnosticsEnabled(session));
   }
-  function record(attempt: AiDiagnosticAttempt, outcome: AiDiagnosticEvent["outcome"], error?: AiDiagnosticError, phase?: AiPhase) {
+  function record(attempt: AiDiagnosticAttempt, outcome: AiDiagnosticEvent["outcome"], error?: AiDiagnosticError, phase?: AiPhase, taskStage?: string) {
     if (!actor || !current()) return;
     const code = diagnosticCode(error?.code);
     const status = error?.status;
     const traceId = error?.traceId;
     const event: AiDiagnosticEvent = {
+      ...(taskStage ? { taskStage } : {}),
+      ...(options.capability ? { capability: options.capability, durationMs: Math.max(0, Date.now() - createdAt) } : {}),
       id: crypto.randomUUID(), attemptId: attempt.attemptId, operationId, ...(attempt.retryId ? { retryId: attempt.retryId } : {}), outcome, feature, mode, phase: phase ?? error?.phase ?? classifyAiError(code).phase,
       code, occurredAt: new Date().toISOString(), version: aiDiagnosticVersion,
       ...(typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? { httpStatus: status } : {}),
@@ -130,6 +136,9 @@ export function beginAiOperation(feature: AiFeature, mode: AiMode, options: { sa
   }
   return {
     start: started,
+    lifecycle(attempt: AiDiagnosticAttempt, outcome: AiDiagnosticEvent["outcome"], error?: AiDiagnosticError, taskStage?: string) {
+      if (options.capability) record(attempt, outcome, error, "execution", taskStage);
+    },
     failure(attempt: AiDiagnosticAttempt, error: unknown, signal?: AbortSignal, phase?: AiPhase, fallback = "unknown") {
       if (isAiCancellation(error, signal) || error instanceof AccountRequestNotDispatchedError && error.code === "account_session_changed") return;
       if (attempt.retryId) failed.add(attempt.retryId);
@@ -164,7 +173,7 @@ export async function flushAiDiagnostics(endpoint: string, externalSignal: Abort
     binding.assertCurrent();
     if (!aiDiagnosticsEnabled(session)) return false;
     const response = await accountAuthenticatedFetch(`${binding.endpoint}/v1/account/diagnostics/ai`, {
-      body: JSON.stringify({ schemaVersion: 1, events }), method: "POST", signal: controller.signal,
+      body: JSON.stringify({ schemaVersion: events.some(event => event.capability) ? 2 : 1, events }), method: "POST", signal: controller.signal,
       headers: { Authorization: `Bearer ${session.sessionId}`, "Content-Type": "application/json" }, redirect: "error"
     });
     if (!response.ok || controller.signal.aborted) return false;

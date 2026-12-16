@@ -1,3 +1,4 @@
+import { isVariableResult } from "../paper-variables/variableAnalysis";
 import { researchDocumentSchema, researchDocumentMarkdown } from "../research-skills/researchDocument";
 import { artifactMetadataIssueCount, projectArtifactMetadata } from "./artifactMetadataProjection";
 import { invoke } from "@tauri-apps/api/core";
@@ -22,6 +23,7 @@ type ArtifactCatalogTransport = {
 };
 
 const artifactTypes = new Set<ArtifactType>([
+  "paper_variables",
   "research_document",
   "comparison_table",
   "layered_graph",
@@ -96,6 +98,7 @@ function isCachedArtifact(value: unknown): value is ArtifactTab {
     return false;
   }
   const candidate = value as Partial<ArtifactTab>;
+  if (candidate.type === "paper_variables" && !isVariableResult(candidate.variables)) return false;
   if (candidate.type === "research_document") {
     const parsed = researchDocumentSchema.safeParse(candidate.researchDocument);
     if (!parsed.success || candidate.answer !== researchDocumentMarkdown(parsed.data)) return false;

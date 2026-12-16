@@ -1,3 +1,4 @@
+import { beginAiOperation } from "../../features/ai-diagnostics/aiDiagnostics";
 import { evidenceReportFromAnchors } from "../../features/evidence/evidenceAdapters";
 import { executeWorkspaceWriteConfirmation, WORKSPACE_WRITE_ACTION } from "./workspaceWriteConfirmation";
 import { formatAssistantConversationContext } from "../../features/assistant/assistantConversationContext";
@@ -189,8 +190,39 @@ async function executeKnowledgeTurn(
     const activityId = `${input.runId}:artifact-authoring`;
     input.reportManagerActivity({ activityId, kind: "handoff", label: "创作结构化内容", status: "running", detail: "正在依据来源编写并校验可保存的内容。" });
     try {
+      const limit = agentContextLimit(settings["assistant.context_window"]);
+      const task = environment.activity?.artifactTasks.find(item =>
+        item.recovery?.options?.idempotencyKey === request.idempotencyKey);
       const result = await runArtifactAuthoring({ artifactType, instruction: question, source, evidenceIds, signal,
-        generate: (authorRequest) => gateway.generateAnswer({ ...authorRequest, prompt: withGenerationPrompt(authorRequest.prompt, getGenerationPrompt(artifactPromptTask(artifactType), settings)), ...(images?.length ? { images } : {}), model: getModelForSettings(settings), provider: getActiveModelProvider(settings) })
+        checkpoint: task && environment.assetScopeId && !images?.length ? {
+          scope: task.operationId ?? environment.assetScopeId, taskId: task.id,
+          settings: JSON.stringify([task.generationKey, getGenerationPrompt(artifactPromptTask(artifactType), settings)])
+        } : undefined,
+        availableSourceTokens: (prompt, schema) => limit - Math.min(4096, Math.floor(limit / 4)) - 768 - modelInputTokens({
+          prompt: withGenerationPrompt(prompt, getGenerationPrompt(artifactPromptTask(artifactType), settings)),
+          images, outputFormat: { name: "liteasy_authored_artifact", schema, strict: true }
+        }),
+        generate: async (authorRequest, purpose: "authoring" | "repair" = "authoring") => {
+          const report = (() => {
+            if (!task?.operationId) return;
+            try {
+              const operation = beginAiOperation("other", getModelForSettings(settings) === "liteasy-cloud" ? "cloud" : "direct",
+                { capability: artifactType, operationId: task.operationId });
+              const attempt = operation.start();
+              return (outcome: "failed" | "succeeded" | "cancelled") => {
+                try { operation.lifecycle(attempt, outcome, undefined, purpose); } catch { /* optional telemetry */ }
+              };
+            } catch { return; }
+          })();
+          try {
+            const response = await gateway.generateAnswer({ ...authorRequest, capability: artifactPromptTask(artifactType) as import("../../features/models/modelGateway").GenerateAnswerInput["capability"], prompt: withGenerationPrompt(authorRequest.prompt, getGenerationPrompt(artifactPromptTask(artifactType), settings)), ...(images?.length ? { images } : {}), model: getModelForSettings(settings), provider: getActiveModelProvider(settings) });
+            report?.("succeeded");
+            return response;
+          } catch (error) {
+            report?.(signal?.aborted ? "cancelled" : "failed");
+            throw error;
+          }
+        }
       });
       input.reportManagerActivity({ activityId, kind: "handoff", label: "内容校验通过", status: "completed", detail: "内容已交回生成任务，等待资源保存。" });
       return result;
@@ -247,7 +279,8 @@ async function executeKnowledgeTurn(
     agentCoreContext: coreTurn.runtimeContext.prompt,
     artifactType,
     conversationHistory,
-    enableVisualizationDecisionPlanner: true,
+    enableVisualizationDecisionPlanner: false,
+    authorFromEvidence: author,
     mode: request.input.mode,
     onDelta: artifactType
       ? (delta) => reportDelta(delta)
@@ -260,18 +293,12 @@ async function executeKnowledgeTurn(
     question,
     signal
   });
-  const authored = artifactType === "ppt" || artifactType === "tree"
-    ? await author([
-      answer.content,
-      ...(answer.analysis?.evidence ?? []).map((evidence) => `[${evidence.id}] ${evidence.paperTitle} · 第 ${evidence.page} 页\n${evidence.quote}`)
-    ].join("\n\n"), answer.analysis?.evidence.map((evidence) => evidence.id) ?? [])
-    : undefined;
   return {
     citations: answer.citations,
     confidence: answer.confidence,
-    message: authored?.message ?? answer.content,
+    message: answer.content,
     metadata: JSON.parse(JSON.stringify({
-      authoredArtifact: authored?.authoredArtifact,
+      authoredArtifact: answer.authoredArtifact,
       analysis: answer.analysis,
       artifactWorkflow: answer.artifactWorkflow,
       audit: answer.audit,

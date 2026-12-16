@@ -14,6 +14,7 @@ export type ModelOutputFormat = {
 };
 
 export type GenerateAnswerInput = {
+  capability?: "paper_variables" | "tree" | "ppt" | "thin_reading" | "mindmap" | "layered_graph" | "comparison_table" | "visualization" | "assistant" | "quick_ask" | "other";
   model: string;
   diagnosticRetryId?: string;
   diagnosticAttempt?: AiDiagnosticAttempt;

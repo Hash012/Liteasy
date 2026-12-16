@@ -226,6 +226,7 @@ export function createHttpModelClient({
     }
     const transportRequest: ModelTransportRequest = {
       body: JSON.stringify({
+        capability: input.capability ?? "other",
         ...(input.outputFormat ? { outputFormat: input.outputFormat } : {}),
         prompt: input.prompt,
         ...(input.images?.length ? { images: input.images } : {})

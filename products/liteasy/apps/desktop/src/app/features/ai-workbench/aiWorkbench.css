@@ -33,8 +33,21 @@
 
 .ai-generation-options { display: grid; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--colorNeutralStroke2); }
 .ai-capability[aria-pressed="true"] { border-color: var(--colorBrandStroke1); background: var(--colorBrandBackground2); }
+.assistant-generation-confirmation, .artifact-task-panel { display: grid; gap: 10px; border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; padding: 12px; }
+.assistant-generation-confirmation dl { display: grid; gap: 7px; margin: 0; font-size: 12px; }
+.assistant-generation-confirmation dl > div { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; }
+.assistant-generation-confirmation dt { color: var(--colorNeutralForeground3); }
+.assistant-generation-confirmation dd { margin: 0; overflow-wrap: anywhere; }
+.assistant-generation-confirmation-actions, .artifact-task-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.artifact-task-panel h2, .artifact-task-panel h3 { margin: 0; }
+.artifact-task-panel h2 span { color: var(--colorBrandForeground1); }
+.artifact-task-panel > section { display: grid; gap: 8px; }
+.artifact-task-row { display: grid; gap: 6px; border: 1px solid var(--colorNeutralStroke2); border-radius: 4px; padding: 10px; }
+.artifact-task-row p { margin: 0; color: var(--colorNeutralForeground2); font-size: 12px; }
+.artifact-task-row details { font-size: 12px; }
 
 .ai-folder-toggle.fui-Button { width: 100%; justify-content: flex-start; text-align: start; }
 .ai-paper-folder > div[hidden] { display: none; }
 
 .ai-paper-confirm { flex-wrap: wrap; }
+@media (min-width: 850px) { .ai-capability-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

@@ -10,3 +10,9 @@
 .visualization-tab .html-demo-preview__meta strong { color: #1d2b36; font-size: 14px; line-height: 1.4; }
 .visualization-tab .html-demo-preview__meta span { color: #647681; font-size: 12px; line-height: 1.5; }
 .visualization-tab .html-demo-preview__frame { background: #fff; border: 1px solid #d8e1e8; border-radius: 8px; min-height: 420px; width: 100%; }
+.visualization-artifact-host { background: var(--colorNeutralBackground1, #fff); border: 1px solid var(--colorNeutralStroke2, #d8e1e8); border-radius: 8px; display: grid; gap: 8px; padding: 8px; }
+.visualization-artifact-host__toolbar, .visualization-artifact-host__feedback { align-items: center; display: flex; gap: 6px; justify-content: flex-end; }
+.visualization-artifact-host__toolbar > strong { color: var(--colorNeutralForeground2, #53636f); font-size: 12px; margin-right: auto; }
+.visualization-artifact-host__feedback { border-top: 1px solid var(--colorNeutralStroke2, #d8e1e8); flex-wrap: wrap; justify-content: flex-start; padding-top: 6px; }
+.visualization-artifact-host__feedback details { margin-right: auto; }
+.visualization-artifact-host__feedback summary { cursor: pointer; font-size: 12px; }

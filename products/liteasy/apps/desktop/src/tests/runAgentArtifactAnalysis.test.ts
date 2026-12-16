@@ -47,6 +47,15 @@ test("submits modal analysis through the public Agent client", async () => {
   expect(send.mock.calls[0][0].message).not.toContain("总节点不超过 60");
 });
 
+test("reuses the persisted idempotency key when replaying a recovered generation", async () => {
+  const run = { apiVersion: "liteasy.agent/v1" as const, createdAt: "2026-07-20T00:00:00.000Z", events: [],
+    idempotencyKey: "recovered-key", input: { artifactType: "mindmap" as const, message: "analysis", mode: "qa" as const },
+    runId: "run-1", sessionId: "session-1", status: "completed" as const };
+  const send = vi.fn(async () => ({ data: run, ok: true as const }));
+  await runAgentArtifactAnalysis(createClient(send), "mindmap", undefined, { idempotencyKey: "artifact:mindmap:stable" });
+  expect(send.mock.calls[0][1]).toMatchObject({ idempotencyKey: "artifact:mindmap:stable" });
+});
+
 test("projects thin-reading root phases into dedicated task stages", async () => {
   let listener: Parameters<FrontendAgentClient["subscribe"]>[0] | undefined;
   const subscribe = vi.fn((nextListener: Parameters<FrontendAgentClient["subscribe"]>[0]) => {
@@ -636,4 +645,26 @@ test("starts a fresh visible draft after reconnecting instead of concatenating J
   }, (next) => { listener = next; return () => {}; });
   await runAgentArtifactAnalysis(client, "thin_reading", progress);
   expect(progress.mock.calls.at(-1)?.[0].partialAnswer).toBe("继续后的正文");
+});
+
+test("reconciles an interrupted request without resending unknown work", async () => {
+  const client = createClient(vi.fn());
+  client.findRunByRequest = vi.fn(async () => ({ ok: true as const, data: null }));
+  await expect(runAgentArtifactAnalysis(client, "tree", undefined, {
+    reconcileOnly: true, idempotencyKey: "original-key"
+  })).rejects.toThrow("未重复提交");
+  expect(client.findRunByRequest).toHaveBeenCalledWith("original-key");
+  expect(client.send).not.toHaveBeenCalled();
+});
+
+test("polls the original run until completion without generating again", async () => {
+  const client = createClient(vi.fn());
+  client.findRunByRequest = vi.fn().mockResolvedValueOnce({ ok: true, data: { status: "running" } })
+    .mockResolvedValueOnce({ ok: true, data: { status: "completed" } });
+  const result = await runAgentArtifactAnalysis(client, "tree", undefined, {
+    reconcileOnly: true, idempotencyKey: "original-key"
+  });
+  expect(result.status).toBe("completed");
+  expect(client.findRunByRequest).toHaveBeenCalledTimes(2);
+  expect(client.send).not.toHaveBeenCalled();
 });

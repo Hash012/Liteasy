@@ -97,6 +97,7 @@ function createSessionId(now: () => number, randomId: () => string) {
 }
 
 const artifactTypeLabels: Record<ArtifactType, string> = {
+  paper_variables: "变量总览",
   research_document: "科研文档",
   comparison_table: "论文对比表",
   layered_graph: "分层关系图",
@@ -104,7 +105,7 @@ const artifactTypeLabels: Record<ArtifactType, string> = {
   ppt: "演示文稿",
   skill_doc: "技能文档",
   thin_reading: "薄读",
-  tree: "文献树"
+  tree: "提纲"
 };
 
 const artifactStageLabels: Record<ArtifactTask["stage"], string> = {

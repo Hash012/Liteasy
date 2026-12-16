@@ -159,6 +159,8 @@ test("natural thin-reading requests prefer an explicit paper and retain the user
   await user.type(input, "请用薄读风格解释方法和动机 @");
   await user.click(screen.getAllByRole("button", { name: /Paper Alpha/ })[0]);
   await user.click(screen.getByRole("button", { name: "发送" }));
+  expect(generate).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "薄读" }));
   expect(generate).toHaveBeenCalledWith("thin_reading", ["paper-a"], expect.stringContaining("解释方法和动机"), undefined, generationPromptTasks.thin_reading.prompt, expect.objectContaining({ kind: "conversation_action", parentConversationId: expect.any(String), triggerMessageId: expect.any(String) }));
   expect(client.send).not.toHaveBeenCalled();
 });

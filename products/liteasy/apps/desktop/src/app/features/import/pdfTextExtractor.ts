@@ -1,15 +1,11 @@
-import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import { loadPdfDocument, hasPdfFontError } from "../pdf/pdfDocumentLoader";
 import type { PDFPageProxy } from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
 import { joinPdfTextItems, normalizePdfPageText } from "../pdf/pdfTextItems";
 import { normalizePdfTextForSearch } from "../pdf/pdfTextSearch";
-import { ensureReadableStreamAsyncIterator } from "../pdf/pdfStreamCompatibility";
 import type { RetrievalChunk } from "../retrieval/retrieval.types";
 import type { Paper } from "../workspace/workspace.types";
 import { extractPdfTitleHint } from "../metadata/pdfTitleEvidence";
 
-ensureReadableStreamAsyncIterator();
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export type ExtractedPdfPage = {
   textExtraction?: "embedded" | "mineru" | "ocr";
@@ -212,7 +208,7 @@ export async function extractPdfPages(
   options: PdfExtractionOptions = {}
 ): Promise<ExtractedPdfPage[]> {
   options.signal?.throwIfAborted();
-  const loading = pdfjsLib.getDocument(sourcePath);
+  const loading = loadPdfDocument(sourcePath);
   let worker: PdfOcrWorker | null = null;
   const abort = () => { void Promise.resolve(loading.destroy()).catch(() => {}); void worker?.terminate().catch(() => {}); };
   options.signal?.addEventListener("abort", abort, { once: true });
@@ -229,6 +225,10 @@ export async function extractPdfPages(
       const content = await page.getTextContent();
       options.signal?.throwIfAborted();
       const text = normalizePdfPageText(joinPdfTextItems(content.items));
+      // A page number or Latin formula can survive even when all CJK glyphs failed.
+      if (!/[一-鿿ぁ-ヿ가-힣]/u.test(text) && await hasPdfFontError(page)) {
+        throw new Error(`第 ${pageNumber} 页字体加载失败，文字可能不完整。请重新打开文献后重试。`);
+      }
       if (text) {
         pages.push({ page: pageNumber, text, textExtraction: "embedded" });
       } else {
@@ -276,7 +276,7 @@ export async function extractPdfChunksForPaper(
 
 /** Read only the title page for bibliographic recognition, without triggering OCR. */
 export async function extractPdfRecognitionEvidence(source: string | Uint8Array) {
-  const document = await pdfjsLib.getDocument(source).promise;
+  const document = await loadPdfDocument(source).promise;
   try {
     const page = await document.getPage(1);
     const content = await page.getTextContent();

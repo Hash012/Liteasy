@@ -1383,7 +1383,7 @@ export function useObjectWorkbenchController(input: {
       const current = await currentBoardFor();
       return repository.removeConnection(refOf(current), edgeId);
     }, true, true),
-    createBoard: (title: string) =>
+    createBoard: (title: string, rethrow = false) =>
       perform(async () => {
         const object = await repository.create({
           title,
@@ -1391,7 +1391,7 @@ export function useObjectWorkbenchController(input: {
           content: { schema: "liteasy.board/v1", payload: { description: "" } },
         });
         boardRef.current = object;
-      }),
+      }, rethrow),
     createNote: (text: string, position?: Placement["position"]) =>
       perform(async () => {
         const board = await ensureBoard();

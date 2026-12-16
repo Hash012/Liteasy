@@ -149,6 +149,15 @@ export function useExternalNoteController(input: { scopeId: string; visible: boo
     setDraft(text: string) { if (current.current) replace({ ...current.current, draft: text }); },
     setEditing(editing: boolean) { if (current.current) replace({ ...current.current, editing }); },
     save,
+    async saveForClose() {
+      await save();
+      return valid() && current.current?.draft === current.current?.snapshot.text;
+    },
+    close() {
+      if (current.current) drafts.current.delete(keyOf(current.current.snapshot));
+      generation.current++;
+      replace(undefined);
+    },
     async reload() {
       const active = current.current;
       if (!active || busyRef.current) return;

@@ -63,14 +63,15 @@ export function mountThinReadingBrowserFixture(
             summary: "这条论文外线索来自可追溯的主题检索。",
             withinPaperClosure: false,
             evidence: {
-              ...fixture.rootSeed.evidence,
+              claims: [], paperEvidence: [], paperEvidenceSpans: [],
               externalKnowledge: [sourceId],
               externalSources: [{
                 abstract: "A verified Crossref topic result.", authors: ["J. Jumper"],
+                confidence: 0.9, confidenceBasis: "topic_search" as const,
                 id: sourceId, provider: "crossref" as const, relation: "topic_search" as const,
                 relevance: 0.9, retrievalQuery: "protein structure prediction", sourceId: "10.1038/s41586-021-03819-2",
                 sourceRecordUrl: "https://api.crossref.org/works/10.1038%2Fs41586-021-03819-2",
-                title: "Highly accurate protein structure prediction with AlphaFold", url: "https://doi.org/10.1038/s41586-021-03819-2"
+                title: "Highly accurate protein structure prediction with AlphaFold", url: "https://doi.org/10.1038/s41586-021-03819-2", year: 2021
               }],
               summarySentences: [{ evidenceIds: [], externalKnowledge: [sourceId], id: "external-fixture-sentence", status: "weak" as const, text: "这条论文外线索来自可追溯的主题检索。" }]
             }
@@ -126,7 +127,7 @@ export function mountReaderEvidenceBrowserFixture(container: HTMLElement | null)
   if (!container) throw new Error("PDF evidence fixture container is missing.");
   function Fixture() {
     const [zoom, setZoom] = useState(100);
-    return React.createElement("main", { "aria-label": "PDF evidence browser fixture" },
+    return React.createElement("main", { "aria-label": "PDF evidence browser fixture", style: { height: "calc(100vh - 40px)", width: "100vw" } },
       React.createElement("button", { "aria-label": "缩小 PDF 页面", onClick: () => setZoom((current) => Math.max(70, current - 10)), type: "button" }, "-"),
       React.createElement("span", null, `显示比例 ${zoom}%`),
       React.createElement("button", { "aria-label": "放大 PDF 页面", onClick: () => setZoom((current) => Math.min(180, current + 10)), type: "button" }, "+"),

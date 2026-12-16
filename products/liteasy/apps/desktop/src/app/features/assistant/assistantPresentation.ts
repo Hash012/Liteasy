@@ -72,6 +72,18 @@ export function getAssistantErrorMessage(
   error: unknown,
   _options: { developerDiagnostics?: boolean } = {}
 ) {
+  if (error && typeof error === "object" && "code" in error && typeof error.code === "string") {
+    const hints = new Map([
+      ["model_provider_timeout", "模型响应超时，请缩小资料范围后重试。"],
+      ["desktop_timeout", "连接超时，请检查网络后重试。"],
+      ["model_response_incomplete", "模型响应中断，未收到完整结果，请重试。"],
+      ["model_provider_rate_limited", "模型请求过于频繁，请稍后重试。"],
+      ["model_prompt_too_large", "资料超出模型输入限制，请减少资料后重试。"],
+      ["source_access_revoked", "当前账号无法访问来源，请检查文献授权。"]
+    ]);
+    const hint = hints.get(error.code);
+    if (hint) return hint;
+  }
   const code = assistantErrorCode(error);
   return code === "assistant_service_unavailable"
     ? "暂时无法回复，请稍后重试。"

@@ -9,6 +9,7 @@ test.each(["薄读是什么？", "不要薄读，只回答我的问题", "你好
 });
 
 test.each([
+  ["生成文献树", "tree"], ["总结提纲", "tree"], ["生成关系图", "layered_graph"],
   ["/制作PPT", "ppt"], ["/制作提纲", "tree"], ["制作学习大纲", "tree"],
   ["生成PPT大纲", "ppt"], ["/生成思维导图", "mindmap"],
   ["/生成对比表", "comparison_table"], ["/生成分层关系图", "layered_graph"],

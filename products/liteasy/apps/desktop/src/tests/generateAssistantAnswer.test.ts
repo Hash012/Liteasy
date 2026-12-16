@@ -1121,7 +1121,7 @@ test("does not send model routing settings with a cloud assistant request", asyn
   });
 
   expect(requests[0].url).toBe("https://liteasy.example.com/model-proxy/v1/model/generate");
-  expect(JSON.parse(requests[0].body)).toEqual({ prompt: expect.stringContaining("总结这篇论文的核心方法") });
+  expect(JSON.parse(requests[0].body)).toEqual({ capability: "assistant", prompt: expect.stringContaining("总结这篇论文的核心方法") });
 });
 
 test("injects agent core context into qa generation prompts", async () => {
@@ -2558,7 +2558,7 @@ test("runs thin-reading through the DeepSeek provider without downgrading to moc
     }
   });
 
-  expect(JSON.parse(requests[0].body)).toEqual({ prompt: expect.any(String), outputFormat: expect.any(Object) });
+  expect(JSON.parse(requests[0].body)).toEqual({ capability: "thin_reading", prompt: expect.any(String), outputFormat: expect.any(Object) });
   expect(result.executionTrace).toMatchObject({
     backend: "dev_cloud",
     mode: "live",
@@ -4208,7 +4208,7 @@ test("accepts a DeepSeek mechanism anchor without entering structured-output rep
           status: 200
         };
       }
-      expect(body).toEqual({ prompt: expect.any(String), outputFormat: expect.any(Object) });
+      expect(body).toEqual({ capability: "thin_reading", prompt: expect.any(String), outputFormat: expect.any(Object) });
       prompts.push(String(body.prompt));
       if (body.outputFormat?.schema) {
         outputSchemas.push(body.outputFormat.schema);
@@ -8232,4 +8232,28 @@ test.each([
   expect(result.audit).toMatchObject({ checkerKind: "structural_rules", status: "failed", semanticStatus: "unverified", remoteAttempt: { status: "failed", reason } });
   expect(result.audit.verdict).not.toBe("pass");
   expect(result.audit.rationale).not.toContain("provider-private-body");
+});
+
+test.each(["tree", "ppt"] as const)("authors %s directly from evidence without prose or remote audit", async artifactType => {
+  const modelTransport = vi.fn(liveModelTransport);
+  const auditTransport = vi.fn(liveAuditTransport);
+  const authorFromEvidence = vi.fn(async (source: string, ids: string[]) => {
+    expect(source).toContain("interest rates");
+    expect(ids.length).toBeGreaterThan(0);
+    return {
+      message: "Finance",
+      trace: { backend: "http_service", mode: "live", provider: "openai", source: "cloud_proxy", endpoint: "https://example.org" } as const,
+      authoredArtifact: artifactType === "tree"
+        ? { version: "liteasy.authored-artifact/v1" as const, kind: "outline" as const, title: "Finance", nodes: [{ id: "a", parentId: null, label: "Finance", evidenceIds: ids }] }
+        : { version: "liteasy.authored-artifact/v1" as const, kind: "slides" as const, title: "Finance", slides: [{ id: "a", title: "Finance", markdown: "rates", notes: "", evidenceIds: ids }] }
+    };
+  });
+  const result = await generateAssistantAnswer({ artifactType, modelTransport, auditTransport, authorFromEvidence,
+    selectedPapers: [{ id: "p", title: "Finance" }], mode: "qa", question: "interest rates", settings: createSettingsStore().getState(),
+    importedChunksByPaperId: { p: [{ page: 1, paperId: "p", paperTitle: "Finance", snippet: "interest rates affect markets", summary: "interest rates", tags: [] }] }
+  });
+  expect(result.authoredArtifact?.title).toBe("Finance");
+  expect(authorFromEvidence).toHaveBeenCalledTimes(1);
+  expect(modelTransport).not.toHaveBeenCalled();
+  expect(auditTransport).not.toHaveBeenCalled();
 });

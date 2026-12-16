@@ -1,12 +1,11 @@
+import { loadPdfDocument } from "../pdf/pdfDocumentLoader";
 import { OptionPicker } from "../../shared/ui/productPrimitives";
 import { useEffect, useRef, useState } from "react";
 import { Button, Field, Spinner } from "@fluentui/react-components";
-import * as pdfjs from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { ArtifactExportPayload } from "../artifacts/artifactExport.types";
 import { exportPreviewGeometry, type ExportPreviewMode } from "./exportPreviewGeometry";
 import "./documentExport.css";
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 type ReadyDocument = { payload: ArtifactExportPayload; document: pdfjs.PDFDocumentProxy };
 export function ExportPdfPreview({ payload }: { payload: ArtifactExportPayload }) {
@@ -40,7 +39,7 @@ export function ExportPdfPreview({ payload }: { payload: ArtifactExportPayload }
     setReady(undefined); setPage(1); setError(""); setPainted(undefined);
     let task: pdfjs.PDFDocumentLoadingTask | undefined;
     try {
-      task = pdfjs.getDocument({ data: Uint8Array.from(atob(payload.content), char => char.charCodeAt(0)) });
+      task = loadPdfDocument({ data: Uint8Array.from(atob(payload.content), char => char.charCodeAt(0)) });
       void task.promise.then(document => { if (active) setReady({ payload, document }); }).catch(() => { if (active) setError("PDF 预览读取失败，请重新生成。"); });
     } catch { setError("PDF 预览读取失败，请重新生成。"); }
     return () => {

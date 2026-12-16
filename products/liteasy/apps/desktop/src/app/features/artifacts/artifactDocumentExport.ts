@@ -19,6 +19,7 @@ import type { ThinReadingEvidenceSpan, ThinReadingFigureRecommendation } from ".
 export type { ArtifactDocumentFormat, ArtifactExportPayload } from "./artifactExport.types";
 
 const artifactTypeLabels: Record<ArtifactType, string> = {
+  paper_variables: "变量总览",
   research_document: "科研文档",
   comparison_table: "文献对比",
   layered_graph: "分层关系图",

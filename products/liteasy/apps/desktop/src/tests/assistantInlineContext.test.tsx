@@ -129,6 +129,7 @@ test("a context name containing 薄读 never becomes a generation command, but e
   input.setSelectionRange(input.value.length, input.value.length);
   await user.keyboard(" 生成 PPT");
   await user.click(screen.getByRole("button", { name: "更新并发送" }));
+  await user.click(await screen.findByRole("button", { name: "生成 PPT" }));
   await waitFor(() => expect(generate).toHaveBeenCalledWith("ppt", undefined, expect.stringContaining("注意力薄读 请解释核心方法 生成 PPT"), note.contextRefs, getGenerationPrompt("ppt"), expect.objectContaining({ kind: "conversation_action", parentConversationId: expect.any(String), triggerMessageId: expect.any(String) })));
 });
 

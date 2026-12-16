@@ -90,7 +90,7 @@ test("distinguishes unavailable PDF access from an account authorization failure
     subjectId: "user-1"
   });
 
-  await expect(client.startAndWait(generation())).rejects.toMatchObject({ reasonCode: "source_unavailable" });
+  await expect(client.startAndWait(generation())).rejects.toMatchObject({ reasonCode: "source_access_revoked" });
 });
 
 test("polls active requests with server delay clamped to 250..2000", async () => {

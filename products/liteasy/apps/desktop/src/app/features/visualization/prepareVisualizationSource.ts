@@ -10,24 +10,28 @@ export async function prepareVisualizationSource(request: ThinReadingVisualizati
   readPdf(path: string): Promise<Uint8Array>;
   getChunks(id: string): RetrievalChunk[];
 }): Promise<ThinReadingSubmittedSource> {
+  const sourceFailure = (reasonCode: "source_unavailable" | "source_access_revoked") => new VisualizationOrchestrationClientError(reasonCode);
   const artifact = (await input.list()).find((entry) => entry.artifactId === request.artifactId);
   const document = artifact?.thinReadingDocument;
-  if (document?.version !== "liteasy.thin-reading/v2") throw new VisualizationOrchestrationClientError("source_unavailable");
+  if (document?.version !== "liteasy.thin-reading/v2") throw sourceFailure("source_unavailable");
   const node = document.nodes[request.nodeId];
+  if (!node || node.id !== request.nodeId || !document.paperIds.includes(node.evidence.paperEvidenceSpans?.find((span) => request.evidenceIds.includes(span.id))?.paperId ?? "")) {
+    throw sourceFailure("source_unavailable");
+  }
   const decision = node?.visualizationDecision;
   const spans = node?.evidence.paperEvidenceSpans?.filter((span) => request.evidenceIds.includes(span.id)) ?? [];
   const paper = input.getPaper(document.paperIds[0]);
-  if (decision?.status !== "accepted" || !paper?.sourcePath || paper.sourcePath.startsWith("org://") ||
-      paper.libraryReference?.scopeType === "organization" || spans.length !== request.evidenceIds.length ||
+  if (decision?.status !== "accepted" || !paper?.sourcePath || spans.length !== request.evidenceIds.length ||
       spans.some((span) => span.paperId !== paper.id || !span.page)) {
-    throw new VisualizationOrchestrationClientError("source_unavailable");
+    throw sourceFailure("source_unavailable");
   }
+  if (paper.sourcePath.startsWith("org://") || paper.libraryReference?.scopeType === "organization") throw sourceFailure("source_access_revoked");
   const bytes = await input.readPdf(paper.sourcePath).catch(() => {
-    throw new VisualizationOrchestrationClientError("source_unavailable");
+    throw sourceFailure("source_unavailable");
   });
   const hash = await sha256Hex(bytes);
   const recordedHash = paper.contentHash ?? /^paper-([a-f0-9]{64})$/.exec(paper.id)?.[1];
-  if (recordedHash && recordedHash !== hash) throw new VisualizationOrchestrationClientError("source_unavailable");
+  if (recordedHash && recordedHash !== hash) throw sourceFailure("source_unavailable");
   const chunks = input.getChunks(paper.id);
   const normalize = (value: string) => value.normalize("NFKC").replace(/\s+/g, " ").trim();
   if (spans.some((span) => {
@@ -35,7 +39,7 @@ export async function prepareVisualizationSource(request: ThinReadingVisualizati
     return anchor?.source.documentHash
       ? anchor.source.documentHash !== hash || normalize(anchor.snapshot.quote ?? "") !== normalize(span.quote)
       : !recordedHash || !chunks.some((chunk) => chunk.page === span.page && normalize(chunk.snippet).includes(normalize(span.quote)));
-  })) throw new VisualizationOrchestrationClientError("source_unavailable");
+  })) throw sourceFailure("source_unavailable");
   request.signal.throwIfAborted();
   return {
     kind: paper.libraryReference ? "managed_pdf" : "local_pdf",

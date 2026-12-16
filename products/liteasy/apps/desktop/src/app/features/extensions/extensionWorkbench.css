@@ -25,3 +25,5 @@
 .extension-page :is(.extension-library-card, .workflow-run-layout > *) { min-width: 0; overflow-wrap: anywhere; }
 .extension-library-card { box-shadow: var(--shadow-card); }
 .extension-page > p[role="status"] { padding: 12px; border: 1px dashed var(--border-default); border-radius: 8px; color: var(--text-muted); }
+
+.settings-content > .extension-page { height: auto; overflow: visible; padding: 12px; }

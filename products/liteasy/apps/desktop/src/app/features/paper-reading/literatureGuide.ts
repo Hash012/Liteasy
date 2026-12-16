@@ -76,6 +76,7 @@ export function createGuideGenerator(getSettings: () => SettingsState, getProfil
     const profile = supplied.level === "auto" && !supplied.context.trim() ? { ...supplied, level: "balanced" as const } : supplied;
     const gateway = withModelContextBudget(createModelGatewayFromSettings(settings, { feature: "thin_reading", cloudTransport }), agentContextLimit(settings["assistant.context_window"]));
     const response = await gateway.generateAnswer({
+      capability: "thin_reading",
       model: getModelForSettings(settings), provider: getActiveModelProvider(settings), requireLive: true,
       signal: input.signal, outputFormat, prompt: guidePrompt({ ...input, systemPrompt: getGenerationPrompt("literature_annotation", settings, input.systemPrompt) }, profile)
     });

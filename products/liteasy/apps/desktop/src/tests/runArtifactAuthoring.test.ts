@@ -1,4 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
+import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { runArtifactAuthoring } from "../app/features/artifact-workflow/runArtifactAuthoring";
 import type { ModelGenerationResult } from "../app/features/models/modelGateway";
 
@@ -18,7 +20,7 @@ describe("runArtifactAuthoring", () => {
       requireLive: true,
       outputFormat: expect.objectContaining({ name: "liteasy_authored_artifact", strict: true, schema: expect.objectContaining({ type: "object", additionalProperties: false }) }),
       prompt: expect.stringContaining("<source-data>\n论文原文\n</source-data>")
-    }));
+    }), "authoring");
     expect(result).toEqual({ authoredArtifact: slides, message: "# 汇报\n\n---\n\n## 观点\n\n正文\n\n### 演讲备注\n\n备注", trace });
     expect(result.message).not.toContain("已保存");
   });
@@ -45,12 +47,83 @@ describe("runArtifactAuthoring", () => {
     }
   });
 
-  test("rejects oversized sources before calling a model and oversized responses without repair", async () => {
+  test("segments oversized sources and rejects oversized responses without repair", async () => {
     const generate = vi.fn(async () => generated("x".repeat(600_001)));
-    await expect(runArtifactAuthoring({ ...input, source: "x".repeat(180_001), generate })).rejects.toThrow("超出本次生成预算");
-    expect(generate).not.toHaveBeenCalled();
+    const segmentedGenerate = vi.fn(async (request) => {
+      const segment = request.prompt.match(/第 (\d+)\/(\d+) 段/);
+      const index = Number(segment?.[1] ?? 1);
+      return generated({ ...slides, slides: [{ ...slides.slides[0], id: `slide-${index}`, title: `观点 ${index}` }] });
+    });
+    const longSource = `章节甲\n\n${"甲文段。".repeat(25_000)}\n\n章节乙\n\n${"乙文段。".repeat(25_000)}`;
+    const segmented = await runArtifactAuthoring({ ...input, source: longSource, availableSourceTokens: () => 200_000, generate: segmentedGenerate });
+    expect(segmentedGenerate.mock.calls.length).toBeGreaterThan(1);
+    expect(segmented.authoredArtifact.kind).toBe("slides");
+    if (segmented.authoredArtifact.kind === "slides") expect(segmented.authoredArtifact.slides.length).toBeGreaterThan(1);
     await expect(runArtifactAuthoring({ ...input, generate })).rejects.toThrow("生成内容过大");
     expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  test("segments a long document at detected section headings and keeps exact source coverage", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const { segmentArtifactSource } = await import("../app/features/artifact-workflow/artifactSourceBudget");
+    const financePath = process.env.LITEASY_FINANCE_PDF;
+    const extracted = financePath
+      ? execFileSync("pdftotext", ["-layout", financePath, "-"], { encoding: "utf8" })
+      : `${Array.from({ length: 80 }, (_, index) => `第${index + 1}章 金融专题\n\n${"金融证据与章节结论。".repeat(80)}`).join("\n\n")}\n`;
+    expect(extracted.length).toBeGreaterThan(10_000);
+    const segments = segmentArtifactSource(extracted, 12_000);
+    expect(segments.length).toBeGreaterThan(1);
+    expect(segments.map((segment) => segment.text).join("")).toBe(extracted);
+    expect(segments.every((segment) => segment.text.length <= 12_000)).toBe(true);
+    expect(segments.some((segment) => segment.heading)).toBe(true);
+    const generation = vi.fn(async (request) => {
+      const page = Number(request.prompt.match(/章节序号 (\d+)/)?.[1] ?? 1);
+      return generated({ ...slides, title: `Finance 第 ${page} 章`, slides: [{ ...slides.slides[0], id: `finance-${page}`, title: `第 ${page} 章` }] });
+    });
+    const output = await runArtifactAuthoring({ ...input, source: extracted, evidenceIds: ["evidence-one"], availableSourceTokens: () => 13_000, generate: generation });
+    expect(generation.mock.calls.length).toBeGreaterThan(1);
+    expect(output.authoredArtifact.kind === "slides" && output.authoredArtifact.slides.length).toBeLessThanOrEqual(40);
+  });
+
+  test("keeps the whole deck within 40 slides and preserves completed checkpoints", async () => {
+    const options = { ...input, source: "甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁", availableSourceTokens: () => 530,
+      checkpoint: { scope: "test", taskId: `complete-checkpoint-${crypto.randomUUID()}`, settings: "default" } };
+    const oneSlidePerPart = vi.fn(async (request) => {
+      const index = Number(request.prompt.match(/第 (\d+)\//)?.[1] ?? 1);
+      return generated({ ...slides, slides: [{ ...slides.slides[0], id: `slide-${index}` }] });
+    });
+    const result = await runArtifactAuthoring({ ...options, generate: oneSlidePerPart });
+    expect(result.authoredArtifact.kind === "slides" && result.authoredArtifact.slides).toHaveLength(1);
+    const retry = vi.fn(async () => generated(slides));
+    const resumed = await runArtifactAuthoring({ ...options, generate: retry });
+    expect(retry).not.toHaveBeenCalled();
+    expect(resumed.authoredArtifact).toEqual(result.authoredArtifact);
+  });
+
+  test("rejects a merged outline that exceeds the global node limit", async () => {
+    const options = { ...input, artifactType: "tree" as const, source: "甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁", availableSourceTokens: () => 530 };
+    const generate = vi.fn(async (request) => {
+      const index = Number(request.prompt.match(/第 (\d+)\//)?.[1] ?? 1);
+      return generated({ version: "liteasy.authored-artifact/v1", kind: "outline", title: "分段大纲", nodes: [
+        { id: `root-${index}`, parentId: null, label: "章节", evidenceIds: [] },
+        ...Array.from({ length: 600 }, (_, child) => ({ id: `node-${index}-${child}`, parentId: `root-${index}`, label: "节点", evidenceIds: [] }))
+      ] });
+    });
+    await expect(runArtifactAuthoring({ ...options, generate })).rejects.toThrow("超过 1200 个大纲节点");
+  });
+
+  test("resumes a validated segment without another model call for it", async () => {
+    const checkpointStorage = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => checkpointStorage.get(key) ?? null,
+      setItem: (key: string, value: string) => checkpointStorage.set(key, value) });
+    const options = { ...input, source: "甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁甲乙丙丁", availableSourceTokens: () => 530,
+      checkpoint: { scope: "test", taskId: `resume-${crypto.randomUUID()}`, settings: "default" } };
+    const generate = vi.fn().mockResolvedValueOnce(generated(slides)).mockRejectedValueOnce(new Error("offline"));
+    await expect(runArtifactAuthoring({ ...options, generate })).rejects.toThrow("offline");
+    const retry = vi.fn(async () => generated(slides));
+    const result = await runArtifactAuthoring({ ...options, generate: retry });
+    expect(retry).toHaveBeenCalledTimes(3);
+    expect(result.authoredArtifact.kind === "slides" && result.authoredArtifact.slides.length).toBe(1);
   });
 
   test("honors cancellation before generation and while waiting without publishing or retrying", async () => {

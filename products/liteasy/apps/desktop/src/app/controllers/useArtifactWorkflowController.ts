@@ -1,3 +1,5 @@
+import { beginAiOperation, AiDiagnosticError, type AiOperation, type AiDiagnosticAttempt } from "../features/ai-diagnostics/aiDiagnostics";
+import { scheduleGeneration } from "../features/artifacts/generationScheduler";
 import { artifactMetadataIssueCount } from "../features/artifacts/artifactMetadataProjection";
 import type { ThinReadingPublicationPreview } from "../features/thin-reading/thinReadingIntuechoSyncQueue";
 import type { PublicationActorBinding } from "../features/forum/publicationActorBinding";
@@ -165,6 +167,7 @@ type ArtifactWorkflowActions = {
   startThinReadingVisualization: (
     input: ThinReadingVisualizationNodeInput
   ) => ReturnType<ReturnType<typeof useThinReadingVisualizationController>["startVisualization"]>;
+  planThinReadingVisualization: (input: ThinReadingVisualizationNodeInput) => Promise<void>;
   setThinReadingVisualizationEnabled: (enabled: boolean) => Promise<void>;
   updateThinReadingDocument: (artifactId: string, nextDocument: ThinReadingDocument) => void;
   syncThinReadingAnnotations: (input: { artifactId: string; document: ThinReadingDocument }) => Promise<void>;
@@ -270,23 +273,58 @@ export function useArtifactWorkflowController({
     setArtifactTabs(tabs);
   }
 
+  const checkpointWrite = useRef<Promise<void>>();
   const taskPersistenceReady = useRef(false);
   const lastTaskCheckpointRef = useRef<{ scopeKey: string; tasks: ArtifactTask[] }>();
+  const diagnostics = useRef(new Map<string, { operation: AiOperation; attempt: AiDiagnosticAttempt; status: ArtifactTask["status"]; stage: string }>());
   function handleArtifactTasksChanged(tasks: ArtifactTask[]) {
+    for (const task of tasks) {
+      if (task.type === "research_document" || task.type === "skill_doc") continue;
+      const previous = diagnostics.current.get(task.id);
+      if (task.status === "completed" && previous?.status !== "completed" && task.operationId &&
+          (task.type === "tree" || task.type === "ppt")) {
+        const key = "authoring:" + JSON.stringify([task.operationId, task.id]);
+        void loadDurableEntries("artifact-tasks").then(entries =>
+          entries[key] ? putDurableEntry("artifact-tasks", key, undefined) : undefined
+        ).catch(() => onAnalysisHint("产物已保存，暂时无法清理分段草稿。"));
+      }
+      const rawStage = task.failure?.failedStage ?? task.stage;
+      const stage = rawStage.includes("sav") ? "save" : rawStage.includes("valid") || rawStage.includes("verif") ? "validate"
+        : /import|parsing|preparing/.test(rawStage) ? "sources" : rawStage === "completed" ? "complete" : "generate";
+      if (previous?.status === task.status && previous.stage === stage) continue;
+      if (!previous && task.status !== "queued" && task.status !== "running") continue;
+      try {
+        const operation = previous?.operation ?? beginAiOperation(task.type === "thin_reading" ? "thin_reading" : "other",
+          getModelDiagnosticContext?.().model === "liteasy-cloud" ? "cloud" : "direct", { capability: task.type, operationId: task.operationId });
+        const attempt = !previous || task.status === "queued" || previous.status === "failed" ? operation.start() : previous.attempt;
+        diagnostics.current.set(task.id, { operation, attempt, stage, status: task.status });
+        const outcome = { queued: "created", running: "started", completed: "succeeded", cancelled: "cancelled", failed: "failed" } as const;
+        operation.lifecycle(attempt, outcome[task.status], task.failure && task.status === "failed"
+          ? new AiDiagnosticError("", task.failure.code ?? "unknown", undefined, task.failure.traceId) : undefined, stage);
+      } catch {
+        // Telemetry must never prevent a checkpoint or UI update.
+      }
+    }
     if (taskPersistenceReady.current) {
       const scopeKey = taskScopeKey;
-      const checkpointTasks = tasks.filter((task) => (task.type === "thin_reading" || !!task.pendingResult && task.type !== "research_document") && task.status !== "completed");
+      const checkpointTasks = tasks.filter((task) => (task.type === "thin_reading" || (!!task.pendingResult || !!task.recovery) && task.type !== "research_document") && task.status !== "completed");
       const previous = lastTaskCheckpointRef.current;
       const unchanged = previous?.scopeKey === scopeKey && previous.tasks.length === checkpointTasks.length &&
         checkpointTasks.every((task, index) => {
           const previousTask = previous.tasks[index];
+          if (task.type !== "thin_reading") {
+            return task.id === previousTask.id && task.status === previousTask.status &&
+              task.agentRunId === previousTask.agentRunId && task.recovery === previousTask.recovery &&
+              task.pendingResult === previousTask.pendingResult && task.failure === previousTask.failure;
+          }
           const keys = Object.keys(task) as (keyof ArtifactTask)[];
           return keys.length === Object.keys(previousTask).length && keys.every((key) => task[key] === previousTask[key]);
         });
       if (!unchanged) {
         const checkpoint = { scopeKey, tasks: checkpointTasks };
         lastTaskCheckpointRef.current = checkpoint;
-        void putDurableEntry("artifact-tasks", scopeKey, checkpointTasks).catch((error) => {
+        checkpointWrite.current = putDurableEntry("artifact-tasks", scopeKey, checkpointTasks);
+        void checkpointWrite.current.catch((error) => {
           if (lastTaskCheckpointRef.current === checkpoint) lastTaskCheckpointRef.current = undefined;
           onAnalysisHint(`恢复快照保存失败：${String(error)}`);
         });
@@ -301,7 +339,11 @@ export function useArtifactWorkflowController({
     pendingVisualizations: pendingThinReadingVisualizations,
     automaticPlanningEnabled: automaticThinReadingVisualization,
     cancelGeneration: cancelThinReadingVisualization,
-    generateVisualization: generateThinReadingVisualization,
+    generateVisualization: generateThinReadingVisualization ? request =>
+      scheduleGeneration(artifactStore, request.manual ? 2 : 0, async () => {
+        request.signal.throwIfAborted();
+        return generateThinReadingVisualization(request);
+      }) : undefined,
     getCapability: () => getMultimodalVisualizationCapability?.(),
     getThinReadingDocument: (artifactId) => {
       const tab = artifactStore.getOpenTabs().find((candidate) => candidate.artifactId === artifactId) ??
@@ -316,8 +358,11 @@ export function useArtifactWorkflowController({
       }
     },
     planVisualization: artifactResultScopeKey && getGenerationSettings
-      ? (input, availableModalities, signal) => planSavedThinReadingVisualization({
-        ...input, availableModalities, modelTransport, settings: getGenerationSettings(), signal
+      ? (input, availableModalities, signal) => scheduleGeneration(artifactStore, input.manual ? 2 : 0, async () => {
+        signal.throwIfAborted();
+        return planSavedThinReadingVisualization({
+          ...input, availableModalities, modelTransport, settings: getGenerationSettings(), signal
+        });
       })
       : undefined,
     resumeVisualization: resumeThinReadingVisualization,
@@ -364,6 +409,7 @@ export function useArtifactWorkflowController({
     assertCanPublishThinReading,
     confirmPublication,
     getGenerationSettings,
+    variableTransport: modelTransport,
     getAssistantLanguage,
     getActiveReaderPaper,
     getModelDiagnosticContext,
@@ -374,6 +420,7 @@ export function useArtifactWorkflowController({
     onAnalysisHint,
     onArtifactCatalogChanged: handleArtifactCatalogChanged,
     onArtifactTabsChanged: handleArtifactTabsChanged,
+    flushCheckpoint: async () => { await checkpointWrite.current; },
     onArtifactTasksChanged: handleArtifactTasksChanged,
     onThinReadingDocumentPersisted: ({ artifactId, document, nodeId, retryVisualization }) => {
       const node = document.nodes[nodeId];
@@ -395,6 +442,7 @@ export function useArtifactWorkflowController({
     setArtifactCatalogLoadState((previous) => scopeChanged ? { status: "loading" } : { ...previous, status: "loading" });
     persistenceReadyRef.current = false;
     if (scopeChanged) {
+      diagnostics.current.clear();
       for (const task of artifactStore.getTasks()) {
         if (task.agentRunId && (task.status === "running" || task.status === "queued")) {
           void cancelAgentRun?.(task.agentRunId, "workspace_changed").catch(() => undefined);
@@ -485,12 +533,18 @@ export function useArtifactWorkflowController({
           ...task,
           thinReadingBranchRecovery: undefined
         });
+        if ("recovery" in task && task.recovery && !task.pendingResult && !task.thinReadingBranchRecovery &&
+          ((task.status === "queued" && !task.agentRunId) || (task.status === "running" && (task as ArtifactTask).recovery?.options?.idempotencyKey))) {
+          void artifactActions.resumeArtifactTask(task.id).catch(() => onAnalysisHint("任务恢复失败，请检查原始资料。"));
+        }
       });
       if (interruptedTasks.length > 0) {
         onAnalysisHint(
           recoverableBranchCount > 0
             ? "检测到应用重启前未完成的生成任务，已标记为中断；可核验的薄读分支可重新提交同一输入。"
-            : "检测到未完成的薄读任务，已恢复上下文；在对话中点击“继续薄读”。"
+             : interruptedTasks.every(task => task.type === "thin_reading")
+              ? "检测到未完成的薄读任务，请在任务面板查看状态。"
+              : "已恢复生成任务，请在任务面板查看状态。"
         );
       }
       artifactActions.syncArtifacts();
@@ -550,6 +604,7 @@ export function useArtifactWorkflowController({
       startAnalysisForPapers: artifactActions.startAnalysisForPapers,
       startAnalysisWithReceipt: artifactActions.startAnalysisWithReceipt,
       startThinReadingVisualization: thinReadingVisualization.startVisualization,
+      planThinReadingVisualization: (input) => thinReadingVisualization.visualizeSavedNode({ ...input, manual: true }),
       setThinReadingVisualizationEnabled: thinReadingVisualization.setEnabled,
       updateThinReadingDocument: artifactActions.updateThinReadingDocument,
       syncThinReadingAnnotations: artifactActions.syncThinReadingAnnotations

@@ -100,7 +100,7 @@ describe("ArtifactTabs", () => {
       />
     );
 
-    const toggle = screen.getByRole("switch", { name: "多模态" });
+    const toggle = screen.getByRole("switch", { name: "启用图解" });
     expect(toggle).toBeChecked();
     fireEvent.click(toggle);
     expect(onToggle).toHaveBeenCalledWith(false);
@@ -128,7 +128,7 @@ describe("ArtifactTabs", () => {
         thinReadingVisualizationStatuses={{ [tab.thinReadingDocument!.activeNodeId]: unauthorizedProps.visualizationStatus! }}
       />
     );
-    expect(screen.getByRole("switch", { name: "多模态" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "启用图解" })).toBeDisabled();
   });
 
   function renderExportMenu(onExportArtifact: () => Promise<ArtifactExportOutcome>) {

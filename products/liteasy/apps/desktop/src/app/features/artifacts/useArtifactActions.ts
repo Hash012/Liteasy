@@ -1,3 +1,6 @@
+import { analyzeVariables, type VariablePart } from "../paper-variables/variableAnalysis";
+import { assertExternalPaperSources } from "../models/externalSourcePolicy";
+import { cancelQueuedGeneration, scheduleGeneration } from "./generationScheduler";
 import { artifactMetadataIssueCount, projectArtifactMetadata } from "./artifactMetadataProjection";
 import { artifactPromptTask, getGenerationPrompt } from "../ai-prompts/generationPrompts";
 import { getAccountSessionGeneration } from "../account/accountSessionStorage";
@@ -82,6 +85,7 @@ import type { DeepDiveTargetV1 } from "../visualization/visualizationArtifact.ty
 type ArtifactStore = ReturnType<typeof createArtifactStore>;
 
 // Survives controller rerenders, but never serializes runtime promises.
+const variableRequests = new WeakMap<ArtifactTask, AbortController>();
 const activeExecutions = new WeakMap<ArtifactStore, Map<string, Promise<void>>>();
 function trackExecution(store: ArtifactStore, taskId: string) {
   const tasks = activeExecutions.get(store) ?? new Map<string, Promise<void>>();
@@ -110,6 +114,10 @@ type VerifiedMindmapMetadata = {
 };
 
 export type AgentArtifactGenerationOptions = {
+  variableCheckpoint?: { revision: string; parts: VariablePart[] };
+  /** Reused when the same persisted generation attempt is replayed after interruption. */
+  idempotencyKey?: string;
+  reconcileOnly?: boolean;
   origin?: import("../assistant/assistantSessionContracts").AssistantOrigin;
   systemPrompt?: string;
   contextRefs?: ContextRef[];
@@ -155,6 +163,7 @@ type UseArtifactActionsInput = {
   getActorBinding?: () => PublicationActorBinding | undefined;
   assertCanPublishThinReading?: (document: ThinReadingDocument) => void | Promise<void>;
   confirmPublication?: (preview: ThinReadingPublicationPreview) => Promise<boolean>;
+  variableTransport?: import("../models/modelHttpClient").ModelTransport;
   getGenerationSettings?: () => import("../settings/settings.types").SettingsState;
   getAssistantLanguage?: () => string;
   getActiveReaderPaper?: () => Paper | null;
@@ -170,6 +179,7 @@ type UseArtifactActionsInput = {
   onAnalysisHint: (message: string) => void;
   onArtifactCatalogChanged: (catalog: ArtifactTab[]) => void;
   onArtifactTabsChanged: (tabs: ArtifactTab[]) => void;
+  flushCheckpoint?: () => Promise<void>;
   onArtifactTasksChanged: (tasks: ArtifactTask[]) => void;
   onThinReadingDocumentPersisted?: (input: {
     artifactId: string;
@@ -444,13 +454,14 @@ function thinReadingTitleForSource(source: ThinReadingBranchSource, targetLangua
 }
 
 const artifactTypeLabels: Record<Exclude<ArtifactType, "skill_doc">, string> = {
+  paper_variables: "变量总览",
   research_document: "科研文档",
   comparison_table: "对比表",
   layered_graph: "分层关系图",
   mindmap: "思维导图",
   ppt: "PPT",
   thin_reading: "薄读",
-  tree: "树形展开"
+  tree: "提纲"
 };
 
 function normalizePaperIds(papers: Array<{ id: string }>) {
@@ -548,6 +559,7 @@ export function useArtifactActions({
   assertCanPublishThinReading,
   confirmPublication,
   getGenerationSettings,
+  variableTransport,
   getAssistantLanguage,
   getActiveReaderPaper,
   getModelDiagnosticContext,
@@ -558,6 +570,7 @@ export function useArtifactActions({
   onAnalysisHint,
   onArtifactCatalogChanged,
   onArtifactTabsChanged,
+  flushCheckpoint,
   onArtifactTasksChanged,
   onThinReadingDocumentPersisted,
   queueImportForPapers,
@@ -582,6 +595,10 @@ export function useArtifactActions({
     const frozen = structuredClone({ scopeId, document, tab });
     artifactStore.updateTask(taskId, { pendingResult: frozen });
     syncArtifacts(taskId);
+    if (flushCheckpoint) await flushCheckpoint();
+    resources.assertCurrent();
+    const current = artifactStore.getTask(taskId);
+    if (!current || current.status === "cancelled" || current.pendingResult !== frozen) return;
     const resultPath = await saveArtifact(frozen.document);
     artifactStore.completeTask(taskId, { ...frozen.tab, resultPath });
   }
@@ -664,13 +681,28 @@ export function useArtifactActions({
     }
   }
 
-  async function startArtifactTask(
+  function startArtifactTask(...args: Parameters<typeof executeArtifactTask>) {
+    const [type, , , id] = args;
+    if (id && artifactStore.getTask(id)?.status !== "queued") return;
+    return scheduleGeneration(artifactStore, type === "thin_reading" ? 1 : 2, async () => {
+      if (id && artifactStore.getTask(id)?.status !== "queued") return;
+      await executeArtifactTask(...args);
+    }, id).catch(error => {
+      if (error?.name !== "AbortError") throw error;
+    });
+  }
+
+  async function executeArtifactTask(
     artifactType: ArtifactType,
     selectedPapers: Paper[],
     workspaceChunksByPaperId: Record<string, RetrievalChunk[]>,
     queuedTaskId?: string,
     generationOptions?: AgentArtifactGenerationOptions
   ) {
+    // Persist a key with the recovery snapshot so a replay after a crash
+    // attaches to the original server run instead of starting another one.
+    generationOptions = { ...generationOptions, idempotencyKey: generationOptions?.idempotencyKey ??
+      `artifact:${artifactType}:${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}` };
     const accessFailure = modelAccessFailureMessage();
     if (accessFailure) {
       if (queuedTaskId) {
@@ -774,10 +806,59 @@ export function useArtifactActions({
           : generationOptions;
       artifactStore.updateTask(taskId, { recovery: { papers: scopedPapers, chunks: importedChunksByPaperId, options: effectiveGenerationOptions } });
       syncArtifacts(taskId);
+      if (flushCheckpoint) await flushCheckpoint();
+      if (artifactStore.getTask(taskId)?.status !== "running") return;
+      resources.assertCurrent();
+      if (artifactType === "paper_variables") {
+        const paper = scopedPapers[0];
+        const settings = getGenerationSettings?.();
+        if (!settings || !paper || scopedPapers.length !== 1) throw new Error("请选择一篇论文后重试。");
+        const check = () => {
+          resources.assertCurrent();
+          const current = getPaperById?.(paper.id);
+          if (getPaperById && (!current || current.contentHash !== paper.contentHash)) throw new Error("论文已变化，请重新确认解析。");
+          assertExternalPaperSources([current ?? paper]);
+          if (artifactStore.getTask(taskId)?.status !== "running") throw new Error("解析已停止。");
+        };
+        check();
+        onProgress({ message: "正在解析变量与符号", progress: 20, stage: "generating_answer" });
+        const checkpoint = generationOptions?.variableCheckpoint;
+        const controller = new AbortController();
+        const task = artifactStore.getTask(taskId)!;
+        variableRequests.set(task, controller);
+        const variables = await analyzeVariables({
+          chunks: (importedChunksByPaperId[paper.id] ?? []).filter(chunk => chunk.paperId === paper.id),
+          signal: controller.signal, requestKey: generationOptions!.idempotencyKey!, settings, transport: variableTransport, check, revision: checkpoint?.revision, parts: checkpoint?.parts ?? [],
+          checkpoint: async (parts, revision, total) => {
+            check();
+            artifactStore.updateTask(taskId, { recovery: { papers: scopedPapers, chunks: importedChunksByPaperId,
+              options: { ...generationOptions, variableCheckpoint: { revision, parts } } } });
+            onProgress({ message: `已解析 ${parts.length}/${total} 段`, progress: 20 + Math.round(70 * parts.length / total), stage: "generating_answer" });
+            await flushCheckpoint?.();
+          }
+        });
+        check();
+        variables.contentHash = paper.contentHash;
+        const artifactId = "variables-" + crypto.randomUUID();
+        const title = ("变量总览 · " + paper.title).slice(0, 160);
+        const answer = variables.items.map(item => `### ${item.symbol} · ${item.name}\n\n${item.role} · ${item.definition || "原文未明确说明"}\n\n${item.calculation}`).join("\n\n") || "未找到有证据支持的变量。";
+        const common = { title, artifactId, answer, variables, createdAt: new Date().toISOString(),
+          papers: [{ id: paper.id, title: paper.title }], citations: [], regeneratedFromArtifactId: generationOptions?.regeneratedFromArtifactId };
+        onProgress({ message: "正在保存变量总览", progress: 95, stage: "saving_result" });
+        await saveGeneratedArtifact(taskId, { ...common, artifactType, version: "liteasy.agent-artifact/v1",
+          agent: { apiVersion: "v1", runId: taskId, sessionId: taskId, status: "completed" } },
+          { ...common, type: artifactType, preview: buildArtifactPreview(scopedPapers, importedChunksByPaperId) });
+        syncArtifacts(taskId);
+        return;
+      }
       const agentRun = effectiveGenerationOptions
         ? await runArtifactAnalysis(artifactType, onProgress, effectiveGenerationOptions)
         : await runArtifactAnalysis(artifactType, onProgress);
-      if (artifactStore.getTask(taskId)?.status === "cancelled" || agentRun.status === "cancelled") {
+      if (effectiveGenerationOptions?.reconcileOnly && (agentRun.status === "failed" || agentRun.status === "cancelled")) {
+        artifactStore.updateTask(taskId, { recoveredAfterRestart: false,
+          recovery: { papers: scopedPapers, chunks: importedChunksByPaperId, options: { ...effectiveGenerationOptions, reconcileOnly: false } } });
+      }
+      if (!artifactStore.getTask(taskId) || artifactStore.getTask(taskId)?.status === "cancelled" || agentRun.status === "cancelled") {
         artifactStore.cancelTask(taskId);
         syncArtifacts(taskId);
         return;
@@ -995,6 +1076,8 @@ export function useArtifactActions({
       syncArtifacts(taskId);
       onAnalysisHint(`Agent 分析失败：${presentArtifactFailure(failure).message}`);
     } finally {
+      const current = artifactStore.getTask(taskId);
+      if (current) variableRequests.delete(current);
       finishExecution();
     }
   }
@@ -1010,6 +1093,8 @@ export function useArtifactActions({
       return message;
     }
 
+    variableRequests.get(task)?.abort();
+    cancelQueuedGeneration(artifactStore, taskId);
     artifactStore.cancelTask(taskId);
     syncArtifacts(taskId);
     if (task.agentRunId && cancelAgentRun) {
@@ -1022,7 +1107,7 @@ export function useArtifactActions({
         return "任务已在界面中终止，但 Agent 终止请求发送失败。";
       }
     }
-    const message = task.agentRunId
+    const message = task.type === "paper_variables" ? "变量解析已中断，已完成的分段已保留。" : task.agentRunId
       ? "已中断生成；薄读草稿与上下文已保留，可以继续。"
       : "已中断等待中的任务；可以继续薄读。";
     onAnalysisHint(message);
@@ -1038,7 +1123,13 @@ export function useArtifactActions({
     }
   }
 
-  function startAnalysisForPapers(artifactType: ArtifactType, selectedPapers: Paper[], generationOptions?: AgentArtifactGenerationOptions) {
+  function startAnalysisForPapers(artifactType: ArtifactType, selectedPapers: Paper[], generationOptions?: AgentArtifactGenerationOptions, accepted?: (id: string) => void) {
+    if (artifactType === "comparison_table" && new Set(selectedPapers.map(paper => paper.id)).size < 2) {
+      const message = "生成对比表至少需要两篇不同的论文。";
+      onAnalysisHint(message);
+      return message;
+    }
+    selectedPapers = structuredClone(selectedPapers);
     generationOptions = { ...generationOptions, systemPrompt: getGenerationPrompt(artifactPromptTask(artifactType), getGenerationSettings?.(), generationOptions?.systemPrompt) };
     const scopedPapers = papersForArtifactScope(artifactType, selectedPapers, getActiveReaderPaper?.());
     if (scopedPapers.length === 0 && !generationOptions?.contextRefs?.length) {
@@ -1052,20 +1143,26 @@ export function useArtifactActions({
       return accessFailure;
     }
     const sourcePaperIds = scopedPapers.map((paper) => paper.id);
-    const pendingTask = artifactStore.getTasks().find((task) => task.type === artifactType &&
+    const settings = getGenerationSettings?.();
+    const model = getModelDiagnosticContext?.();
+    const generationKey = JSON.stringify([(resourceScope ?? artifactResourceScope()).id, model?.provider, model?.model,
+      settings?.["assistant.context_window"], artifactType === "thin_reading" ? settings?.["thin_reading.mode"] : null,
+      getAssistantLanguage?.(), generationOptions.regeneratedFromArtifactId, generationOptions.thinReadingContext]);
+    const pendingTask = artifactStore.getTasks().find((task) => task.type === artifactType && task.generationKey === generationKey &&
       (task.status === "queued" || task.status === "running") &&
       JSON.stringify(task.recovery?.options?.contextRefs ?? []) === JSON.stringify(generationOptions?.contextRefs ?? []) &&
       task.recovery?.options?.systemPrompt === generationOptions?.systemPrompt &&
       task.recovery?.options?.supplementalContext === generationOptions?.supplementalContext &&
-      task.origin?.triggerMessageId === generationOptions?.origin?.triggerMessageId &&
-      task.sourcePaperIds?.length === sourcePaperIds.length && sourcePaperIds.every((id) => task.sourcePaperIds?.includes(id)));
+      task.sourcePaperIds?.length === sourcePaperIds.length && scopedPapers.every((paper, index) =>
+        task.sourcePaperIds?.[index] === paper.id && task.recovery?.papers[index]?.contentHash === paper.contentHash));
     if (pendingTask) {
+      accepted?.(pendingTask.id);
       if (artifactType === "thin_reading") { openThinReadingPreview(pendingTask.id, scopedPapers); syncArtifacts(pendingTask.id); }
       const message = artifactType === "thin_reading" ? "该论文的薄读正在生成，可在薄读页面查看进度。" : "该论文的同类产物正在生成，可在对话中查看进度。";
       onAnalysisHint(message);
       return message;
     }
-    if (artifactType !== "skill_doc") {
+    if (artifactType !== "skill_doc" && artifactType !== "paper_variables" && !generationOptions.regeneratedFromArtifactId) {
       const existingArtifacts = findDuplicateArtifacts(
         artifactStore.getCatalog(),
         artifactType,
@@ -1085,7 +1182,7 @@ export function useArtifactActions({
       }
     }
     const taskId = artifactStore.createTask(artifactType);
-    artifactStore.updateTask(taskId, { origin: generationOptions?.origin ?? { kind: "workflow_entry", entryPoint: "ai_workbench", initiatedBy: { type: "user", id: "local" } }, recovery: { papers: scopedPapers, chunks: {}, options: generationOptions }, sourcePaperIds, message: "正在准备论文，解析完成后自动开始生成。", stage: "waiting_for_import", progress: 5 });
+    artifactStore.updateTask(taskId, { generationKey, origin: generationOptions?.origin ?? { kind: "workflow_entry", entryPoint: "ai_workbench", initiatedBy: { type: "user", id: "local" } }, recovery: { papers: scopedPapers, chunks: {}, options: generationOptions }, sourcePaperIds, message: "正在准备论文，解析完成后自动开始生成。", stage: "waiting_for_import", progress: 5 });
     if (artifactType === "thin_reading") openThinReadingPreview(taskId, scopedPapers);
     syncArtifacts(taskId);
     const begin = () => {
@@ -1111,6 +1208,7 @@ export function useArtifactActions({
       });
       syncArtifacts(taskId);
     }
+    if (artifactStore.getTask(taskId)?.status !== "failed") accepted?.(taskId);
     const message = artifactStore.getTask(taskId)?.status === "failed"
       ? artifactStore.getTask(taskId)!.message
       : importStatus === "already_imported" ? "论文已准备好，正在生成产物。" : "正在解析论文，完成后将自动生成产物。";
@@ -1119,18 +1217,8 @@ export function useArtifactActions({
   }
 
   function startAnalysisWithReceipt(artifactType: ArtifactType, papers: Paper[], options?: AgentArtifactGenerationOptions) {
-    const before = new Set(artifactStore.getTasks().map((task) => task.id));
-    const message = startAnalysisForPapers(artifactType, papers, options);
-    const taskIds = artifactStore.getTasks().filter((task) => !before.has(task.id)).map((task) => task.id);
-    if (!taskIds.length) {
-      const pending = artifactStore.getTasks().find((task) => task.type === artifactType && ["queued", "running"].includes(task.status) &&
-        JSON.stringify(task.recovery?.options?.contextRefs ?? []) === JSON.stringify(options?.contextRefs ?? []) &&
-        task.recovery?.options?.systemPrompt === options?.systemPrompt &&
-        task.recovery?.options?.supplementalContext === options?.supplementalContext &&
-        task.origin?.triggerMessageId === options?.origin?.triggerMessageId &&
-        task.sourcePaperIds?.length === papers.length && papers.every((paper) => task.sourcePaperIds?.includes(paper.id)));
-      if (pending) taskIds.push(pending.id);
-    }
+    const taskIds: string[] = [];
+    const message = startAnalysisForPapers(artifactType, papers, options, id => taskIds.push(id));
     return { message, taskIds };
   }
 
@@ -1181,44 +1269,7 @@ export function useArtifactActions({
       sourcePaperIds: request.papers.map((paper) => paper.id),
       supplementalContext: request.supplementalContext
     };
-    const selectedPapers: Paper[] = request.papers.map((paper) => ({ ...paper }));
-    const importedChunksByPaperId = importedChunksForPapers(selectedPapers);
-    let queuedTaskId: string | undefined;
-    const beginRegeneration = () => {
-      const taskId = queuedTaskId ?? artifactStore.createTask(request.artifactType);
-      void startArtifactTask(
-        request.artifactType,
-        selectedPapers,
-        importedChunksForPapers(selectedPapers),
-        taskId,
-        generationOptions
-      );
-      onAnalysisHint("导入完成，正在基于原产物的论文集合重新生成并另存。");
-    };
-    const importStatus = queueImportForPapers(selectedPapers, beginRegeneration);
-    if (importStatus === "already_imported") {
-      queuedTaskId = artifactStore.createTask(request.artifactType);
-      syncArtifacts(queuedTaskId);
-      void startArtifactTask(
-        request.artifactType,
-        selectedPapers,
-        importedChunksByPaperId,
-        queuedTaskId,
-        generationOptions
-      );
-    } else if (importStatus === "started") {
-      queuedTaskId = artifactStore.createTask(request.artifactType);
-      syncArtifacts(queuedTaskId);
-    } else if (importStatus === "importing") {
-      const message = "原产物的来源论文仍在导入，请稍后再次重新生成。";
-      onAnalysisHint(message);
-      return message;
-    }
-    const message = importStatus === "already_imported"
-      ? "正在基于原产物的论文集合和补充资料重新生成。"
-      : "正在导入原产物的来源论文，完成后会自动重新生成。";
-    onAnalysisHint(message);
-    return message;
+    return startAnalysisForPapers(request.artifactType, request.papers.map(paper => ({ ...paper })), generationOptions);
   }
 
   function closeArtifactTab(artifactId: string) {
@@ -1311,6 +1362,7 @@ export function useArtifactActions({
       regeneratedFromArtifactId: result.regeneratedFromArtifactId,
       resultPath: `liteasy://agent-artifacts/${encodeURIComponent(result.artifactId)}`,
       researchDocument: result.researchDocument,
+      variables: result.variables,
       thinReadingDocument: result.thinReadingDocument,
       title: result.title,
       type: result.artifactType,
@@ -1570,7 +1622,11 @@ export function useArtifactActions({
         syncArtifacts(taskId);
       };
       try {
-        const agentRun = await runArtifactAnalysis("thin_reading", onProgress, generationOptions);
+        const agentRun = await scheduleGeneration(artifactStore, 2, async () => {
+          if (artifactStore.getTask(taskId)?.status !== "running") return;
+          return runArtifactAnalysis("thin_reading", onProgress, generationOptions);
+        });
+        if (!agentRun) return;
         if (artifactStore.getTask(taskId)?.status === "cancelled") return;
         if (agentRun.status !== "completed") {
           throw new Error(`薄读 Agent run 未完成：${agentRun.status}`);
@@ -1945,11 +2001,16 @@ export function useArtifactActions({
     if (task.thinReadingBranchRecovery) return retryInterruptedThinReadingBranch(taskId);
     if (!task.recovery) throw new Error("此旧任务没有恢复快照，请重新指定论文生成。");
     const snapshot = task.recovery;
+    // A restart leaves the server outcome ambiguous, so replay the same key.
+    // A user retry after a recorded failure is a new attempt and needs a new key.
+    const resumeOptions = (task.recoveredAfterRestart || snapshot.options?.reconcileOnly) && snapshot.options?.idempotencyKey
+      ? { ...snapshot.options, reconcileOnly: true }
+      : { ...snapshot.options, idempotencyKey: undefined, reconcileOnly: undefined };
     artifactStore.updateTask(taskId, { status: "queued", failure: undefined, agentRunId: undefined, message: "正在恢复原论文与对话上下文" });
     syncArtifacts(taskId);
     const begin = () => { void startArtifactTask(task.type, snapshot.papers,
       snapshot.papers.every((paper) => snapshot.chunks[paper.id]?.length)
-        ? snapshot.chunks : importedChunksForPapers(snapshot.papers), taskId, snapshot.options); };
+        ? snapshot.chunks : importedChunksForPapers(snapshot.papers), taskId, resumeOptions); };
     if (snapshot.papers.every((paper) => snapshot.chunks[paper.id]?.length)) begin();
     else {
       const status = queueImportForPapers(snapshot.papers, begin, ({ error }) => {
@@ -1957,6 +2018,11 @@ export function useArtifactActions({
         syncArtifacts(taskId);
       });
       if (status === "already_imported") begin();
+      if (status === "idle") {
+        artifactStore.failTask(taskId, { failedStage: "waiting_for_import", message: "无法启动论文解析，请检查文件后重试。",
+          occurredAt: new Date().toISOString(), recovery: ["重新关联原文件"] });
+        syncArtifacts(taskId);
+      }
     }
   }
 

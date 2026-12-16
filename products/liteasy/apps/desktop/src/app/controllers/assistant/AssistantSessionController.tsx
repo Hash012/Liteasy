@@ -1,3 +1,5 @@
+import { GenerationConfirmationCard } from "../../features/assistant/GenerationConfirmationCard";
+import { ArtifactTaskPanel } from "../../features/artifacts/ArtifactTaskPanel";
 import { createRecommendationEvidenceStore } from "../../features/recommendations/recommendationEvidence";
 import { artifactDiagnostic, type ArtifactDiagnostic } from "../../features/artifacts/artifactDiagnostic";
 import { ArtifactFailurePanel } from "../../features/artifacts/ArtifactFailurePanel";
@@ -1035,7 +1037,7 @@ export function AssistantSessionController({
       "关闭联网推荐",
       "开启用户画像",
       "把窗口切分成两个",
-      "把 AI 助手放到下栏"
+      "把 AI 助手放到右栏"
     ].map((command) => ({
       detail: "受控命令",
       id: `command-${command}`,
@@ -1811,7 +1813,7 @@ export function AssistantSessionController({
             latestUsage = usage;
             setEmbeddedUsage({ sessionId: embeddedSessionId, usage });
           },
-          enableVisualizationDecisionPlanner: true,
+          enableVisualizationDecisionPlanner: false,
           importedChunksByPaperId: scopedChunks,
           mode,
           modelTransport,
@@ -2185,7 +2187,11 @@ export function AssistantSessionController({
         : selectedSetStatus.selectionLocked ? selectedPapers.map((paper) => paper.id) : previousPaperIds;
       const recentContext = assistantStoreRef.current.getState().messages.filter((message) => !message.artifactTask && !message.agentActivity)
         .slice(-6).map((message) => `${message.role === "user" ? "用户" : "助手"}：${message.content}`).join("\n").slice(-8_000);
-      const context = [thinkingDepthInstruction(turn.thinkingDepth), turn.message, turn.attachedContextPrompt, recentContext].filter(Boolean).join("\n\n");
+      const standardRequest = (!turn.thinkingDepth || turn.thinkingDepth === "balanced") &&
+        !turn.attachedContextPrompt && !turn.contextTokens?.length &&
+        /^(?:请)?(?:帮我)?(?:生成|制作|做)(?:一份|一个)?\s*(?:薄读|提纲|文献树|大纲|思维导图|关系图|分层关系图|对比表|PPT|幻灯片)[。！!]?$/i.test(turn.message.trim());
+      const context = standardRequest ? undefined :
+        [thinkingDepthInstruction(turn.thinkingDepth), turn.message, turn.attachedContextPrompt, recentContext].filter(Boolean).join("\n\n");
       try {
         let contextRefs = selectedContextRefs(turn.contextTokens);
         if (contextRefs.length && paperIds?.length) {
@@ -2377,7 +2383,21 @@ export function AssistantSessionController({
     owner.store().restoreSession(source.mode, retained); syncAssistant();
   }
 
-  async function handleSend() {
+  const [confirmation, setConfirmation] = useState<string>();
+  const instruction = contextInstructionText(input, composerContextTokens);
+  const generationType = !selectedResearchSkill && !/(?:^|\s|所附资料)\/(?:制作|生成|薄读|文献树)/.test(instruction) ? requestedArtifactType(instruction) : null;
+  const explicitPapers = composerContextTokens.filter(token => token.kind === "paper");
+  const generationSources = [
+    ...(explicitPapers.length || !selectedSetStatus.selectionLocked ? [] : selectedPapers.map(paper => paper.title)),
+    ...composerContextTokens.filter(token => token.kind !== "skill").map(token => token.label)
+  ];
+  const draftKey = JSON.stringify([activeSessionId, input, composerContextTokens.map(token => token.id), generationSources]);
+  async function handleSend(confirmed = false) {
+    if (generationType && !confirmed) {
+      setConfirmation(draftKey);
+      return;
+    }
+    setConfirmation(undefined);
     if (!historyReadyRef.current || contextDropCount > 0 || researchStarting) return;
     const researchTarget = owner.target();
     if (sendLockRef.current.has(researchTarget)) return;
@@ -2776,6 +2796,20 @@ export function AssistantSessionController({
         <Button size="small" aria-pressed={view.kind === "task-list" || view.kind === "task-detail"} appearance={view.kind === "task-list" || view.kind === "task-detail" ? "primary" : "subtle"} onClick={() => navigateView({ kind: "task-list" })}>任务{sessionHistory.some((session) => session.kind === "artifact_generation" && session.status === "running") ? ` ${sessionHistory.filter((session) => session.kind === "artifact_generation" && session.status === "running").length}` : ""}</Button>
       </div>
       </div>
+      {view.kind === "task-list" ? <ArtifactTaskPanel tasks={artifactTasks}
+        onOpenTask={id => {
+          const task = artifactTasks.find(item => item.id === id);
+          if (task) void openSession(getArtifactTaskSessionId(id, task));
+        }}
+        onOpenConversation={id => {
+          const task = artifactTasks.find(item => item.id === id);
+          if (task?.origin?.kind === "conversation_action" && task.origin.parentConversationId) void openSession(task.origin.parentConversationId);
+          else if (task) void openSession(getArtifactTaskSessionId(id, task));
+        }}
+        onOpenResult={onOpenArtifact}
+        onCancel={id => void onCancelArtifactTask?.(id)}
+        onResume={id => void onResumeArtifactTask?.(id).catch(error => setContextDropMessage(String(error)))}
+        onRetrySave={id => void onResumeArtifactTask?.(id).catch(error => setContextDropMessage(String(error)))} /> : null}
       {historyOpen ? (
         <AssistantHistoryPanel
           kind={historyKind}
@@ -2798,6 +2832,10 @@ export function AssistantSessionController({
         {sessionHistory.filter((session) => session.kind !== "artifact_generation" && session.id !== activeSessionId && session.lifecycle !== "archived" && session.lifecycle !== "tombstoned" && hasAssistantContent(session)).sort((a, b) => (b.updatedAt ?? b.createdAt ?? "").localeCompare(a.updatedAt ?? a.createdAt ?? "")).slice(0, 3).map(session => <AssistantSessionRow key={session.id} session={session} onOpenSession={id => { void openSession(id); }} onUpdateSession={updateSessionMetadata} onExportSession={exportSession} onDeleteSession={deleteSession} onRenameWithAI={renameSessionWithAI} />)}
       </AssistantHomePanel> : null}
       {!historyReady && !historyError ? <p role="status">正在恢复对话…</p> : null}
+      {!historyOpen && generationType && confirmation === draftKey ? <GenerationConfirmationCard
+        type={generationType} sources={generationSources} requirements={instruction} input={input}
+        onAdjust={() => setConfirmation(undefined)} onCancel={() => { setConfirmation(undefined); setInput(""); }}
+        onConfirm={() => void handleSend(true)} /> : null}
       {contextDropCount > 0 ? <p role="status">正在添加所选内容…</p> : null}
       {contextDropMessage ? <p role="alert">{contextDropMessage}</p> : null}
       {historyError ? <div className="assistant-history-error" role="alert">{historyError}{historyErrorTechnical ? <DisclosureSection title="错误技术详情"><pre>{historyErrorTechnical}</pre></DisclosureSection> : null}<Button onClick={() => { if (historyReady) void persistConversation().catch(() => {}); else setHistoryLoadAttempt((value) => value + 1); }}>重试</Button></div> : null}
@@ -2899,7 +2937,7 @@ export function AssistantSessionController({
         onHistoryChange={moveComposerHistory}
         onPasteLiteasyPath={objectWorkbench?.resolveLiteasyPath ? (path) => { void addLiteasyPath(path); } : undefined}
         onRemoveContextToken={removeComposerContextToken}
-        onSend={handleSend}
+        onSend={() => void handleSend()}
         onVoiceInput={showVoiceInputPlaceholder}
         pending={assistantState.pending || !historyReady || researchStarting}
         suggestions={researchSkills ? [...composerSuggestions, ...listResearchSkills().filter(skill => skill.ref || input.includes(skill.id)).map(skill => ({ id: skill.id, label: skill.title, detail: skill.description, category: skill.group, keywords: [skill.id, ...skill.aliases], trigger: "$" as const, researchSkill: skill.ref, unavailableReason: skill.unavailableReason }))] : composerSuggestions}

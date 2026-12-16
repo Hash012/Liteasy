@@ -1,3 +1,4 @@
+import { isVariableResult } from "../paper-variables/variableAnalysis";
 import { accountAuthenticatedFetch } from "../account/accountAuthenticatedFetch";
 import { researchDocumentSchema, researchDocumentMarkdown } from "../research-skills/researchDocument";
 import { artifactMetadataIssueCount, isArtifactPaperRef, projectArtifactMetadata } from "./artifactMetadataProjection";
@@ -32,6 +33,7 @@ export function isArtifactResult(value: unknown): value is AgentArtifactResult {
     return false;
   }
   const candidate = value as Partial<AgentArtifactResult>;
+  if (candidate.artifactType === "paper_variables" && !isVariableResult(candidate.variables)) return false;
   if (candidate.artifactType === "research_document") {
     const parsed = researchDocumentSchema.safeParse(candidate.researchDocument);
     if (!parsed.success || candidate.answer !== researchDocumentMarkdown(parsed.data) || candidate.title !== parsed.data.draft.title || candidate.agent?.runId !== parsed.data.invocation.requestId) return false;

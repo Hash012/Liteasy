@@ -352,10 +352,11 @@ describe("useArtifactWorkflowController", () => {
       settleGeneration = () => resolve([]);
     }));
     const cancelThinReadingVisualization = vi.fn(async () => undefined);
+    const artifactStore = createArtifactStore();
     const { result } = renderHook(() => useArtifactWorkflowController({
       artifactLocalRepository: localRepository,
       artifactResultClient: artifactResultClient(),
-      artifactStore: createArtifactStore(),
+      artifactStore,
       cancelThinReadingVisualization,
       generateThinReadingVisualization,
       getImportedChunksByPaperId: () => ({}),
@@ -408,6 +409,7 @@ describe("useArtifactWorkflowController", () => {
       settleGeneration = () => resolve([]);
     }));
     const { result } = renderHook(() => useArtifactWorkflowController({
+      automaticThinReadingVisualization: true,
       artifactResultClient: client,
       artifactStore: createArtifactStore(),
       generateThinReadingVisualization,

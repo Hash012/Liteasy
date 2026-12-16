@@ -105,6 +105,7 @@ import {
 } from "./assistantConversationContext";
 
 type GenerateAssistantAnswerInput = {
+  authorFromEvidence?: (source: string, ids: string[]) => ReturnType<typeof import("../artifact-workflow/runArtifactAuthoring").runArtifactAuthoring>;
   agentCoreContext?: AgentCorePromptContext;
   artifactType?: AgentArtifactType;
   auditTransport?: ModelAuditTransport;
@@ -188,6 +189,7 @@ async function planThinReadingVisualization(input: {
       evidence: input.evidence.map(({ id, page, quote }) => ({ id, page, quote })),
       generate: async ({ prompt, schema, schemaName }) => {
         const generation = await input.gateway.generateAnswer({
+          capability: "assistant",
           model: input.model,
           outputFormat: { name: schemaName, schema, strict: true },
           prompt,
@@ -4415,6 +4417,7 @@ async function generateThinReadingWithQualityRepair(input: {
 }
 
 async function generateAssistantAnswerInternal({
+  authorFromEvidence,
   agentCoreContext,
   artifactType,
   auditTransport,
@@ -4477,7 +4480,7 @@ async function generateAssistantAnswerInternal({
   const gateway = { generateAnswer: (request: import("../models/modelGateway").GenerateAnswerInput) => {
     const index = publicReasoning.length;
     publicReasoning.push("");
-    return baseGateway.generateAnswer({ ...request, prompt: withGenerationPrompt(request.prompt, getGenerationPrompt(artifactPromptTask(artifactType), settings)), onReasoningDelta: (delta, accumulated) => {
+    return baseGateway.generateAnswer({ ...request, capability: request.capability ?? (artifactPromptTask(artifactType) as import("../models/modelGateway").GenerateAnswerInput["capability"]), prompt: withGenerationPrompt(request.prompt, getGenerationPrompt(artifactPromptTask(artifactType), settings)), onReasoningDelta: (delta, accumulated) => {
       request.onReasoningDelta?.(delta, accumulated);
       publicReasoning[index] = accumulated;
       onReasoningDelta?.(delta, publicReasoning.filter(Boolean).join("\n\n"));
@@ -4692,6 +4695,26 @@ async function generateAssistantAnswerInternal({
       content: rootSeed.summary
     };
   }
+  // A structured deliverable is itself the answer. Reuse retrieval and local
+  // citation auditing without asking the model for a separate prose draft.
+  if (authorFromEvidence && (artifactType === "tree" || artifactType === "ppt")) {
+    if (!preparedAnalysis?.evidence.length) throw new Error("未找到可引用的原文，请检查论文解析结果。");
+    onProgress?.({ phase: "structuring_artifact", progress: 55,
+      summary: artifactType === "tree" ? "正在生成提纲" : "正在生成幻灯片" });
+    const evidence = preparedAnalysis.evidence;
+    const authored = await authorFromEvidence(
+      evidence.map(item => `[${item.id}] ${item.paperTitle} · 第 ${item.page} 页\n${item.quote}`).join("\n\n"),
+      evidence.map(item => item.id)
+    );
+    signal?.throwIfAborted();
+    const answer = authored.message;
+    const { citations, confidence } = groundedAnswer;
+    const audit = auditAssistantAnswer({ answer, citations, retrievalConfidence: confidence });
+    const analysis = completeMultiPaperAnalysis({ answer, auditScore: audit.score, auditVerdict: audit.verdict, prepared: preparedAnalysis, signal });
+    return { analysis, answer, content: answer, authoredArtifact: authored.authoredArtifact,
+      artifactWorkflow: undefined, audit, citations, confidence, executionTrace: authored.trace,
+      uiDsl: generateEvidenceUIDslDocument({ answer, citations, confidence, mode, question }) };
+  }
   let parallelAnalysis = "";
   if (artifactType && preparedAnalysis) {
     onProgress?.({
@@ -4819,7 +4842,7 @@ async function generateAssistantAnswerInternal({
   onProgress?.({
     phase: "structuring_artifact",
     progress: 88,
-    summary: "准备可视化"
+    summary: artifactType ? "正在整理生成结果" : "正在整理回答"
   });
 
   return {

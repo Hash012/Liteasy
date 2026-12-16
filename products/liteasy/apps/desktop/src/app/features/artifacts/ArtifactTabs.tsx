@@ -20,6 +20,7 @@ import { ObsidianLikeGraphCanvas } from "../layered-reading/ObsidianLikeGraphCan
 import { MermaidPreview } from "../mermaid/MermaidPreview";
 import { defaultGraphViewState } from "../layered-reading/layeredReading.types";
 import { ThinReadingTab } from "../thin-reading/ThinReadingTab";
+import type { ThinReadingVisualizationNodeInput } from "../thin-reading/thinReading.types";
 import { ThinReadingGenerationStatus } from "../thin-reading/ThinReadingGenerationStatus";
 import type {
   ThinReadingBranchSource,
@@ -78,6 +79,8 @@ type ArtifactTabsProps = {
   onRetryInterruptedThinReadingBranch?: (taskId: string) => Promise<void>;
   onUpdateThinReadingDocument?: (artifactId: string, nextDocument: ThinReadingDocument) => void;
   onToggleThinReadingVisualization?: (enabled: boolean) => void;
+  autoVisuals?: { enabled: boolean; toggle(enabled: boolean): void };
+  onPlanThinReadingVisualization?: (input: ThinReadingVisualizationNodeInput) => Promise<void>;
   onStartAnalysis: (artifactType: ArtifactType) => void;
   selectedCount: number;
   selectionLocked: boolean;
@@ -222,6 +225,7 @@ export function ArtifactTabs({
   onRetryInterruptedThinReadingBranch,
   onUpdateThinReadingDocument,
   onToggleThinReadingVisualization,
+  autoVisuals, onPlanThinReadingVisualization,
   onStartAnalysis,
   selectedCount,
   selectionLocked,
@@ -365,6 +369,12 @@ export function ArtifactTabs({
         onLoadForumFeed={onLoadForumFeed}
         onUpdateDocument={onUpdateThinReadingDocument ?? (() => undefined)}
         onToggleVisualization={onToggleThinReadingVisualization}
+        autoVisuals={autoVisuals}
+        onRequestVisualization={onPlanThinReadingVisualization && document.version === "liteasy.thin-reading/v2" ? () => {
+          if (document.version === "liteasy.thin-reading/v2") {
+            void onPlanThinReadingVisualization?.({ artifactId: activeTab.artifactId, document, node: document.nodes[document.activeNodeId] });
+          }
+        } : undefined}
         paperRelationsEndpoint={externalKnowledgeEndpoint}
         paperRelationsTransport={paperRelationsTransport}
         papers={activeTab.papers ?? []}
@@ -553,7 +563,7 @@ export function ArtifactTabs({
                   {graphMode ? "查看原产物" : "星图阅读"}
                 </button>
               ) : null}
-              {onRegenerateArtifact && activeTab.type !== "research_document" && activeTab.papers && activeTab.papers.length > 0 ? (
+              {onRegenerateArtifact && activeTab.type !== "research_document" && activeTab.type !== "paper_variables" && activeTab.papers && activeTab.papers.length > 0 ? (
                 <button
                   className="artifact-regenerate-button"
                   onClick={() => { setSystemPrompt(undefined); setRegenerationOpen(true); }}

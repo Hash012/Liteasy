@@ -75,7 +75,8 @@ test("a normal conversation request to generate PPT enters the artifact workflow
   const { user, onGenerateArtifact, submit, executeKnowledge } = await renderRouting({ locked: true });
   await user.type(screen.getByPlaceholderText("输入你的问题或命令"), "生成PPT");
   await user.click(screen.getByRole("button", { name: "发送" }));
-  await waitFor(() => expect(onGenerateArtifact).toHaveBeenCalledWith("ppt", [lockedPaper.id], expect.stringContaining("生成PPT"), undefined, getGenerationPrompt("ppt"), expect.objectContaining({ kind: "conversation_action", parentConversationId: expect.any(String), triggerMessageId: expect.any(String) })));
+  await user.click(await screen.findByRole("button", { name: "生成 PPT" }));
+  await waitFor(() => expect(onGenerateArtifact).toHaveBeenCalledWith("ppt", [lockedPaper.id], undefined, undefined, getGenerationPrompt("ppt"), expect.objectContaining({ kind: "conversation_action", parentConversationId: expect.any(String), triggerMessageId: expect.any(String) })));
   expect(await screen.findByText("产物任务已启动。")).toBeInTheDocument();
   expect(submit).not.toHaveBeenCalled();
   expect(executeKnowledge).not.toHaveBeenCalled();
@@ -180,7 +181,7 @@ test("cross-account and missing resource paths produce no context chip", async (
 
 
 test("sends the chosen thinking depth with the turn and uses it in artifact authoring", async () => {
-  const { user, submit, onGenerateArtifact } = await renderRouting();
+  const { user, submit, onGenerateArtifact } = await renderRouting({ locked: true });
   await user.click(screen.getByRole("button", { name: "调整思考深度：均衡" }));
   const slider = await screen.findByRole("slider", { name: "思考深度" });
   expect(slider).toHaveAttribute("aria-valuetext", "均衡");
@@ -201,5 +202,7 @@ test("sends the chosen thinking depth with the turn and uses it in artifact auth
   await waitFor(() => expect(screen.queryByRole("slider", { name: "思考深度", hidden: true })).not.toBeInTheDocument());
   await user.type(screen.getByPlaceholderText("输入你的问题或命令"), "生成PPT");
   await user.click(screen.getByRole("button", { name: "发送" }));
-  await waitFor(() => expect(onGenerateArtifact).toHaveBeenCalledWith("ppt", undefined, expect.stringContaining("思考深度：快速"), undefined, getGenerationPrompt("ppt"), expect.objectContaining({ kind: "conversation_action", parentConversationId: expect.any(String), triggerMessageId: expect.any(String) })));
+  expect(onGenerateArtifact).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "生成 PPT" }));
+  await waitFor(() => expect(onGenerateArtifact).toHaveBeenCalledWith("ppt", [lockedPaper.id], expect.stringContaining("思考深度：快速"), undefined, getGenerationPrompt("ppt"), expect.objectContaining({ kind: "conversation_action", parentConversationId: expect.any(String), triggerMessageId: expect.any(String) })));
 });

@@ -25,6 +25,7 @@ export function createArtifactStore(taskNamespace = "") {
     createTask(type: ArtifactType) {
       sequence += 1;
       const task: ArtifactTask = {
+        operationId: globalThis.crypto?.randomUUID?.(),
         id: `artifact-task-${taskNamespace ? `${taskNamespace}-` : ""}${sequence}`,
         message: type === "thin_reading" ? "正在解析论文文本与证据位置" : "等待 PDF 解析与索引",
         progress: 5,
@@ -66,7 +67,7 @@ export function createArtifactStore(taskNamespace = "") {
       delete task.partialOutlineNodes;
       payload = projectArtifactMetadata(payload);
       catalog.set(payload.artifactId, payload);
-      upsertOpenTab(payload);
+      if (payload.type !== "paper_variables") upsertOpenTab(payload);
     },
     upsertTab(payload: ArtifactTab) {
       payload = projectArtifactMetadata(payload);
@@ -134,8 +135,11 @@ export function createArtifactStore(taskNamespace = "") {
       task.stage = "failed";
       task.status = "failed";
     },
-    restoreInterruptedTask(task: Pick<ArtifactTask, "researchInvocation" | "origin" | "pendingResult" | "agentRunId" | "artifactId" | "id" | "message" | "progress" | "thinReadingBranchRecovery" | "type" | "recovery" | "publicReasoning" | "partialAnswer" | "partialOutlineNodes"> & Partial<Pick<ArtifactTask, "status" | "failure">>) {
+    restoreInterruptedTask(task: Pick<ArtifactTask, "operationId" | "generationKey" | "researchInvocation" | "origin" | "pendingResult" | "agentRunId" | "artifactId" | "id" | "message" | "progress" | "thinReadingBranchRecovery" | "type" | "recovery" | "publicReasoning" | "partialAnswer" | "partialOutlineNodes"> & Partial<Pick<ArtifactTask, "status" | "failure">>) {
       const recovered: ArtifactTask = {
+        operationId: task.operationId,
+        generationKey: task.generationKey,
+        sourcePaperIds: task.recovery?.papers.map(paper => paper.id),
         researchInvocation: task.researchInvocation, origin: task.origin, pendingResult: task.pendingResult, recovery: task.recovery, publicReasoning: task.publicReasoning,
         partialAnswer: task.partialAnswer, partialOutlineNodes: task.partialOutlineNodes,
         ...(task.agentRunId ? { agentRunId: task.agentRunId } : {}),
@@ -143,16 +147,16 @@ export function createArtifactStore(taskNamespace = "") {
         ...(task.thinReadingBranchRecovery ? { thinReadingBranchRecovery: task.thinReadingBranchRecovery } : {}),
         failure: task.status === "failed" && task.failure ? task.failure : {
           failedStage: "failed",
-          message: task.pendingResult ? "已生成结果尚未保存，可以重试保存，无需重新生成。" : task.type === "research_document" ? "生成已中断；原模型请求不会自动重放，请检查资料后重新发起。" : "应用在生成期间重启，原模型调用已中断。已保存薄读草稿与上下文，可继续生成。",
+          message: task.pendingResult ? "已生成结果尚未保存，可以重试保存，无需重新生成。" : task.type === "research_document" ? "生成已中断；原模型请求不会自动重放，请检查资料后重新发起。" : "应用在生成期间重启，请检查原任务状态后继续。",
           occurredAt: new Date().toISOString(),
-          recovery: [task.pendingResult ? "重试保存已有结果" : task.type === "research_document" ? "检查资料后重新发起" : "继续薄读"]
+          recovery: [task.pendingResult ? "重试保存已有结果" : task.type === "research_document" ? "检查资料后重新发起" : task.type === "thin_reading" ? "继续薄读" : "检查原任务后继续"]
         },
         id: task.id,
         message: task.status === "failed" && task.failure ? task.message : task.pendingResult ? "已有结果等待保存。" : "生成已中断，草稿与上下文已保留。",
         progress: Math.max(0, Math.min(100, task.progress)),
-        recoveredAfterRestart: true,
+        recoveredAfterRestart: task.status !== "failed" && task.status !== "cancelled",
         stage: "failed",
-        status: "failed",
+        status: task.status === "cancelled" ? "cancelled" : "failed",
         type: task.type
       };
       tasks.set(recovered.id, recovered);

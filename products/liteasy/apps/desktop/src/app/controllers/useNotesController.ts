@@ -70,6 +70,7 @@ export function useNotesController(input: {
   visible: boolean;
   getPapers(): Paper[];
   onOpen(): void;
+  boardRenamed?(): Promise<void>;
   openObject(ref: ObjectRef): void;
   openAnnotation(paper: Paper, annotation: PdfAnnotationV2): void;
   dragAnnotation?(
@@ -847,6 +848,11 @@ export function useNotesController(input: {
       return repository.get(ref);
     } : undefined,
     renameNote: (item, title) => perform(async () => {
+      if (item.object?.kind === "workspace.board") {
+        await repository.renameBoard(refOf(item.object), validateNoteTitle(title, "白板名称"));
+        if (active()) await latest.current.boardRenamed?.();
+        return;
+      }
       if (item.editable && item.target.kind === "external-file") {
         const { mountId, path } = item.target;
         if (latest.current.fileOperationAllowed?.(item.target) === false) throw new Error("请先保存或放弃已打开文件中的修改。");
@@ -1155,13 +1161,26 @@ export function useNotesController(input: {
             await collect({ kind: "object", ref }, destination);
       }),
   };
-  return { model, port, refresh, restore: (object: ObjectEnvelope, destination?: string) => model.setTrashed!(fromObject(object), false, destination) };
+  const createBoard = (title: string, destination: string) => perform(async () => {
+    if (!notesAncestors(destination, folderIndex).some(folder => folder.folderId === "default/board"))
+      throw new Error("请选择白板目录。");
+    const board = await repository.create({
+      kind: "workspace.board", title: validateNoteTitle(title, "白板名称"),
+      content: { schema: "liteasy.board/v1", payload: { description: "" } },
+    }, undefined, destination === "default/board" ? undefined : created =>
+      notes.newHomeChanges({ kind: "object", ref: refOf(created), followLatest: true }, destination));
+    if (!active()) throw new Error("账号已切换。");
+    setFolderId(destination);
+    setSelectedKey(notesTargetKey({ kind: "object", ref: refOf(board), followLatest: true }));
+    return board;
+  });
+  return { model, port, refresh, createBoard, restore: (object: ObjectEnvelope, destination?: string) => model.setTrashed!(fromObject(object), false, destination) };
 }
 
-function validateNoteTitle(title: string) {
+function validateNoteTitle(title: string, label = "笔记标题") {
   const value = title.trim();
   if (!value || value.length > 100 || /[\r\n]/.test(value)) {
-    throw new Error("请输入 1–100 个字符的单行笔记标题。");
+    throw new Error(`请输入 1–100 个字符的单行${label}。`);
   }
   return value;
 }

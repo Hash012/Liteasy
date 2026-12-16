@@ -45,7 +45,7 @@ export class VisualizationOrchestrationClientError extends Error {
 }
 
 function reason(code: unknown): ThinReadingVisualizationOmissionReason {
-  if (code === "source_access_revoked") return "source_unavailable";
+  if (code === "source_access_revoked") return "source_access_revoked";
   if (code === "capability_unauthorized") return "capability_unavailable";
   if (code === "quota_exhausted") return "quota_unavailable";
   if (code === "stale_artifact" || code === "cancelled") return "stale_request";

@@ -44,7 +44,7 @@ test.each([
   await user.type(input, "/");
   const menu = screen.getByLabelText("输入候选");
   // Adding materials must not make the existing commands after the eighth item unreachable.
-  expect(within(menu).getByRole("button", { name: /把 AI 助手放到下栏/ })).toBeInTheDocument();
+  expect(within(menu).getByRole("button", { name: /把 AI 助手放到右栏/ })).toBeInTheDocument();
   await user.click(within(menu).getByRole("button", { name: new RegExp(label) }));
   expect(input).toHaveValue(`/${label} `);
   expect(document.querySelector(".assistant-command-chip")?.textContent).toBe(label);

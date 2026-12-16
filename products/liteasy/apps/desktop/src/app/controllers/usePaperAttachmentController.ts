@@ -66,13 +66,14 @@ export function usePaperAttachmentController(input: { repository: ObjectReposito
     if (active()) await open({ id: asset.assetId, kind, label: asset.title, objectId: asset.ref!.objectId }, paper);
   }
   const session = sessions[selected];
-  async function save() {
+  async function saveCurrent() {
     if (!session || busyRef.current || session.draft === session.saved) return;
     setBusy(true); setError("");
     try {
       const note = await input.repository.editNote(refOf(session.object), session.draft);
       if (active()) setSessions((current) => current[note.objectId] ? ({ ...current, [note.objectId]: { ...current[note.objectId], object: note, saved: session.draft } }) : current);
       await input.projects.addAsset(session.projectId, { assetId: session.assetId, kind: "note", role: "derived", title: note.title, ref: refOf(note) });
+      return active() && sessionsRef.current[session.object.objectId]?.draft === session.draft;
     } catch (failure) { if (active()) setError(`${String(failure)}。草稿仍保留，请复制后再重新载入。`); }
     finally { if (active()) setBusy(false); }
   }
@@ -93,7 +94,12 @@ export function usePaperAttachmentController(input: { repository: ObjectReposito
     const warn = (event: BeforeUnloadEvent) => { if (Object.values(sessionsRef.current).some((note) => note.draft !== note.saved)) { event.preventDefault(); event.returnValue = ""; } };
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
   }, []);
-  return { open, create, session, busy, error, save, reload, select: setSelected,
+  return { open, create, session, busy, error, save: async () => { await saveCurrent(); }, reload, select: setSelected,
+    saveForClose: saveCurrent,
+    close() {
+      setSessions(current => { const next = { ...current }; delete next[selected]; return next; });
+      setSelected("");
+    },
     drafts: Object.values(sessions).filter((item) => item.draft !== item.saved),
     setDraft: (draft: string) => setSessions((current) => ({ ...current, [selected]: { ...current[selected], draft } })),
   };

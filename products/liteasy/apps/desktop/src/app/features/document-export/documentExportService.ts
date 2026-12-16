@@ -36,10 +36,8 @@ export async function renderExportDocument(document: ExportDocument, format: Doc
     } finally { signal?.removeEventListener("abort", cancel); }
     signal?.throwIfAborted();
     // Validate the actual bytes with the application's PDF.js engine, not a file header alone.
-    const pdfjs = await import("pdfjs-dist");
-    const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
-    pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-    const parsed = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+    const { loadPdfDocument } = await import("../pdf/pdfDocumentLoader");
+    const parsed = await loadPdfDocument({ data: bytes.slice() }).promise;
     try {
       if (!parsed.numPages || parsed.numPages > 300) throw new Error("PDF 页数超过导出预算，请拆分文档。");
       const dimensionsMm = paper.paperSize === "A3" ? [297, 420] : [210, 297];
