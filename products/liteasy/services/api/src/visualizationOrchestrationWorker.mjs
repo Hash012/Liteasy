@@ -19,6 +19,10 @@ function failure(code) {
   return Object.assign(new Error(code), { code });
 }
 
+function leaseFor(claim) {
+  return { owner: claim.leaseOwner, attempt: claim.attempts };
+}
+
 function publicationEnvelope(artifact, source) {
   return {
     artifactId: artifact.artifactId,
@@ -44,6 +48,7 @@ export class VisualizationOrchestrationWorker {
     generationRepository,
     queueMicrotaskImpl = queueMicrotask,
     recoveryLimit = 50,
+    heartbeatMs = 10_000,
     sourceResolver,
     visualizationService,
     workerId = `visualization-worker-${randomUUID()}`
@@ -56,6 +61,7 @@ export class VisualizationOrchestrationWorker {
     this.generationRepository = generationRepository;
     this.queueMicrotaskImpl = queueMicrotaskImpl;
     this.recoveryLimit = recoveryLimit;
+    this.heartbeatMs = heartbeatMs;
     this.sourceResolver = sourceResolver;
     this.visualizationService = visualizationService;
     this.workerId = workerId;
@@ -118,6 +124,10 @@ export class VisualizationOrchestrationWorker {
     await this.visualizationService.rollbackGeneratedReservation(subjectId, reservationId, rollbackError, { traceId });
   }
 
+  #throwIfStopped(signal) {
+    if (signal.aborted) throw signal.reason ?? failure("cancelled");
+  }
+
   async #rollbackAll(subjectId, reservationIds, error, traceId) {
     const reason = visualizationOrchestrationReason(error);
     const rollbackError = reason === "validation_failed" ? failure("visualization_validation_failed") : error;
@@ -129,6 +139,16 @@ export class VisualizationOrchestrationWorker {
   }
 
   async #generateOne(claim, index, signal) {
+    let stage = "sources";
+    try {
+      return await this.#generateOneAtStages(claim, index, signal, (nextStage) => { stage = nextStage; });
+    } catch (error) {
+      if (error && typeof error === "object") error.visualizationStage ??= stage;
+      throw error;
+    }
+  }
+
+  async #generateOneAtStages(claim, index, signal, setStage) {
     await this.#requestIsRunning(claim);
     const source = await this.#currentSource(claim);
     const capability = await this.visualizationService.accountCapability(claim.subjectId);
@@ -143,6 +163,7 @@ export class VisualizationOrchestrationWorker {
     if (modalities.length === 0) throw failure("modality_unavailable");
     const modality = modalities[index % modalities.length];
     await this.#requestIsRunning(claim);
+    setStage("generate");
     const generation = await this.visualizationService.generate(claim.subjectId, {
       providerRequest: {
         dataClass: "paper",
@@ -155,10 +176,12 @@ export class VisualizationOrchestrationWorker {
         modality,
         requestedBy: source.intent.requestedBy === "automatic" ? "automatic" : "explicit"
       }
-    }, { signal, traceId: claim.traceId, generationRequestId: claim.requestId });
+    }, { signal, traceId: claim.traceId, generationRequestId: claim.requestId, lease: leaseFor(claim) });
     const reservationIds = [generation.reservation.reservationId];
     let submissionStarted = false;
     try {
+      this.#throwIfStopped(signal);
+      setStage("validate");
       const proposalInput = { modality, nodeId: source.nodeId, proposal: generation.result.text, source };
       const proposal = this.compilerRegistry.prepareProviderProposal
         ? this.compilerRegistry.prepareProviderProposal(proposalInput)
@@ -171,6 +194,7 @@ export class VisualizationOrchestrationWorker {
         rasterProviderPayload(proposal.spec.payload);
         await this.#requestIsRunning(claim);
         await this.#currentSource(claim);
+        setStage("generate");
         primaryGeneration = await this.visualizationService.generate(claim.subjectId, {
           providerRequest: {
             dataClass: "paper",
@@ -183,8 +207,10 @@ export class VisualizationOrchestrationWorker {
             reservationGroupId: generation.reservation.reservationGroupId ?? generation.reservation.reservationId,
             requestedBy: source.intent.requestedBy === "automatic" ? "automatic" : "explicit"
           }
-        }, { signal, traceId: claim.traceId, generationRequestId: claim.requestId });
+        }, { signal, traceId: claim.traceId, generationRequestId: claim.requestId, lease: leaseFor(claim) });
         reservationIds.push(primaryGeneration.reservation.reservationId);
+        this.#throwIfStopped(signal);
+        setStage("validate");
         rasterAsset = await this.visualizationService.materializeRasterAsset({
           image: primaryGeneration.result,
           sourceIdentityHashes: source.documents.map(({ sourceIdentityHash }) => sourceIdentityHash),
@@ -201,8 +227,10 @@ export class VisualizationOrchestrationWorker {
         source
       });
       await this.#requestIsRunning(claim);
+      this.#throwIfStopped(signal);
       const current = await this.#currentSource(claim);
       submissionStarted = true;
+      setStage("save");
       const publication = await this.visualizationService.submit(claim.subjectId, {
         artifact: publicationEnvelope(artifact, current),
         documents: current.documents,
@@ -211,7 +239,7 @@ export class VisualizationOrchestrationWorker {
         reservationId: primaryGeneration.reservation.reservationId,
         routeId: primaryGeneration.reservation.routeId,
         routeRevision: primaryGeneration.reservation.routeRevision
-      }, { signal, traceId: claim.traceId, generationRequestId: claim.requestId });
+      }, { signal, traceId: claim.traceId, generationRequestId: claim.requestId, lease: leaseFor(claim) });
       return publication.artifact?.artifactId ?? artifact.artifactId;
     } catch (error) {
       if (!submissionStarted) {
@@ -221,9 +249,12 @@ export class VisualizationOrchestrationWorker {
     }
   }
 
-  async #finishTerminal(claim, state, reason) {
+  async #finishTerminal(claim, state, reason, error) {
     try {
-      return await this.generationRepository.markTerminal(claim.subjectId, claim.requestId, state, reason);
+      const rawCode = error?.code ?? error?.message;
+      const code = typeof rawCode === "string" && /^[A-Za-z0-9._:-]{1,120}$/.test(rawCode) ? rawCode : null;
+      return await this.generationRepository.markTerminal(claim.subjectId, claim.requestId, state, reason,
+        leaseFor(claim), { stage: error?.visualizationStage, code });
     } catch (error) {
       const current = await this.generationRepository.get(claim.subjectId, claim.requestId).catch(() => null);
       if (current && new Set(["cancelled", "failed", "omitted", "succeeded"]).has(current.status)) return current;
@@ -237,8 +268,9 @@ export class VisualizationOrchestrationWorker {
       for (let index = 0; index < claim.requestedArtifactCount; index += 1) {
         artifactIds.push(await this.#generateOne(claim, index, signal));
       }
-      return await this.generationRepository.markSucceeded(claim.subjectId, claim.requestId, artifactIds);
+      return await this.generationRepository.markSucceeded(claim.subjectId, claim.requestId, artifactIds, undefined, leaseFor(claim));
     } catch (error) {
+      if (error?.code === "visualization_lease_lost" || signal.reason?.code === "visualization_lease_lost") return null;
       const reason = visualizationOrchestrationReason(error);
       if (this.#closed && reason === "cancelled") return null;
       if (artifactIds.length > 0 && reason !== "cancelled") {
@@ -246,10 +278,16 @@ export class VisualizationOrchestrationWorker {
           claim.subjectId,
           claim.requestId,
           artifactIds,
-          "partial_generation_failed"
+          "partial_generation_failed",
+          leaseFor(claim)
         );
       }
-      return this.#finishTerminal(claim, reason === "cancelled" ? "cancelled" : "failed", reason);
+      try {
+        return await this.#finishTerminal(claim, reason === "cancelled" ? "cancelled" : "failed", reason, error);
+      } catch (terminalError) {
+        if (terminalError?.code === "visualization_lease_lost") return null;
+        throw terminalError;
+      }
     }
   }
 
@@ -261,9 +299,24 @@ export class VisualizationOrchestrationWorker {
       const controller = new AbortController();
       const key = this.#key(claim.subjectId, claim.requestId);
       this.#controllers.set(key, controller);
+      let renewing = false;
+      const heartbeat = typeof this.generationRepository.renewLease === "function" ? setInterval(() => {
+        if (renewing || controller.signal.aborted) return;
+        renewing = true;
+        void this.generationRepository.renewLease(claim.subjectId, claim.requestId, leaseFor(claim))
+          .then(async (renewed) => {
+            if (renewed) return;
+            const current = await this.generationRepository.get(claim.subjectId, claim.requestId);
+            controller.abort(failure(current.status === "cancel_requested" ? "cancelled" : "visualization_lease_lost"));
+          })
+          .catch(() => controller.abort(failure("visualization_lease_lost")))
+          .finally(() => { renewing = false; });
+      }, this.heartbeatMs) : null;
+      heartbeat?.unref?.();
       try {
         return await this.#process(claim, controller.signal);
       } finally {
+        if (heartbeat) clearInterval(heartbeat);
         this.#controllers.delete(key);
       }
     })();

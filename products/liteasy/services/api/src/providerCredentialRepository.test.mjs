@@ -38,3 +38,36 @@ test("migrates every existing chat model to high reasoning by default", async ()
   assert.match(migration.sql, /ADD COLUMN reasoning_effort text NOT NULL DEFAULT 'high'/);
   assert.match(migration.sql, /CHECK \(reasoning_effort IN \('low', 'medium', 'high'\)\)/);
 });
+
+test("rejects the same key across purposes while allowing separate keys at the same origin", async () => {
+  const cipher = createProviderSecretCipher(randomBytes(32).toString("base64"));
+  const saved = cipher.encrypt("shared-key", "viz-secret:old");
+  const insertions = [];
+  const client = {
+    async query(sql, params = []) {
+      if (sql.includes("SELECT DISTINCT c.reference")) return { rows: [{
+        reference: "viz-secret:old", ciphertext: saved.ciphertext, nonce: saved.iv,
+        auth_tag: saved.tag, encryption_version: saved.version
+      }] };
+      if (sql.includes("INSERT INTO provider_connections")) insertions.push(params);
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const repository = new PostgresProviderCredentialRepository({ connect: async () => client }, cipher);
+  const transport = { validateEndpoint: async () => {} };
+  const input = { name: "Images", baseUrl: "https://provider.example/v1", purpose: "image",
+    apiKey: "shared-key", reason: "Configure image provider", idempotencyKey: "image-purpose-key-001" };
+  await assert.rejects(() => repository.mutate("connection_create", input, "admin-1", transport), /provider_secret_purpose_conflict/);
+  assert.equal(insertions.length, 0);
+  await repository.mutate("connection_create", { ...input, apiKey: "image-key", idempotencyKey: "image-purpose-key-002" }, "admin-1", transport);
+  assert.equal(insertions[0][1], "https://provider.example");
+  assert.equal(insertions[0][4], "image");
+});
+
+test("legacy connections remain LLM credentials while image routes are disabled", async () => {
+  const { readMigrations } = await import("./migrations.mjs");
+  const sql = readMigrations().find(({ name }) => name === "048_provider_credential_purposes.sql").sql;
+  assert.match(sql, /purpose text NOT NULL DEFAULT 'llm'/);
+  assert.match(sql, /SET enabled = false[\s\S]*operations \? 'image_generation'/);
+});

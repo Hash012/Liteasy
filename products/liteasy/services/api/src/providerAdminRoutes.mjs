@@ -3,7 +3,7 @@ import { PlatformAdminError } from "./platformAdminRepository.mjs";
 
 const basePath = "/v1/admin/provider-connections";
 const mutations = new Map([
-  ["connection_create", ["name", "baseUrl", "apiKey"]],
+  ["connection_create", ["name", "baseUrl", "apiKey", "purpose"]],
   ["credential_set", ["reference", "expectedRevision", "apiKey"]],
   ["chat_create", ["reference", "origin", "model", "reasoningEffort"]],
   ["chat_reasoning_set", ["id", "expectedRevision", "reasoningEffort"]],

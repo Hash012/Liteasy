@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { withPostgresTransaction } from "./postgres.mjs";
 import { withAccountWriteTransaction } from "./accountDeletionFence.mjs";
 
@@ -112,6 +112,35 @@ function sameIds(left, right) {
   return Array.isArray(left) && left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
+function assertLease(row, lease, currentTime) {
+  if (!lease) return;
+  if (row.lease_owner !== lease.owner || Number(row.attempts) !== lease.attempt ||
+      !row.lease_expires_at || new Date(row.lease_expires_at) <= currentTime) {
+    throw new VisualizationGenerationRepositoryError("visualization_lease_lost", 409);
+  }
+}
+
+async function rollbackRequestReservations(client, row, currentTime, reason) {
+  const reservations = await client.query(`
+    UPDATE visualization_quota_reservations
+       SET state = 'rolled_back', settled_units = 0, updated_at = $3
+     WHERE subject_id = $1 AND state = 'reserved'
+       AND left(idempotency_key, length($2) + 10) = $2 || ':artifact:'
+     RETURNING *
+  `, [row.subject_id, row.request_id, currentTime]);
+  for (const reservation of reservations.rows) {
+    await client.query(`
+      INSERT INTO visualization_usage_ledger(event_id, subject_id, reservation_id, idempotency_key,
+        event_type, units_delta, policy_revision, cost_table_revision, reason_code, trace_id)
+      VALUES ($1,$2,$3,$4,'rollback',$5,$6,$7,$8,$9)
+      ON CONFLICT (subject_id, idempotency_key) DO NOTHING
+    `, [`vusage_${randomUUID()}`, row.subject_id, reservation.reservation_id,
+      `${reservation.reservation_id}:rolled_back`, -Number(reservation.reserved_units),
+      Number(reservation.policy_revision), Number(reservation.cost_table_revision ?? reservation.policy_revision),
+      reason, row.trace_id]);
+  }
+}
+
 export class PostgresVisualizationGenerationRepository {
   constructor(pool, options = {}) {
     if (!pool) throw new Error("visualization_generation_repository_pool_required");
@@ -196,13 +225,21 @@ export class PostgresVisualizationGenerationRepository {
   }
 
   async expireSubmittedSources() {
-    return this.pool.query(`
-      UPDATE visualization_generation_requests SET submitted_source = NULL,
-        state = CASE WHEN state = 'queued' THEN 'failed' ELSE state END,
-        terminal_reason = CASE WHEN state = 'queued' THEN 'stale_artifact' ELSE terminal_reason END,
-        updated_at = $1
-      WHERE submitted_source IS NOT NULL AND source_expires_at <= $1
-    `, [this.now()]);
+    const currentTime = this.now();
+    return withPostgresTransaction(this.pool, async (client) => {
+      const expired = await client.query(`
+        UPDATE visualization_generation_requests SET submitted_source = NULL,
+          state = CASE WHEN state = 'queued' THEN 'failed' ELSE state END,
+          terminal_reason = CASE WHEN state = 'queued' THEN 'stale_artifact' ELSE terminal_reason END,
+          updated_at = $1
+        WHERE submitted_source IS NOT NULL AND source_expires_at <= $1
+        RETURNING subject_id, request_id, trace_id, state
+      `, [currentTime]);
+      for (const row of expired.rows) {
+        if (row.state === "failed") await rollbackRequestReservations(client, row, currentTime, "stale_artifact");
+      }
+      return expired;
+    }, { isolation: "READ COMMITTED" });
   }
 
   async claimNext(workerInput) {
@@ -210,12 +247,14 @@ export class PostgresVisualizationGenerationRepository {
     const currentTime = this.now();
     const leaseExpiresAt = new Date(currentTime.getTime() + this.leaseMs);
     return withPostgresTransaction(this.pool, async (client) => {
-      await client.query(`
+      const stale = await client.query(`
         UPDATE visualization_generation_requests
            SET state = 'failed', terminal_reason = 'stale_artifact',
                submitted_source = NULL, updated_at = $1
          WHERE state = 'queued' AND source_expires_at <= $1
+         RETURNING subject_id, request_id, trace_id
       `, [currentTime]);
+      for (const row of stale.rows) await rollbackRequestReservations(client, row, currentTime, "stale_artifact");
       const candidate = (await client.query(`
         SELECT * FROM visualization_generation_requests
          WHERE state = 'queued' AND attempts < 3
@@ -227,12 +266,28 @@ export class PostgresVisualizationGenerationRepository {
       const claimed = requireRow((await client.query(`
         UPDATE visualization_generation_requests
            SET state = 'running', lease_owner = $3, lease_expires_at = $4,
-               attempts = attempts + 1, updated_at = $5
+               attempts = attempts + 1, failure_stage = NULL, failure_code = NULL, updated_at = $5
          WHERE subject_id = $1 AND request_id = $2 AND state = 'queued'
          RETURNING *
       `, [candidate.subject_id, candidate.request_id, worker, leaseExpiresAt, currentTime])).rows[0]);
       return claimProjection(claimed);
     }, { isolation: "READ COMMITTED" });
+  }
+
+  async renewLease(subjectInput, requestInputValue, lease) {
+    const subject = subjectId(subjectInput);
+    const request = identifier(requestInputValue, 200, "visualization_request_id_invalid");
+    const owner = identifier(lease?.owner, 160, "visualization_worker_id_invalid");
+    const attempt = safeInteger(lease?.attempt, 1, Number.MAX_SAFE_INTEGER, "visualization_lease_invalid");
+    const currentTime = this.now();
+    const result = await this.pool.query(`
+      UPDATE visualization_generation_requests
+         SET lease_expires_at = $5, updated_at = $4
+       WHERE subject_id = $1 AND request_id = $2 AND lease_owner = $3
+         AND state = 'running' AND attempts = $6 AND lease_expires_at > $4
+       RETURNING lease_expires_at
+    `, [subject, request, owner, currentTime, new Date(currentTime.getTime() + this.leaseMs), attempt]);
+    return result.rows.length > 0;
   }
 
   async requestCancel(subjectInput, requestInputValue, idempotencyInput) {
@@ -270,6 +325,7 @@ export class PostgresVisualizationGenerationRepository {
         throw new VisualizationGenerationRepositoryError("idempotency_key_reused", 409);
       }
       const state = row.state === "queued" ? "cancelled" : "cancel_requested";
+      if (state === "cancelled") await rollbackRequestReservations(client, row, currentTime, "cancelled");
       const updated = requireRow((await client.query(`
         UPDATE visualization_generation_requests
            SET state = $5, cancellation_idempotency_key = $3,
@@ -286,7 +342,7 @@ export class PostgresVisualizationGenerationRepository {
     }, { isolation: "READ COMMITTED" });
   }
 
-  async markSucceeded(subjectInput, requestInputValue, artifactsInput, reasonInput) {
+  async markSucceeded(subjectInput, requestInputValue, artifactsInput, reasonInput, lease) {
     const subject = subjectId(subjectInput);
     const request = identifier(requestInputValue, 200, "visualization_request_id_invalid");
     const artifacts = resultArtifactIds(artifactsInput);
@@ -298,6 +354,7 @@ export class PostgresVisualizationGenerationRepository {
          WHERE subject_id = $1 AND request_id = $2
          FOR UPDATE
       `, [subject, request])).rows[0]);
+      assertLease(row, lease, currentTime);
       if (new Set(["cancel_requested", "cancelled"]).has(row.state)) {
         throw new VisualizationGenerationRepositoryError("visualization_request_cancelled", 409);
       }
@@ -322,7 +379,7 @@ export class PostgresVisualizationGenerationRepository {
     }, { isolation: "READ COMMITTED" });
   }
 
-  async markTerminal(subjectInput, requestInputValue, stateInput, reasonInput) {
+  async markTerminal(subjectInput, requestInputValue, stateInput, reasonInput, lease, diagnostic = {}) {
     const subject = subjectId(subjectInput);
     const request = identifier(requestInputValue, 200, "visualization_request_id_invalid");
     const state = boundedText(stateInput, 32, "visualization_request_state_invalid");
@@ -330,6 +387,9 @@ export class PostgresVisualizationGenerationRepository {
       throw new VisualizationGenerationRepositoryError("visualization_request_state_invalid");
     }
     const reason = identifier(reasonInput, 120, "visualization_terminal_reason_invalid");
+    const stage = ["sources", "generate", "validate", "save"].includes(diagnostic.stage) ? diagnostic.stage : null;
+    const code = typeof diagnostic.code === "string" && /^[A-Za-z0-9._:-]{1,120}$/.test(diagnostic.code)
+      ? diagnostic.code : null;
     const currentTime = this.now();
     return withPostgresTransaction(this.pool, async (client) => {
       const row = requireRow((await client.query(`
@@ -337,6 +397,7 @@ export class PostgresVisualizationGenerationRepository {
          WHERE subject_id = $1 AND request_id = $2
          FOR UPDATE
       `, [subject, request])).rows[0]);
+      assertLease(row, lease, currentTime);
       if (row.state === state && row.terminal_reason === reason) return publicProjection(row);
       if (terminalStates.has(row.state)) {
         throw new VisualizationGenerationRepositoryError("visualization_request_terminal", 409);
@@ -350,10 +411,11 @@ export class PostgresVisualizationGenerationRepository {
       const updated = requireRow((await client.query(`
         UPDATE visualization_generation_requests
            SET state = $3, submitted_source = NULL, terminal_reason = $4, result_artifact_ids = '[]'::jsonb,
+               failure_stage = $6, failure_code = $7,
                lease_owner = NULL, lease_expires_at = NULL, updated_at = $5
          WHERE subject_id = $1 AND request_id = $2
          RETURNING *
-      `, [subject, request, state, reason, currentTime])).rows[0]);
+      `, [subject, request, state, reason, currentTime, stage, code])).rows[0]);
       return publicProjection(updated);
     }, { isolation: "READ COMMITTED" });
   }
@@ -368,13 +430,10 @@ export class PostgresVisualizationGenerationRepository {
                    FROM visualization_quota_reservations reservation
                    JOIN visualization_provider_invocations invocation
                      ON invocation.reservation_id = reservation.reservation_id
-                  WHERE reservation.subject_id = request.subject_id
-                    AND left(reservation.idempotency_key, length(request.request_id) + 10) = request.request_id || ':artifact:'
-                    AND (invocation.state <> 'started' OR EXISTS (
-                      SELECT 1 FROM cloud_model_requests meter WHERE meter.visualization_invocation_id = invocation.invocation_id
-                        AND meter.state IN ('submitted', 'pending', 'settled')
-                    ))
-               ) AS has_terminal_invocation
+                  WHERE invocation.subject_id = request.subject_id
+                    AND (invocation.generation_request_id = request.request_id OR
+                      left(reservation.idempotency_key, length(request.request_id) + 10) = request.request_id || ':artifact:')
+               ) AS has_provider_invocation
           FROM visualization_generation_requests request
          WHERE request.state IN ('running','cancel_requested')
            AND request.lease_expires_at <= $1
@@ -391,16 +450,26 @@ export class PostgresVisualizationGenerationRepository {
         if (row.state === "cancel_requested") {
           state = "cancelled";
           reason = "cancelled";
-        } else if (row.has_terminal_invocation) {
+        } else if (row.has_provider_invocation) {
           state = "failed";
           reason = "provider_result_recovery_required";
         } else if (Number(row.attempts) >= 3) {
           state = "failed";
           reason = "internal_failure";
         }
+        if (row.has_provider_invocation) {
+          await client.query(`
+            UPDATE visualization_provider_invocations
+               SET state = 'failed', completed_at = $3, error_code = 'visualization_lease_expired'
+             WHERE subject_id = $1 AND generation_request_id = $2 AND state = 'started'
+          `, [row.subject_id, row.request_id, currentTime]);
+        }
+        if (state !== "queued") await rollbackRequestReservations(client, row, currentTime, reason);
         const updated = requireRow((await client.query(`
           UPDATE visualization_generation_requests
              SET state = $3, terminal_reason = $4,
+                 failure_stage = CASE WHEN $4 = 'provider_result_recovery_required' THEN 'generate' ELSE NULL END,
+                 failure_code = CASE WHEN $4 = 'provider_result_recovery_required' THEN 'visualization_lease_expired' ELSE NULL END,
                  submitted_source = CASE WHEN $3 = 'queued' THEN submitted_source ELSE NULL END,
                  lease_owner = NULL, lease_expires_at = NULL, updated_at = $5
            WHERE subject_id = $1 AND request_id = $2

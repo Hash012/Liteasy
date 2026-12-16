@@ -232,7 +232,7 @@ function createOpenAiProvider(config, options) {
 }
 
 export function createModelUpstreamProviders(config = {}, options = {}) {
-  const timeoutMs = config.timeoutMs ?? 60_000;
+  const timeoutMs = config.timeoutMs ?? 120_000;
   const providers = {};
   if (config.providers?.openai) {
     const connection = config.providers.openai;

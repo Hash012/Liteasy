@@ -398,3 +398,47 @@ test("does not reinvoke a provider when recovery reports a terminal invocation",
   assert.equal(result.drained, 0);
   assert.equal(instance.calls.some(([name]) => name === "generate"), false);
 });
+
+test("renews a long-running request and reports provider timeouts at the generation stage", async () => {
+  let renewals = 0;
+  let rejectProvider;
+  let started;
+  const startedPromise = new Promise((resolve) => { started = resolve; });
+  const instance = harness({ generate: async () => new Promise((_resolve, reject) => {
+    rejectProvider = reject;
+    started();
+  }) });
+  instance.generation.value.renewLease = async () => { renewals += 1; return true; };
+  instance.worker.heartbeatMs = 5;
+  let diagnostic;
+  const original = instance.generation.value.markTerminal;
+  instance.generation.value.markTerminal = async (...args) => {
+    diagnostic = args[5];
+    return original(...args);
+  };
+  const running = instance.worker.drainOne();
+  await startedPromise;
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  rejectProvider(coded("visualization_provider_timeout"));
+  const result = await running;
+  assert.ok(renewals > 0);
+  assert.equal(result.reasonCode, "provider_timeout");
+  assert.deepEqual(diagnostic, { stage: "generate", code: "visualization_provider_timeout" });
+});
+
+test("aborts and refuses publication when its lease is lost", async () => {
+  let started;
+  const startedPromise = new Promise((resolve) => { started = resolve; });
+  const instance = harness({ generate: async (_input, context) => new Promise((_resolve, reject) => {
+    started();
+    context.signal.addEventListener("abort", () => reject(coded("visualization_request_aborted")), { once: true });
+  }) });
+  instance.generation.value.renewLease = async () => false;
+  instance.worker.heartbeatMs = 5;
+  const running = instance.worker.drainOne();
+  await startedPromise;
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(await running, null);
+  assert.equal(instance.calls.some(([name]) => name === "submit"), false);
+  assert.equal(instance.generation.calls.some(([name]) => name === "markTerminal"), false);
+});

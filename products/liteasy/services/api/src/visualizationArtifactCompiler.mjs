@@ -248,7 +248,13 @@ export class VisualizationArtifactCompilerRegistry {
           "Use the given evidence IDs exactly. Link claims, objects and graph relations consistently. Use null for unused optional fields and empty arrays for unused collections."
         ] : []),
         ...(compiler.providerSchema && modality === "physics_process" ? ["Use unique variable names in initialState. Limit duration times frameRate to at most 120 frames."] : []),
-        ...(compiler.providerSchema && modality === "raster_illustration" ? ["Use a square 1024 by 1024 image with aspectRatio 1. Use short labels grounded in the evidence."] : []),
+        ...(compiler.providerSchema && modality === "raster_illustration" ? ["Use a square 1024 by 1024 image with aspectRatio 1. Use short labels grounded in the evidence.",
+          "Provide at least one label, a nonempty palette of hex colors, typography and prohibitDecorativeClaims=true. Use plain text for visualSchema.",
+          "Bind each claimId to the supplied evidenceIds. Use claimId values, never raw evidence IDs, in all evidenceClaimIds including the payload and every label.",
+          "For each label create one selectable raster_label semantic object with objectId equal to the label id, objectPath [id] and matching label text. Use these ids for objectReadingOrder and selectableObjectIds. Set playback to none, rotate false and parameterIds to []"] : []),
+        ...(compiler.providerSchema && modality === "semantic_graph" ? [
+          "Use the requested graphSubtype when present. Include concise node labels and descriptions, label meaningful relationships, and preserve evidence-supported feedback loops. A mindmap hierarchy must be a rooted tree. A timeline must list every node once in timeOrder."
+        ] : []),
         `<intent-data>${JSON.stringify(source.intent ?? null)}</intent-data>`,
         `<evidence-data>${JSON.stringify(source.evidence)}</evidence-data>`
       ].join("\n"),
@@ -292,6 +298,10 @@ export class VisualizationArtifactCompilerRegistry {
       sourceEvidenceIds(input.source),
       compiler.validateProposal
     );
+    if (modality === "semantic_graph" && input.source.intent.graphSubtype &&
+      proposal.spec.payload.subtype !== input.source.intent.graphSubtype) {
+      fail("visualization_proposal_subtype_mismatch");
+    }
     if (modality === "raster_illustration" && Object.hasOwn(proposal.spec.payload ?? {}, "asset")) {
       fail("visualization_proposal_server_field_invalid");
     }

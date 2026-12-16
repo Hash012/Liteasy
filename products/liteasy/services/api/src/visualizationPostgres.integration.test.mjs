@@ -1059,6 +1059,55 @@ async function verifyGenerationRequestTransactions(pool) {
       () => repository.markTerminal(subjectId, recoveryRequest.requestId, "failed", "internal_failure"),
       /visualization_request_terminal/
     );
+
+    const fencedRequest = { ...request, requestId: `${request.requestId}-fenced` };
+    await repository.create(subjectId, fencedRequest);
+    const fencedClaim = await repository.claimNext(`viz-generation-fenced-worker-${suffix}`);
+    const lease = { owner: fencedClaim.leaseOwner, attempt: fencedClaim.attempts };
+    currentTime = new Date(currentTime.getTime() + 20_000);
+    assert.equal(await repository.renewLease(subjectId, fencedRequest.requestId, lease), true);
+    currentTime = new Date(currentTime.getTime() + 20_000);
+    assert.deepEqual(await repository.requeueExpired(), { cancelledRequestIds: [], failedRequestIds: [], requeuedRequestIds: [] });
+    currentTime = new Date(currentTime.getTime() + 10_001);
+    assert.deepEqual(await repository.requeueExpired(), {
+      cancelledRequestIds: [], failedRequestIds: [], requeuedRequestIds: [fencedRequest.requestId]
+    });
+    await repository.claimNext(`viz-generation-next-worker-${suffix}`);
+    await assert.rejects(() => repository.markSucceeded(subjectId, fencedRequest.requestId, [`viz-result-fenced-${suffix}`], undefined, lease),
+      /visualization_lease_lost/);
+    await repository.markTerminal(subjectId, fencedRequest.requestId, "failed", "internal_failure");
+
+    const interruptedRequest = { ...request, requestId: `${request.requestId}-interrupted` };
+    await repository.create(subjectId, interruptedRequest);
+    const interruptedClaim = await repository.claimNext(`viz-generation-interrupted-worker-${suffix}`);
+    const reservationId = `viz-reservation-interrupted-${suffix}`;
+    const invocationId = `viz-invocation-interrupted-${suffix}`;
+    await pool.query(`
+      INSERT INTO visualization_quota_reservations(reservation_id, reservation_group_id, subject_id, idempotency_key, modality,
+        route_id, route_revision, policy_revision, reserved_units, state, expires_at)
+      VALUES ($1,$1,$2,$3,'semantic_graph','interrupted-route',1,1,1,'reserved',$4)
+    `, [reservationId, subjectId, `${interruptedRequest.requestId}:artifact:0`, new Date(currentTime.getTime() + 900000)]);
+    await pool.query(`
+      INSERT INTO visualization_provider_invocations(invocation_id, reservation_id, subject_id, route_id,
+        route_revision, idempotency_key, provider_request_id, operation, state, generation_request_id)
+      VALUES ($1,$2,$3,'interrupted-route',1,$4,$1,'structured_generation','started',$5)
+    `, [invocationId, reservationId, subjectId, `${interruptedRequest.requestId}:artifact:0`, interruptedRequest.requestId]);
+    currentTime = new Date(currentTime.getTime() + 30_001);
+    assert.deepEqual(await repository.requeueExpired(), {
+      cancelledRequestIds: [], failedRequestIds: [interruptedRequest.requestId], requeuedRequestIds: []
+    });
+    const recovered = (await pool.query(`
+      SELECT request.terminal_reason, request.failure_stage, request.failure_code,
+        reservation.state AS reservation_state, invocation.state AS invocation_state
+      FROM visualization_generation_requests request
+      JOIN visualization_quota_reservations reservation ON reservation.reservation_id = $3
+      JOIN visualization_provider_invocations invocation ON invocation.invocation_id = $4
+      WHERE request.subject_id = $1 AND request.request_id = $2
+    `, [subjectId, interruptedRequest.requestId, reservationId, invocationId])).rows[0];
+    assert.deepEqual(recovered, { terminal_reason: "provider_result_recovery_required", failure_stage: "generate",
+      failure_code: "visualization_lease_expired", reservation_state: "rolled_back", invocation_state: "failed" });
+    await assert.rejects(() => repository.markSucceeded(subjectId, interruptedRequest.requestId, [`viz-result-late-${suffix}`], undefined,
+      { owner: interruptedClaim.leaseOwner, attempt: interruptedClaim.attempts }), /visualization_lease_lost/);
   } finally {
     await pool.query(
       "DELETE FROM visualization_generation_requests WHERE subject_id = ANY($1::text[])",

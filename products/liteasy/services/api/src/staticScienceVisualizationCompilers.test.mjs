@@ -84,3 +84,31 @@ test("rejects schema-valid proposals that fail static domain hard gates", async 
     );
   }
 });
+
+test("honors explicit graph types and accepts evidence-supported feedback", async () => {
+  const registry = new VisualizationArtifactCompilerRegistry({ catalog, compilers: productionStaticScienceVisualizationCompilers });
+  const proposal = structuredClone(fixture.modalities.semantic_graph.valid);
+  proposal.spec.payload.subtype = "architecture_diagram";
+  proposal.spec.payload.edges.push({ id: "feedback", from: "end", to: "start", kind: "content", label: "feedback", evidenceClaimIds: ["claim-1"] });
+  const request = input("semantic_graph", proposal);
+  request.source = { ...request.source, intent: { ...request.source.intent, graphSubtype: "architecture_diagram" } };
+  assert.match(registry.providerPayload("semantic_graph", request.source).prompt, /architecture_diagram/);
+  const artifact = await registry.compile(request);
+  assert.equal(artifact.spec.payload.subtype, "architecture_diagram");
+  assert.equal(artifact.spec.payload.edges.length, 2);
+  request.source.intent.graphSubtype = "concept_graph";
+  assert.throws(() => registry.prepareProposal(request), /visualization_proposal_subtype_mismatch/);
+});
+
+test("checks mindmap roots and timeline order in the compiler", async () => {
+  const registry = new VisualizationArtifactCompilerRegistry({ catalog, compilers: productionStaticScienceVisualizationCompilers });
+  const mindmap = structuredClone(fixture.modalities.semantic_graph.valid);
+  mindmap.spec.payload.subtype = "mindmap";
+  await assert.rejects(() => registry.compile(input("semantic_graph", mindmap)), /visualization_hard_validation_failed/);
+  mindmap.spec.payload.hierarchy = [{ parentId: "start", childId: "end" }];
+  assert.equal((await registry.compile(input("semantic_graph", mindmap))).spec.payload.subtype, "mindmap");
+  const timeline = structuredClone(fixture.modalities.semantic_graph.valid);
+  timeline.spec.payload.subtype = "timeline";
+  timeline.spec.payload.timeOrder = ["end", "start"];
+  await assert.rejects(() => registry.compile(input("semantic_graph", timeline)), /visualization_hard_validation_failed/);
+});

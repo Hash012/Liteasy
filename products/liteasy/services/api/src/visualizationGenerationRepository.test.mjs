@@ -142,10 +142,10 @@ test("claims one queued request with a bounded lease", async () => {
 });
 
 test("recovers expired leases without replaying a terminal provider invocation", async () => {
-  const retryable = requestRow({ request_id: "request_retry", state: "running", attempts: 1, has_terminal_invocation: false });
-  const terminal = requestRow({ request_id: "request_terminal", state: "running", attempts: 1, has_terminal_invocation: true });
-  const cancelling = requestRow({ request_id: "request_cancel", state: "cancel_requested", attempts: 1, has_terminal_invocation: false });
-  const exhausted = requestRow({ request_id: "request_exhausted", state: "running", attempts: 3, has_terminal_invocation: false });
+  const retryable = requestRow({ request_id: "request_retry", state: "running", attempts: 1, has_provider_invocation: false });
+  const terminal = requestRow({ request_id: "request_terminal", state: "running", attempts: 1, has_provider_invocation: true });
+  const cancelling = requestRow({ request_id: "request_cancel", state: "cancel_requested", attempts: 1, has_provider_invocation: false });
+  const exhausted = requestRow({ request_id: "request_exhausted", state: "running", attempts: 3, has_provider_invocation: false });
   const requeued = { ...retryable, state: "queued", lease_owner: null, lease_expires_at: null, updated_at: now };
   const failed = { ...terminal, state: "failed", terminal_reason: "provider_result_recovery_required", lease_owner: null, lease_expires_at: null, updated_at: now };
   const cancelled = { ...cancelling, state: "cancelled", terminal_reason: "cancelled", lease_owner: null, lease_expires_at: null, updated_at: now };
@@ -153,8 +153,12 @@ test("recovers expired leases without replaying a terminal provider invocation",
   const harness = queuedPool([
     { rows: [retryable, terminal, cancelling, exhausted] },
     { rows: [requeued] },
+    { rows: [] },
+    { rows: [] },
     { rows: [failed] },
+    { rows: [] },
     { rows: [cancelled] },
+    { rows: [] },
     { rows: [exhaustedFailure] }
   ]);
   const repository = new PostgresVisualizationGenerationRepository(harness.pool, { now: () => now });
@@ -174,4 +178,20 @@ test("terminal request states are immutable", async () => {
     () => repository.markTerminal("user_1", "request_1", "failed", "internal_failure"),
     /visualization_request_terminal/
   );
+});
+
+test("renewal requires the current owner, attempt and unexpired running lease", async () => {
+  const harness = queuedPool([{ rows: [{ lease_expires_at: new Date(now.getTime() + 30_000) }] }, { rows: [] }]);
+  const repository = new PostgresVisualizationGenerationRepository(harness.pool, { now: () => now });
+  assert.equal(await repository.renewLease("user_1", "request_1", { owner: "worker_1", attempt: 1 }), true);
+  assert.equal(await repository.renewLease("user_1", "request_1", { owner: "worker_old", attempt: 1 }), false);
+  assert.match(harness.calls[0].sql, /state = 'running' AND attempts = \$6 AND lease_expires_at > \$4/);
+});
+
+test("a worker whose lease was reclaimed cannot complete the new attempt", async () => {
+  const running = requestRow({ state: "running", attempts: 2, lease_owner: "worker_2", lease_expires_at: new Date(now.getTime() + 30_000) });
+  const harness = queuedPool([{ rows: [running] }]);
+  const repository = new PostgresVisualizationGenerationRepository(harness.pool, { now: () => now });
+  await assert.rejects(() => repository.markSucceeded("user_1", "request_1", ["result_1"], undefined,
+    { owner: "worker_1", attempt: 1 }), /visualization_lease_lost/);
 });

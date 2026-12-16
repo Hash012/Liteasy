@@ -2,7 +2,7 @@ import { VisualizationServiceError } from "./visualizationService.mjs";
 
 const publicReasons = new Set([
   "capability_unauthorized", "preference_disabled", "modality_unavailable", "quota_exhausted",
-  "stale_artifact", "evidence_invalid", "source_access_revoked", "cancelled", "provider_unavailable",
+  "stale_artifact", "evidence_invalid", "source_access_revoked", "cancelled", "provider_unavailable", "provider_timeout",
   "validation_failed", "partial_generation_failed", "provider_result_recovery_required", "internal_failure"
 ]);
 const publicRepositoryErrors = new Set([
@@ -58,6 +58,7 @@ export function availableVisualizationModalities(source, capability, compilerReg
 export function visualizationOrchestrationReason(error) {
   const code = error?.code ?? error?.message;
   if (publicReasons.has(code)) return code;
+  if (code === "visualization_provider_timeout" || error?.name === "TimeoutError") return "provider_timeout";
   if (code === "visualization_request_aborted" || error?.name === "AbortError" ||
     code === "visualization_request_cancelled") return "cancelled";
   if (code === "visualization_entitlement_revoked" || code === "visualization_not_allowed" ||

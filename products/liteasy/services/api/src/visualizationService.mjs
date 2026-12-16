@@ -389,6 +389,7 @@ export class VisualizationService {
       reserved = await this.repository.reserve(subjectId, {
         ...input.reservation,
         dataClass,
+        ...(context.generationRequestId && context.lease ? { generationRequestId: context.generationRequestId, lease: context.lease } : {}),
         operation,
         requestedBy: input.reservation?.requestedBy ?? "automatic"
       });
@@ -396,7 +397,8 @@ export class VisualizationService {
       throw publicError(error);
     }
     const reservationId = reserved.reservation.reservationId;
-    if (this.cloudModelUsage && reserved.replayed) {
+    if (this.cloudModelUsage && reserved.replayed &&
+        !(context.generationRequestId && context.lease && reserved.reservation.state === "reserved")) {
       throw new VisualizationServiceError("visualization_invocation_replayed", 409);
     }
     let costRecorded = false;
@@ -433,6 +435,7 @@ export class VisualizationService {
           dataClass,
           idempotencyKey: reserved.reservation.idempotencyKey,
           generationRequestId: context.generationRequestId,
+          lease: context.lease,
           invocationId,
           modality: reserved.reservation.modality,
           operation,
@@ -610,6 +613,7 @@ export class VisualizationService {
         ...(auxiliaryReservationIds.length > 0 ? { auxiliaryReservationIds } : {}),
         documents: authorizedDocuments,
         ...(context.generationRequestId ? { generationRequestId: context.generationRequestId } : {}),
+        ...(context.lease ? { lease: context.lease } : {}),
         reservationId,
         routeId: input.routeId,
         routeRevision: input.routeRevision,

@@ -131,8 +131,8 @@ function providerInvocationCompletion(input) {
   if (!["succeeded", "failed", "cancelled", "timed_out"].includes(state)) throw new VisualizationRepositoryError("visualization_invocation_state_invalid");
   const responseHash = input.responseHash === undefined ? null : input.responseHash;
   if (responseHash !== null && (typeof responseHash !== "string" || !/^[a-f0-9]{64}$/.test(responseHash))) throw new VisualizationRepositoryError("visualization_invocation_hash_invalid");
-  const providerRequestId = input.providerRequestId === undefined ? null : required(input, "providerRequestId");
-  if (input.providerUnits !== undefined && (!Number.isSafeInteger(input.providerUnits) || input.providerUnits < 0)) {
+  const providerRequestId = input.providerRequestId == null ? null : required(input, "providerRequestId");
+  if (input.providerUnits != null && (!Number.isSafeInteger(input.providerUnits) || input.providerUnits < 0)) {
     throw new VisualizationRepositoryError("visualization_provider_cost_units_invalid");
   }
   return {
@@ -143,6 +143,17 @@ function providerInvocationCompletion(input) {
     responseHash,
     state
   };
+}
+
+async function requireGenerationLease(client, subject, requestId, lease) {
+  if (!requestId || !lease) return;
+  const { rows: [request] } = await client.query(`
+    SELECT 1 FROM visualization_generation_requests
+     WHERE subject_id = $1 AND request_id = $2 AND state = 'running'
+       AND lease_owner = $3 AND attempts = $4 AND lease_expires_at > now()
+     FOR UPDATE
+  `, [subject, requestId, lease.owner, lease.attempt]);
+  if (!request) throw new VisualizationRepositoryError("visualization_lease_lost", 409);
 }
 
 async function insertProviderCost(client, input) {
@@ -461,14 +472,16 @@ export class PostgresVisualizationRepository {
     if (!this.managedConnections) return "";
     return "AND EXISTS (SELECT 1 FROM provider_connections connection JOIN provider_credentials credential USING(reference)" +
       " WHERE connection.reference = route.secret_ref AND credential.ciphertext IS NOT NULL" +
+      " AND NOT (route.operations ? 'image_generation' AND route.operations ? 'structured_generation')" +
+      " AND connection.purpose = CASE WHEN route.operations ? 'image_generation' THEN 'image' ELSE 'llm' END" +
       " AND connection.origin = split_part(route.endpoint, '/', 1) || '//' || split_part(route.endpoint, '/', 3))";
   }
 
   async #credentialRevision(client, route) {
     const origin = new URL(route.endpoint).origin;
     const { rows: [credential] } = await client.query(
-      "SELECT c.revision FROM provider_connections p JOIN provider_credentials c USING(reference) WHERE p.reference=$1 AND p.origin=$2 AND c.ciphertext IS NOT NULL FOR SHARE OF c",
-      [route.secretRef, origin]
+      "SELECT c.revision FROM provider_connections p JOIN provider_credentials c USING(reference) WHERE p.reference=$1 AND p.origin=$2 AND p.purpose=$3 AND c.ciphertext IS NOT NULL FOR SHARE OF c",
+      [route.secretRef, origin, route.operations.includes("image_generation") ? "image" : "llm"]
     );
     return credential ? Number(credential.revision) : null;
   }
@@ -481,6 +494,12 @@ export class PostgresVisualizationRepository {
     }
     const credentialRevision = await this.#credentialRevision(client, route);
     if (credentialRevision === null) throw new VisualizationRepositoryError("visualization_route_connection_invalid");
+    if (route.operations.includes("image_generation") && !new URL(route.endpoint).pathname.replace(/\/$/, "").endsWith("/images/generations")) {
+      throw new VisualizationRepositoryError("visualization_route_endpoint_invalid");
+    }
+    if (!route.operations.includes("image_generation") && !new URL(route.endpoint).pathname.replace(/\/$/, "").endsWith("/responses")) {
+      throw new VisualizationRepositoryError("visualization_route_endpoint_invalid");
+    }
     if (!route.enabled) return;
     if (!current) throw new VisualizationRepositoryError("visualization_route_test_required", 409);
     const prior = providerRouteView(current);
@@ -694,7 +713,7 @@ export class PostgresVisualizationRepository {
   }
 
   async dashboard(input) {
-    return visualizationDashboard(this.pool, input, { unified: Boolean(this.cloudModelUsage) });
+    return visualizationDashboard(this.pool, input, { unified: Boolean(this.cloudModelUsage), managed: this.managedConnections });
   }
 
   async feedbackDetails(input, actor) {
@@ -1101,6 +1120,7 @@ export class PostgresVisualizationRepository {
       throw new Error("visualization_validation_failed");
     }
     return withPostgresTransaction(this.pool, async (client) => {
+      await requireGenerationLease(client, id, input.generationRequestId, input.lease);
       const reservationRows = reservationIds.length === 1
         ? (await client.query(`
           SELECT * FROM visualization_quota_reservations
@@ -1292,6 +1312,7 @@ export class PostgresVisualizationRepository {
       ? (operation) => withAccountWriteTransaction(this.pool, id, operation)
       : (operation) => withPostgresTransaction(this.pool, operation, { isolation: "READ COMMITTED" });
     return transact(async (client) => {
+      await requireGenerationLease(client, id, input.generationRequestId, input.lease);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`visualization-reserve:${id}`]);
       const currentTime = this.now();
       const prior = await client.query("SELECT * FROM idempotency_records WHERE actor_id = $1 AND operation = $2 AND idempotency_key = $3 AND expires_at > now()", [id, "visualization-reserve", idempotencyKey]);
@@ -1362,7 +1383,7 @@ export class PostgresVisualizationRepository {
       }
       const reservationId = input.reservationId ?? `vizres_${randomUUID()}`;
       const reservationGroupId = requestedReservationGroupId ?? reservationId;
-      const ttlMs = input.ttlMs ?? 120000;
+      const ttlMs = input.ttlMs ?? 900000;
       if (!Number.isSafeInteger(ttlMs) || ttlMs < 1000 || ttlMs > 900000) throw new VisualizationRepositoryError("visualization_reservation_ttl_invalid");
       const requestedExpiresAt = new Date(currentTime.getTime() + ttlMs);
       const expiresAt = reservationGroup
@@ -1454,7 +1475,9 @@ export class PostgresVisualizationRepository {
       Number.isSafeInteger(input.responseMaxBytes) && input.responseMaxBytes > 0 ? input.responseMaxBytes : 2 * 1024 * 1024,
       input.dataClass ?? null, input.modality ?? null, input.generationRequestId ?? null
     ]);
-    const result = this.cloudModelUsage ? await withAccountWriteTransaction(this.pool, subject, async (client) => {
+    const start = async (client) => {
+      await requireGenerationLease(client, subject, input.generationRequestId, input.lease);
+      if (!this.cloudModelUsage) return insert(client);
       const { rows: [route] } = await client.query(
         "SELECT enabled, revision FROM visualization_provider_configs WHERE route_id = $1 FOR UPDATE", [routeIdentifier]);
       const { rows: [reservation] } = await client.query(`
@@ -1465,7 +1488,9 @@ export class PostgresVisualizationRepository {
         throw new VisualizationRepositoryError("visualization_route_revision_changed", 409);
       }
       return insert(client);
-    }) : await insert(this.pool);
+    };
+    const result = this.cloudModelUsage ? await withAccountWriteTransaction(this.pool, subject, start)
+      : input.generationRequestId && input.lease ? await withPostgresTransaction(this.pool, start) : await insert(this.pool);
     if (result.rows[0]) {
       result.rows[0].replayed = false;
       return result.rows[0];

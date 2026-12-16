@@ -33,7 +33,7 @@ export async function verifyProviderConfiguration(pool) {
     retrieval: "legacy-retrieval-key"
   }))));
   assert.equal(imports.filter(({ imported }) => imported).length, 1);
-  assert.equal(await secondInstance.resolve(route.secretRef, route.endpoint), "legacy-viz-key");
+  assert.equal(await secondInstance.resolve(route.secretRef, route.endpoint, "llm"), "legacy-viz-key");
   assert.equal((await secondInstance.resolveChat()).model, "legacy-chat");
   assert.equal(await secondInstance.resolveOptionalRetrieval(), "legacy-retrieval-key");
 
@@ -57,7 +57,7 @@ export async function verifyProviderConfiguration(pool) {
   const mutate = (action, fields, envelope = metadata()) =>
     credentials.mutate(action, { ...envelope, ...fields }, principal.subjectId, transport);
 
-  const input = { name: "New connection", apiKey: "first-managed-key", baseUrl: "https://managed.example/v1" };
+  const input = { name: "New connection", apiKey: "first-managed-key", baseUrl: "https://managed.example/v1", purpose: "llm" };
   const createEnvelope = metadata();
   await mutate("connection_create", input, createEnvelope);
   await mutate("connection_create", input, createEnvelope);
@@ -68,7 +68,11 @@ export async function verifyProviderConfiguration(pool) {
   assert.equal(connection.configured, true);
   assert.equal(state.connections.filter(({ name }) => name === input.name).length, 1);
   const { reference, origin, revision } = connection;
-  await assert.rejects(credentials.resolve(reference, "https://other.example/v1/responses"), { code: "provider_credential_not_found" });
+  await assert.rejects(credentials.resolve(reference, "https://other.example/v1/responses", "llm"), { code: "provider_credential_not_found" });
+  await assert.rejects(mutate("connection_create", { ...input, name: "Duplicate image", purpose: "image" }), { code: "provider_secret_purpose_conflict" });
+  await mutate("connection_create", { ...input, name: "Image connection", purpose: "image", apiKey: "image-managed-key" });
+  const imageConnection = (await credentials.list()).connections.find(({ name }) => name === "Image connection");
+  await assert.rejects(credentials.resolve(imageConnection.reference, origin + "/v1/responses", "llm"), { code: "provider_credential_not_found" });
 
   await mutate("chat_create", { reference, origin, model: "new-chat" });
   let candidate = (await credentials.list()).chatModels.find(({ model }) => model === "new-chat");
@@ -133,7 +137,7 @@ export async function verifyProviderConfiguration(pool) {
   });
   const imageRoute = {
     ...route, routeId: "verified-image-route", enabled: false, model: "illustration",
-    endpoint: origin + "/v1/images/generations", secretRef: reference,
+    endpoint: origin + "/v1/images/generations", secretRef: imageConnection.reference,
     operations: ["image_generation", "validation"], modalities: ["raster_illustration"]
   };
   await service.saveProviderRoute(principal, { ...metadata(), route: imageRoute, expectedRevision: 0 });
@@ -143,14 +147,15 @@ export async function verifyProviderConfiguration(pool) {
   await assert.rejects(enableImage(), { code: "visualization_route_test_required" });
   const testImage = () => service.testProviderRoute(principal, { ...metadata(), routeId: imageRoute.routeId, expectedRevision: 1 });
   assert.ok((await testImage()).probe.capabilities.includes("image_generation"));
-  assert.deepEqual(providerCalls.pop(), { url: imageRoute.endpoint, authorization: "Bearer first-managed-key", model: "illustration" });
+  assert.deepEqual(providerCalls.pop(), { url: imageRoute.endpoint, authorization: "Bearer image-managed-key", model: "illustration" });
 
-  await mutate("credential_set", { reference, expectedRevision: revision, apiKey: "rotated-managed-key" });
+  await mutate("credential_set", { reference: imageConnection.reference, expectedRevision: imageConnection.revision, apiKey: "rotated-image-key" });
   await assert.rejects(enableImage(), { code: "visualization_route_test_required" });
+  await mutate("credential_set", { reference, expectedRevision: revision, apiKey: "rotated-managed-key" });
   assert.equal((await model.generate({ prompt: "public fixture" }, { requestId: randomUUID(), subjectId: "test-user" })).answer, "new-chat");
   assert.deepEqual(requestKeys.splice(0), Array(2).fill("Bearer rotated-managed-key"));
   assert.ok((await testImage()).probe.reachable);
-  assert.equal(providerCalls.pop().authorization, "Bearer rotated-managed-key");
+  assert.equal(providerCalls.pop().authorization, "Bearer rotated-image-key");
   assert.equal((await enableImage()).route.enabled, true);
 
   const structuredRoute = {
@@ -233,7 +238,7 @@ export async function verifyProviderConfiguration(pool) {
     "(SELECT jsonb_agg(i) FROM idempotency_records i WHERE operation LIKE 'provider-%') AS replay"
   );
   const projection = JSON.stringify({ admin: await credentials.list(), persisted: persisted.rows[0] });
-  for (const key of [input.apiKey, "rotated-managed-key", "legacy-viz-key", "legacy-chat-key", "legacy-retrieval-key"]) {
+  for (const key of [input.apiKey, "image-managed-key", "rotated-image-key", "rotated-managed-key", "legacy-viz-key", "legacy-chat-key", "legacy-retrieval-key"]) {
     assert.equal(projection.includes(key), false);
   }
 }

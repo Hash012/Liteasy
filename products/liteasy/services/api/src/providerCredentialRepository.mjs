@@ -32,7 +32,7 @@ function nonEmpty(value, maximum) {
 function connectionView(row) {
   return {
     reference: row.reference, origin: row.origin, baseUrl: row.base_url, name: row.name,
-    configured: row.configured, revision: Number(row.revision)
+    purpose: row.purpose, configured: row.configured, revision: Number(row.revision)
   };
 }
 
@@ -67,10 +67,10 @@ export class PostgresProviderCredentialRepository {
     }
   }
 
-  async resolve(reference, endpoint) {
+  async resolve(reference, endpoint, purpose) {
     const { rows: [row] } = await this.pool.query(
-      "SELECT c.ciphertext, c.nonce, c.auth_tag, c.encryption_version FROM provider_connections p JOIN provider_credentials c USING(reference) WHERE p.reference = $1 AND p.origin = $2",
-      [reference, providerEndpoint(endpoint).origin]
+      "SELECT c.ciphertext, c.nonce, c.auth_tag, c.encryption_version FROM provider_connections p JOIN provider_credentials c USING(reference) WHERE p.reference = $1 AND p.origin = $2 AND p.purpose = $3",
+      [reference, providerEndpoint(endpoint).origin, purpose]
     );
     return this.#decrypt(row, reference);
   }
@@ -81,7 +81,7 @@ export class PostgresProviderCredentialRepository {
   }
 
   async resolveChat() {
-    const { rows: [row] } = await this.pool.query(modelSelect + " WHERE m.enabled");
+    const { rows: [row] } = await this.pool.query(modelSelect + " WHERE m.enabled AND p.purpose = 'llm'");
     if (!row?.ciphertext) return null;
     return { baseUrl: row.base_url, model: row.model, apiKey: this.#decrypt(row, row.reference),
       chatModelId: row.model_id, reasoningEffort: row.reasoning_effort ?? "high" };
@@ -89,7 +89,7 @@ export class PostgresProviderCredentialRepository {
 
   async hasActiveChat() {
     const { rows: [row] } = await this.pool.query(
-      "SELECT EXISTS(SELECT 1 FROM provider_chat_models m JOIN provider_credentials c USING(reference) WHERE m.enabled AND c.ciphertext IS NOT NULL) AS active"
+      "SELECT EXISTS(SELECT 1 FROM provider_chat_models m JOIN provider_connections p USING(reference, origin) JOIN provider_credentials c USING(reference) WHERE m.enabled AND p.purpose = 'llm' AND c.ciphertext IS NOT NULL) AS active"
     );
     return row.active;
   }
@@ -120,6 +120,22 @@ export class PostgresProviderCredentialRepository {
     );
   }
 
+  async #assertDistinctPurposeKey(client, purpose, secret) {
+    if (secret === null) return;
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["provider-purpose-credential"]);
+    const { rows } = await client.query(`
+      SELECT DISTINCT c.reference, c.ciphertext, c.nonce, c.auth_tag, c.encryption_version
+        FROM provider_credentials c JOIN provider_connections p USING(reference)
+       WHERE p.purpose <> $1 AND c.ciphertext IS NOT NULL
+    `, [purpose]);
+    const digest = this.cipher.fingerprint("provider-purpose-key", secret.trim());
+    for (const row of rows) {
+      if (this.cipher.fingerprint("provider-purpose-key", this.#decrypt(row, row.reference)) === digest) {
+        throw invalid("provider_secret_purpose_conflict", 409);
+      }
+    }
+  }
+
   async importLegacy(loadLegacy) {
     return withPostgresTransaction(this.pool, async (client) => {
       await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [importLock]);
@@ -131,8 +147,9 @@ export class PostgresProviderCredentialRepository {
       }
       const { visualization = {}, chat, retrieval, allowedHostnames = [] } = loadLegacy();
 
-      const routes = await client.query("SELECT route_id, endpoint, secret_ref FROM visualization_provider_configs ORDER BY route_id");
+      const routes = await client.query("SELECT route_id, endpoint, secret_ref, operations FROM visualization_provider_configs ORDER BY route_id");
       for (const route of routes.rows) {
+        if (route.operations?.includes("image_generation")) continue;
         let url;
         try { url = providerEndpoint(route.endpoint); } catch { continue; }
         if (!allowedHostnames.some((host) => host === url.hostname || (host.startsWith("*.") && url.hostname.endsWith(host.slice(1))))) continue;
@@ -192,13 +209,15 @@ export class PostgresProviderCredentialRepository {
   async #apply(client, action, input, apiKey, transport) {
     if (action === "connection_create") {
       if (!nonEmpty(input.name, 120) || typeof apiKey !== "string") throw invalid("provider_connection_invalid");
+      if (!["llm", "image"].includes(input.purpose)) throw invalid("provider_purpose_invalid");
       const url = providerEndpoint(input.baseUrl);
       await transport.validateEndpoint(url);
+      await this.#assertDistinctPurposeKey(client, input.purpose, apiKey);
       const reference = "viz-secret:" + randomUUID();
       await this.#insertCredential(client, reference, apiKey.trim());
       await client.query(
-        "INSERT INTO provider_connections(reference, origin, base_url, name) VALUES ($1, $2, $3, $4)",
-        [reference, url.origin, url.href.replace(/\/$/, ""), input.name.trim()]
+        "INSERT INTO provider_connections(reference, origin, base_url, name, purpose) VALUES ($1, $2, $3, $4, $5)",
+        [reference, url.origin, url.href.replace(/\/$/, ""), input.name.trim(), input.purpose]
       );
       return { resourceId: reference, result: { saved: true }, audit: { origin: url.origin } };
     }
@@ -211,7 +230,7 @@ export class PostgresProviderCredentialRepository {
       if (!reasoningEfforts.has(reasoningEffort)) throw invalid("provider_reasoning_effort_invalid");
       if (typeof input.reference !== "string" || typeof input.origin !== "string") throw invalid("provider_connection_invalid");
       const { rows: [connection] } = await client.query(connectionSelect + " WHERE p.reference = $1 AND p.origin = $2", [input.reference, input.origin]);
-      if (!connection?.configured) throw invalid("provider_credential_not_found", 409);
+      if (!connection?.configured || connection.purpose !== "llm") throw invalid("provider_credential_not_found", 409);
       const id = randomUUID();
       await client.query("INSERT INTO provider_chat_models(model_id, reference, origin, model, reasoning_effort) VALUES ($1, $2, $3, $4, $5)", [id, input.reference, input.origin, input.model, reasoningEffort]);
       return { resourceId: id, result: { saved: true }, audit: { reference: input.reference, model: input.model, reasoningEffort } };
@@ -221,6 +240,11 @@ export class PostgresProviderCredentialRepository {
 
   async #setCredential(client, { reference, expectedRevision }, apiKey) {
     if (apiKey === undefined || typeof reference !== "string") throw invalid("provider_secret_invalid");
+    if (reference !== retrievalCredentialRef) {
+      const { rows: [connection] } = await client.query("SELECT purpose FROM provider_connections WHERE reference = $1 LIMIT 1", [reference]);
+      if (!connection) throw invalid("provider_credential_not_found", 404);
+      await this.#assertDistinctPurposeKey(client, connection.purpose, apiKey);
+    }
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["provider-credential:" + reference]);
     const { rows: [row] } = await client.query(
       "SELECT revision FROM provider_credentials WHERE reference = $1 FOR UPDATE", [reference]

@@ -32,6 +32,17 @@ export function providerProposalSchema(modality) {
     spec.properties.modality.const === modality).properties;
   const payloadFields = { ...payload.properties };
   delete payloadFields.asset;
+  if (modality === "raster_illustration") {
+    payloadFields.composition = closedObject({
+      width: { type: "integer", const: 1024 },
+      height: { type: "integer", const: 1024 },
+      aspectRatio: { type: "number", const: 1 }
+    });
+    const style = payloadFields.styleLock;
+    payloadFields.styleLock = { ...style, properties: {
+      ...style.properties, prohibitDecorativeClaims: { type: "boolean", const: true }
+    } };
+  }
   if (modality === "physics_process") {
     payloadFields.initialState = {
       type: "array", items: closedObject({ name: { type: "string" }, value: { type: "number" } })

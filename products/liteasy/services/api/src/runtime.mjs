@@ -266,6 +266,7 @@ export async function startCloudRuntime(config, dependencies = {}) {
     visualizationOrchestrationWorker.scheduleRecovery?.();
     const evidenceCleanup = setInterval(() => {
       void visualizationGenerationRepository.expireSubmittedSources?.().catch(() => {});
+      visualizationOrchestrationWorker.scheduleRecovery?.();
     }, 60_000);
     evidenceCleanup.unref();
     const directorySync = setInterval(() => cloudUsageStatistics.startDirectorySync(), 60 * 60 * 1000);

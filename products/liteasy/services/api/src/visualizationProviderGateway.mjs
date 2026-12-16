@@ -459,7 +459,8 @@ export class VisualizationProviderGateway {
     this.#incrementActive(route);
     let credential;
     try {
-      credential = await waitWithSignal(this.secretStore.resolve(route.secretRef, route.endpoint), signal);
+      credential = await waitWithSignal(this.secretStore.resolve(route.secretRef, route.endpoint,
+        route.operations.includes("image_generation") ? "image" : "llm"), signal);
     } catch (error) {
       lifecycle.dispose();
       this.#decrementActive(route);
@@ -527,7 +528,8 @@ export class VisualizationProviderGateway {
     let result;
     let credential;
     try {
-      credential = await waitWithSignal(this.secretStore.resolve(route.secretRef, route.endpoint), signal);
+      credential = await waitWithSignal(this.secretStore.resolve(route.secretRef, route.endpoint,
+        operation === "image_generation" ? "image" : "llm"), signal);
     } catch (error) {
       lifecycle.dispose();
       this.#decrementActive(route);

@@ -73,7 +73,7 @@ function digest(value) {
 
 function normalizeIntent(value, nodeId) {
   const intent = exactFields(value, new Set([
-    "candidateModalities", "evidenceIds", "expectedLearningGain", "nodeId", "purpose", "requestedBy"
+    "candidateModalities", "graphSubtype", "evidenceIds", "expectedLearningGain", "nodeId", "purpose", "requestedBy"
   ]));
   const candidateModalities = uniqueStrings(intent.candidateModalities, 1, 3, 80);
   if (candidateModalities.some((modality) => !generatedModalities.has(modality))) fail();
@@ -83,7 +83,10 @@ function normalizeIntent(value, nodeId) {
   const purpose = boundedText(intent.purpose, 32);
   if (identifier(intent.nodeId, 160) !== nodeId || !learningGains.has(expectedLearningGain) ||
     !requestedByValues.has(requestedBy) || !purposes.has(purpose)) fail();
-  return { candidateModalities, evidenceIds, expectedLearningGain, nodeId, purpose, requestedBy };
+  const { graphSubtype } = intent;
+  if (graphSubtype !== undefined && (candidateModalities.length !== 1 || candidateModalities[0] !== "semantic_graph" ||
+      !["flowchart", "mindmap", "architecture_diagram", "concept_graph", "timeline", "causal_graph"].includes(graphSubtype))) fail();
+  return { ...(graphSubtype ? { graphSubtype } : {}), candidateModalities, evidenceIds, expectedLearningGain, nodeId, purpose, requestedBy };
 }
 
 function paperEvidence(spans, requestedEvidenceIds) {

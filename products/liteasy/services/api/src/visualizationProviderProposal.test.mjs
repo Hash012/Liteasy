@@ -115,3 +115,22 @@ test("managed route probe uses the formal schema and compiles the reply", async 
     modality: "semantic_graph", version: 2, passed: false, code: "visualization_provider_contract_invalid"
   }]);
 });
+
+test("raster route probe compiles an evidence-bound plan and rejects invalid style or dimensions", async () => {
+  const { visualizationContractProbe } = await import("./visualizationProviderContractProbe.mjs");
+  const probe = visualizationContractProbe(registry, "raster_illustration");
+  const plan = JSON.parse(readFileSync(new URL(
+    "../../../../../development/test-data/thin-reading-multimodal/process-raster-conformance.v1.json", import.meta.url
+  ))).modalities.raster_illustration.valid;
+  plan.evidenceBindings[0].evidenceIds = ["probe_evidence"];
+  const payload = plan.spec.payload;
+  payload.composition.width = payload.composition.height = 1024;
+  payload.labels[0].text = plan.semanticObjects[0].label = "FILTER";
+  const validate = () => probe.validate(JSON.stringify(providerWire(probe.payload.schema, plan)));
+  await validate();
+  payload.styleLock.prohibitDecorativeClaims = false;
+  await assert.rejects(validate, /visualization_proposal_invalid/);
+  payload.styleLock.prohibitDecorativeClaims = true;
+  payload.composition.width = 512;
+  await assert.rejects(validate, /visualization_proposal_invalid/);
+});

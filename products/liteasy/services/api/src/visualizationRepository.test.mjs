@@ -310,7 +310,7 @@ test("reserve pins quota accounting to its configured clock behind a read-commit
     traceId: "trace-clock-1"
   });
 
-  assert.equal(result.reservation.expiresAt, "2026-08-10T04:02:00.000Z");
+  assert.equal(result.reservation.expiresAt, "2026-08-10T04:15:00.000Z");
   const usage = harness.calls.find((call) => call.sql.startsWith("SELECT COALESCE(SUM"));
   assert.equal(usage.values[2], referenceTime);
   const active = harness.calls.find((call) => call.sql.startsWith("SELECT COUNT"));
@@ -368,6 +368,20 @@ test("provider invocation completion reconciles the provider request ID exactly 
   assert.equal(replayed.provider_request_id, "provider-request-9");
   assert.equal(replayed.state, "succeeded");
   assert.equal(harness.state.invocations.size, 1);
+});
+
+test("atomic completion accepts absent provider identifiers and units", async () => {
+  const harness = transactionHarness();
+  const repository = new PostgresVisualizationRepository(harness.pool);
+  await repository.startProviderInvocation({
+    idempotencyKey: "generation-no-cost-1", invocationId: "invocation-no-cost",
+    operation: "structured_generation", reservationId: "reservation-no-cost",
+    routeId: "route-1", routeRevision: 1, subjectId: "user-1"
+  });
+  const result = await repository.finalizeProviderInvocation({
+    invocationId: "invocation-no-cost", responseHash: "b".repeat(64), state: "succeeded"
+  });
+  assert.equal(result.state, "succeeded");
 });
 
 test("provider request collisions roll back reconciliation before any cost row is inserted", async () => {

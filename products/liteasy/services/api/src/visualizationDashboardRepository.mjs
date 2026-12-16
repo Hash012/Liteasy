@@ -37,7 +37,7 @@ function artifactMetadata(row) {
   };
 }
 
-export async function visualizationDashboard(pool, { from, to }, { unified = false } = {}) {
+export async function visualizationDashboard(pool, { from, to }, { unified = false, managed = false } = {}) {
   return withPostgresTransaction(pool, async (client) => {
     const { rows: [clock] } = await client.query("SELECT transaction_timestamp() AS as_of");
     const bound = [from, new Date(Math.min(Date.parse(to), clock.as_of.getTime())).toISOString()];
@@ -76,6 +76,43 @@ export async function visualizationDashboard(pool, { from, to }, { unified = fal
       FROM visualization_provider_configs route FULL JOIN stats USING (route_id)
       ORDER BY 1, stats.operation
     `, bound);
+    const { rows: effectiveRoutes } = await client.query(`
+      WITH modalities(modality) AS (VALUES
+        ('semantic_graph'), ('circuit'), ('physics_diagram'), ('biology_structure'),
+        ('geometry_2d'), ('function_plot'), ('geometry_3d'), ('physics_process'),
+        ('reaction_process'), ('raster_illustration')
+      )
+      SELECT modalities.modality,
+        structured.route_id AS "structuredRouteId", structured.model AS "structuredModel",
+        image.route_id AS "imageRouteId", image.model AS "imageModel"
+      FROM modalities
+      LEFT JOIN LATERAL (
+        SELECT route.route_id, route.model FROM visualization_provider_configs route
+        WHERE route.enabled AND route.circuit_state <> 'open' AND route.data_classes ? 'paper'
+          AND route.modalities ? modalities.modality AND route.operations ? 'structured_generation'
+          AND NOT (route.operations ? 'image_generation')
+          AND EXISTS (SELECT 1 FROM visualization_cost_policies cost WHERE cost.provider_id = route.provider_id
+            AND cost.modality = modalities.modality AND cost.operation = 'structured_generation' AND cost.data_class = 'paper' AND cost.enabled)
+          AND (NOT $1::boolean OR EXISTS (SELECT 1 FROM provider_connections connection
+            JOIN provider_credentials credential USING(reference) WHERE connection.reference = route.secret_ref
+              AND connection.purpose = 'llm' AND credential.ciphertext IS NOT NULL
+              AND connection.origin = split_part(route.endpoint, '/', 1) || '//' || split_part(route.endpoint, '/', 3)))
+        ORDER BY route.priority, route.route_id LIMIT 1
+      ) structured ON true
+      LEFT JOIN LATERAL (
+        SELECT route.route_id, route.model FROM visualization_provider_configs route
+        WHERE modalities.modality = 'raster_illustration' AND route.enabled AND route.circuit_state <> 'open'
+          AND route.data_classes ? 'paper' AND route.modalities ? modalities.modality AND route.operations ? 'image_generation'
+          AND NOT (route.operations ? 'structured_generation')
+          AND EXISTS (SELECT 1 FROM visualization_cost_policies cost WHERE cost.provider_id = route.provider_id
+            AND cost.modality = modalities.modality AND cost.operation = 'image_generation' AND cost.data_class = 'paper' AND cost.enabled)
+          AND (NOT $1::boolean OR EXISTS (SELECT 1 FROM provider_connections connection
+            JOIN provider_credentials credential USING(reference) WHERE connection.reference = route.secret_ref
+              AND connection.purpose = 'image' AND credential.ciphertext IS NOT NULL
+              AND connection.origin = split_part(route.endpoint, '/', 1) || '//' || split_part(route.endpoint, '/', 3)))
+        ORDER BY route.priority, route.route_id LIMIT 1
+      ) image ON true ORDER BY modalities.modality
+    `, [managed]);
     const { rows: artifacts } = await client.query(`
       SELECT modality, state, count(*)::int AS total
       FROM visualization_artifacts WHERE ${requestWindow}
@@ -94,6 +131,17 @@ export async function visualizationDashboard(pool, { from, to }, { unified = fal
         WHERE usage_day >= ($1::timestamptz AT TIME ZONE 'Asia/Shanghai')::date
           AND usage_day <= (($2::timestamptz - interval '1 microsecond') AT TIME ZONE 'Asia/Shanghai')::date
       ) AS released, (
+        SELECT COALESCE(sum(input_tokens + output_tokens + unclassified_tokens), 0)::text FROM cloud_model_capability_days
+        WHERE capability = 'visualization' AND usage_day >= ($1::timestamptz AT TIME ZONE 'Asia/Shanghai')::date
+          AND usage_day <= (($2::timestamptz - interval '1 microsecond') AT TIME ZONE 'Asia/Shanghai')::date
+      ) AS "confirmedTokens", (
+        SELECT COALESCE(sum(converted_tokens), 0)::text FROM cloud_model_capability_days
+        WHERE capability = 'visualization' AND usage_day >= ($1::timestamptz AT TIME ZONE 'Asia/Shanghai')::date
+          AND usage_day <= (($2::timestamptz - interval '1 microsecond') AT TIME ZONE 'Asia/Shanghai')::date
+      ) AS "convertedTokens", (
+        SELECT COALESCE(sum(reserved_tokens), 0)::text FROM cloud_model_requests
+        WHERE source_kind = 'visualization' AND state = 'pending' AND created_at <= $3
+      ) AS "pendingTokens", (
         SELECT count(*)::int FROM visualization_usage_ledger WHERE event_type = 'cache_reuse' AND ${requestWindow}
       ) AS "cacheReuse"
     ` : `
@@ -124,7 +172,7 @@ export async function visualizationDashboard(pool, { from, to }, { unified = fal
         ))::int AS recorded
       FROM visualization_provider_invocations invocation WHERE ${callWindow}
     `, bound);
-    return { asOf: clock.as_of.toISOString(), days, queue, routes, artifacts, usage, costs, coverage };
+    return { asOf: clock.as_of.toISOString(), days, queue, routes, effectiveRoutes, artifacts, usage, costs, coverage };
   }, { isolation: "REPEATABLE READ" });
 }
 
@@ -135,7 +183,8 @@ export async function visualizationDashboardDetails(pool, query) {
   if (kind === "requests") {
     ({ rows } = await pool.query(`
       SELECT request_id AS id, subject_id, created_at, created_at::text AS cursor_at, updated_at AS "updatedAt", state, attempts,
-        terminal_reason AS reason, trace_id AS "traceId", result_artifact_ids AS "artifactIds"
+        terminal_reason AS reason, failure_stage AS "failureStage", failure_code AS "failureCode",
+        trace_id AS "traceId", result_artifact_ids AS "artifactIds"
       FROM visualization_generation_requests
       WHERE ${requestWindow} AND created_at < clock_timestamp()
         AND ($3::text IS NULL OR subject_id = $3) AND ($4::text IS NULL OR state = $4)

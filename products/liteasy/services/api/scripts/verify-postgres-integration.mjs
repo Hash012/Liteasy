@@ -194,7 +194,15 @@ try {
     "037_marketing_contact_applications.sql",
     "038_default_inbox_notice.sql",
     "039_visualization_request_evidence.sql",
-    "040_unified_model_usage.sql"
+    "040_unified_model_usage.sql",
+    "041_chat_model_reasoning_effort.sql",
+    "042_ai_task_diagnostics.sql",
+    "043_visualization_feedback.sql",
+    "044_ai_task_stages.sql",
+    "045_paper_variables.sql",
+    "046_model_usage_capabilities.sql",
+    "047_identity_account_directory.sql",
+    "048_provider_credential_purposes.sql"
   ]);
   await assert.rejects(
     () => pool.query("CREATE TABLE app_role_must_not_create(id text)"),
@@ -1041,6 +1049,12 @@ try {
   directoryAccounts.push(...["platform_admin_1", "platform_admin_2"].map((subjectId) => ({
     subjectId, email: `${subjectId}@example.test`, emailVerified: true, enabled: true, nickname: null
   })));
+  for (const [index, account] of directoryAccounts.entries()) {
+    await pool.query(`
+      INSERT INTO identity_directory_accounts(subject_id, email, email_verified, nickname, enabled, created_at)
+      VALUES ($1,$2,$3,$4,$5,now() - $6 * interval '1 second')
+    `, [account.subjectId, account.email, account.emailVerified, account.nickname, account.enabled, index]);
+  }
   const platformAdminRepository = new PostgresPlatformAdminRepository(pool, {
     environment: "production",
     identityDirectory: {

@@ -84,6 +84,8 @@ function validateSemanticGraph({ artifact }) {
       return claim.id;
     }));
     const nodeIds = payload.nodes.map((node) => node.id);
+    requireUnique(payload.claims.map((claim) => claim.id), "semantic_graph_id_duplicate");
+    requireUnique(payload.groups.map((group) => group.id), "semantic_graph_id_duplicate");
     requireUnique(nodeIds, "semantic_graph_id_duplicate");
     requireUnique(payload.edges.map((edge) => edge.id), "semantic_graph_id_duplicate");
     const nodeIdSet = new Set(nodeIds);
@@ -98,15 +100,26 @@ function validateSemanticGraph({ artifact }) {
         if (edge.evidenceClaimIds.some((id) => !claims.has(id))) throw new Error("semantic_graph_evidence_missing");
       }
     }
+    for (const group of payload.groups) {
+      if (group.memberIds.some((id) => !nodeIdSet.has(id))) throw new Error("semantic_graph_reference_invalid");
+    }
+    for (const relation of payload.hierarchy) {
+      if (!nodeIdSet.has(relation.parentId) || !nodeIdSet.has(relation.childId)) throw new Error("semantic_graph_reference_invalid");
+    }
     if (payload.subtype === "timeline") {
-      if (payload.timeOrder.length !== nodeIds.length || nodeIds.some((id) => !payload.timeOrder.includes(id))) {
+      if (payload.timeOrder.length !== nodeIds.length || new Set(payload.timeOrder).size !== nodeIds.length || nodeIds.some((id) => !payload.timeOrder.includes(id))) {
+        throw new Error("semantic_graph_time_order_invalid");
+      }
+      const order = new Map(payload.timeOrder.map((id, index) => [id, index]));
+      if (payload.edges.some((edge) => edge.kind === "precedes" && order.get(edge.from) >= order.get(edge.to))) {
         throw new Error("semantic_graph_time_order_invalid");
       }
     }
     if (payload.subtype === "mindmap") {
+      const children = payload.hierarchy.map((item) => item.childId);
+      if (payload.hierarchy.length !== nodeIds.length - 1 || new Set(children).size !== children.length ||
+        nodeIds.filter((id) => !children.includes(id)).length !== 1) throw new Error("semantic_graph_hierarchy_invalid");
       dagOrder(nodeIds, payload.hierarchy.map((item) => ({ from: item.parentId, to: item.childId })), "semantic_graph_cycle");
-    } else {
-      dagOrder(nodeIds, payload.edges.filter((edge) => edge.kind !== "layout"), "semantic_graph_cycle");
     }
     return pass();
   } catch (error) {
