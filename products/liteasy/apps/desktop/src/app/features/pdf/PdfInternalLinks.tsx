@@ -12,7 +12,8 @@ type InternalLink = {
 };
 
 /** PDF annotations use PDF coordinates; the viewport handles rotation and CropBox offsets. */
-export function PdfInternalLinks({ document, pageNumber, onNavigate }: {
+export function PdfInternalLinks({ document, pageNumber, onNavigate, rotation = 0 }: {
+  rotation?: number;
   document: PDFDocumentProxy; pageNumber: number; onNavigate(target: PdfBookmarkTarget): void;
 }) {
   const [loaded, setLoaded] = useState<{ document: PDFDocumentProxy; page: number; links: InternalLink[] }>();
@@ -21,7 +22,7 @@ export function PdfInternalLinks({ document, pageNumber, onNavigate }: {
     void (async () => {
       const page = await document.getPage(pageNumber);
       const annotations = await page.getAnnotations({ intent: "display" });
-      const viewport = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: 1, rotation: ((page.rotate || 0) + rotation) % 360 });
       const links: InternalLink[] = annotations.flatMap((annotation, index) => {
         if (annotation.subtype !== "Link" || !annotation.dest || annotation.url || annotation.unsafeUrl ||
           !Array.isArray(annotation.rect) || annotation.rect.length !== 4 || !annotation.rect.every(Number.isFinite)) return [];
@@ -37,7 +38,7 @@ export function PdfInternalLinks({ document, pageNumber, onNavigate }: {
       if (active) setLoaded({ document, page: pageNumber, links });
     })().catch(() => { if (active) setLoaded(undefined); });
     return () => { active = false; };
-  }, [document, pageNumber]);
+  }, [document, pageNumber, rotation]);
   if (loaded?.document !== document || loaded.page !== pageNumber) return null;
   return <div className="pdf-internal-links" aria-label={`第 ${pageNumber} 页内部链接`}>
     {loaded.links.map(link => <InternalLinkView key={link.id} document={document} link={link} onNavigate={onNavigate} />)}

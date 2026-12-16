@@ -117,3 +117,19 @@ test("fulltext write failure prevents ready publication and a successful retry p
   await waitFor(() => expect(importStore.getLatestJobByDocumentId(paper.id)?.status).toBe("parsed"));
   expect(save).toHaveBeenCalledTimes(2);
 });
+
+test.each([undefined, "pdf/v2"])("refreshes legacy PDF index %s once when opened", async taskKey => {
+  const workspaceStore = createWorkspaceStore(), importStore = createImportStore();
+  const paper = { id: "legacy", title: "Finance", sourcePath: "/library/finance.pdf" };
+  workspaceStore.openWorkspace([paper], { type: "local_library", rootPath: "/library" });
+  const old = importStore.startImport({ documentId: paper.id, sourcePath: paper.sourcePath, taskKey });
+  const chunk = { paperId: paper.id, paperTitle: paper.title, page: 1, snippet: "1,000", summary: "", tags: [] };
+  importStore.markParsed(old, { paperId: paper.id, chunks: [chunk] });
+  const extract = vi.fn(async () => [{ ...chunk, snippet: "假设你有 1,000 元" }]);
+  const actions = useWorkspaceActions({ workspaceStore, importStore, extractPaperChunks: extract,
+    onAnalysisHint() {}, onWorkspaceChanged() {}, onImportJobsChanged() {} });
+  await actions.prepareOpenedPaper(paper);
+  await waitFor(() => expect(importStore.getParsedChunksByDocumentId(paper.id)[0]?.snippet).toContain("假设"));
+  await actions.prepareOpenedPaper(paper);
+  expect(extract).toHaveBeenCalledOnce();
+});

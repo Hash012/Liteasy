@@ -1,15 +1,14 @@
+import { loadPdfDocument } from "./pdfDocumentLoader";
 import { useEffect, useRef, useState } from "react";
 import { Input, Spinner } from "@fluentui/react-components";
 import { ChevronLeftRegular, ChevronRightRegular, ZoomInRegular, ZoomOutRegular, ArrowResetRegular } from "@fluentui/react-icons";
 import { ActionButton, IconAction } from "../../shared/ui/productPrimitives";
-import * as pdfjs from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { usePreviewScroll } from "../resource-links/usePreviewScroll";
 import type { ReferencePdf, PreviewViewport } from "../resource-links/referencePdfSource";
 import { createPreviewResourceCache, tracePreview } from "../resource-links/previewResource";
 import "./pdfSourcePreview.css";
 
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 const documents = createPreviewResourceCache<pdfjs.PDFDocumentProxy>(3, 3, () => 1, 30_000, document => { void document.destroy(); });
 
 /** Document lifetime, source navigation and raster painting are deliberately independent. */
@@ -73,7 +72,7 @@ export default function PdfSourcePreview({ source, pdfDocument, onPageChange, in
       tracePreview("pdf.document.open", documentKey);
       const value = latest.current;
       if (!("bytes" in value)) throw new Error("PDF source bytes unavailable");
-      const task = pdfjs.getDocument({ data: value.bytes.slice() });
+      const task = loadPdfDocument({ data: value.bytes.slice() });
       const cancel = () => { void task.destroy(); };
       signal.addEventListener("abort", cancel, { once: true });
       try { return await task.promise; } finally { signal.removeEventListener("abort", cancel); }

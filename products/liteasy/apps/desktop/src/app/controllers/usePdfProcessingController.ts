@@ -29,6 +29,6 @@ export function usePdfProcessingController(settings: ReturnType<typeof createSet
     processingActive: () => scope === current.current.scope && generation === getAccountSessionGeneration(),
     processingReady: () => ready.current,
     processingPolicy: () => settings.getState()["import.processing_policy"] ?? "on-open",
-    processingRecipe: () => { const state = settings.getState(); return JSON.stringify(["local-pdfjs", state["import.ocr_language"], "pdf/v2"]); },
+    processingRecipe: () => { const state = settings.getState(); return JSON.stringify(["local-pdfjs", state["import.ocr_language"], "pdf/v3"]); },
   };
 }

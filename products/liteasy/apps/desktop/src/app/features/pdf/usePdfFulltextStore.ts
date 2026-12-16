@@ -71,7 +71,7 @@ export function usePdfFulltextStore(activePaperId: string | undefined, sourceHas
       ...pageTextExtractions
     };
     const epoch = generation.current;
-    const snapshot = buildPaperFulltextSnapshot({ sourceHash, recipe: "pdfjs-page-text/v1", extractedAt: new Date().toISOString(), pageTextExtractions: mergedExtractions, pageTexts: merged });
+    const snapshot = buildPaperFulltextSnapshot({ sourceHash, recipe: "pdfjs-page-text/v2", extractedAt: new Date().toISOString(), pageTextExtractions: mergedExtractions, pageTexts: merged });
     persistenceTail.current = persistenceTail.current.catch(() => {}).then(async () => {
       const revision = await paperFulltextRevision(snapshot);
       if (epoch !== generation.current) return;

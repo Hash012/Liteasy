@@ -26,7 +26,7 @@ function geometry(root: HTMLElement, page: number): Geometry | undefined {
 
 /** Preserve one PDF point near the reading line through layout/zoom changes. */
 export function usePdfViewportAnchor(stage: RefObject<HTMLElement>, frame: RefObject<HTMLElement>, options: {
-  enabled: boolean; document: unknown; focusedPage: number; zoom: number; width: number; layout: string;
+  enabled: boolean; document: unknown; focusedPage: number; zoom: number; width: number; layout: string; rotation?: number;
 }) {
   const latest = useRef(options); latest.current = options;
   const lifetime = useMemo(() => ({ anchor: undefined as Anchor | undefined, geometry: undefined as Geometry | undefined,
@@ -46,6 +46,20 @@ export function usePdfViewportAnchor(stage: RefObject<HTMLElement>, frame: RefOb
       viewportX: (x - view.left) / view.width, viewportY: y - view.top };
     lifetime.geometry = geometry(root, page);
   }, [stage, lifetime]);
+  const captureAt = useCallback((clientX: number, clientY: number) => {
+    const root = stage.current;
+    if (!root || !latest.current.enabled) return;
+    const view = viewport(root);
+    const x = Math.max(view.left, Math.min(view.left + view.width, clientX));
+    const y = Math.max(view.top, Math.min(view.top + view.height, clientY));
+    const pages = [...root.querySelectorAll<HTMLElement>(".pdf-page-shell[data-page]")];
+    const page = pages.find((candidate) => { const rect = candidate.getBoundingClientRect(); return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom; });
+    const bounds = page?.getBoundingClientRect(), pageNumber = Number(page?.dataset.page);
+    if (!bounds || !Number.isSafeInteger(pageNumber) || bounds.width <= 0 || bounds.height <= 0) { capture(); return; }
+    lifetime.anchor = { page: pageNumber, x: (x - bounds.left) / bounds.width, y: (y - bounds.top) / bounds.height,
+      viewportX: (x - view.left) / view.width, viewportY: y - view.top };
+    lifetime.geometry = geometry(root, pageNumber);
+  }, [stage, lifetime, capture]);
   const restore = useCallback(() => {
     const root = stage.current, anchor = lifetime.anchor;
     if (!root || !latest.current.enabled || lifetime.navigating) return;
@@ -58,6 +72,22 @@ export function usePdfViewportAnchor(stage: RefObject<HTMLElement>, frame: RefOb
     lifetime.geometry = geometry(root, anchor.page);
     if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) instantScroll(root, root.scrollLeft + dx, root.scrollTop + dy);
   }, [stage, lifetime, capture]);
+  const captureRotation = useCallback((page: number, delta: number) => {
+    const root = stage.current;
+    if (!root) return;
+    const anchor = lifetime.anchor?.page === page ? lifetime.anchor : undefined;
+    const bounds = root.querySelector<HTMLElement>(`.pdf-page-shell[data-page="${page}"]`)?.getBoundingClientRect();
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
+    const view = viewport(root);
+    const x = anchor ? bounds.left + bounds.width * anchor.x : view.left + view.width / 2;
+    const y = anchor ? bounds.top + bounds.height * anchor.y : view.top + view.height / 2;
+    let px = (x - bounds.left) / bounds.width;
+    let py = (y - bounds.top) / bounds.height;
+    for (let turn = 0; turn < (delta + 360) % 360; turn += 90) [px, py] = [1 - py, px];
+    lifetime.navigating = false;
+    lifetime.anchor = { page, x: px, y: py, viewportX: (x - view.left) / view.width, viewportY: view.height / 2 };
+    lifetime.geometry = geometry(root, page);
+  }, [stage, lifetime]);
   const captureOrRestore = useCallback(() => {
     const root = stage.current, anchor = lifetime.anchor, previous = lifetime.geometry;
     const current = root && anchor ? geometry(root, anchor.page) : undefined;
@@ -71,7 +101,7 @@ export function usePdfViewportAnchor(stage: RefObject<HTMLElement>, frame: RefOb
     if (lifetime.target) { lifetime.anchor = lifetime.target; lifetime.target = undefined; restore(); }
     else capture();
   }, [lifetime, restore, capture]);
-  useLayoutEffect(() => { restore(); }, [restore, options.enabled, options.zoom, options.width, options.layout]);
+  useLayoutEffect(() => { restore(); }, [restore, options.enabled, options.zoom, options.width, options.layout, options.rotation]);
   // The viewport observer and scroll capture share a frame. React may commit the
   // newly visible page after that capture, so replace the old page's anchor now.
   useLayoutEffect(() => { captureOrRestore(); }, [captureOrRestore, options.focusedPage]);
@@ -111,6 +141,15 @@ export function usePdfViewportAnchor(stage: RefObject<HTMLElement>, frame: RefOb
   return { capture() {
     clearTimeout(lifetime.navigationTimer); lifetime.navigating = false; lifetime.target = undefined;
     const root = stage.current; if (root) instantScroll(root, root.scrollLeft, root.scrollTop); capture();
+  }, captureAt(clientX: number, clientY: number) {
+    clearTimeout(lifetime.navigationTimer); lifetime.navigating = false; lifetime.target = undefined;
+    const root = stage.current;
+    if (root) instantScroll(root, root.scrollLeft, root.scrollTop);
+    cancelAnimationFrame(lifetime.restoreFrame); lifetime.restoreFrame = 0;
+    cancelAnimationFrame(lifetime.captureFrame); lifetime.captureFrame = 0;
+    captureAt(clientX, clientY);
+  }, captureRotation(page: number, delta: number) {
+    captureRotation(page, delta);
   }, reset(page?: number, topRatio = 0) {
     lifetime.anchor = undefined;
     lifetime.geometry = undefined;

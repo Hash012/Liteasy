@@ -33,6 +33,7 @@ import { isMacKeyboard } from "../workbench/workbenchCommands";
 export type PdfPageLayoutMode = "continuous" | "single" | "spread";
 
 type PdfReaderToolbarProps = {
+  rotationControls?: ReactNode;
   readingControls?: ReactNode;
   inkActive?: boolean;
   onToggleInk?: () => void;
@@ -72,6 +73,7 @@ type PdfReaderToolbarProps = {
 };
 
 export function PdfReaderToolbar({
+  rotationControls,
   readingControls,
   inkActive,
   onToggleInk,
@@ -248,6 +250,7 @@ export function PdfReaderToolbar({
         </div>
 
         {!compact ? zoomControls : null}
+        {rotationControls}
 
         <div className="pdf-reader-toolbar-spacer" />
         {!compact && parserStatus ? <div className="pdf-parser-status">{parserStatus}</div> : null}

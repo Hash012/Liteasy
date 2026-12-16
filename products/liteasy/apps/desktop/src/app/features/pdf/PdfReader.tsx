@@ -1,3 +1,10 @@
+import { MathFormulaRegular } from "@fluentui/react-icons";
+import { PaperVariablesPanel } from "../paper-variables/PaperVariablesPanel";
+import { PdfRotateControls } from "./PdfRotateControls";
+import { angle, emptyRotation, readRotation, rotateAnnotation, rotateRect, rotateStroke, suggestedRotation } from "./pdfRotation";
+import { usePdfZoomGestures } from "./usePdfZoomGestures";
+import "./pdfReadingTools.css";
+import { loadPdfDocument, hasPdfFontError } from "./pdfDocumentLoader";
 import type { QuickAskTransferInput, QuickAskTransferResult } from "./quickAskTransfer";
 import { highlightSearchText } from "../search/searchDomHighlight";
 import { SearchHighlight, SearchOptions } from "../search/SearchOptions";
@@ -97,10 +104,8 @@ import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import { clearPdfPageData, loadPdfPageText, loadPdfPageGlyphs } from "./pdfPageData";
 import { usePdfPixelRatio } from "./usePdfPixelRatio";
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
 import { compactPdfTextForSearch, normalizePdfTextForSearch } from "./pdfTextSearch";
 import { joinPdfTextItems, normalizePdfPageText } from "./pdfTextItems";
-import { ensureReadableStreamAsyncIterator } from "./pdfStreamCompatibility";
 import type { Paper } from "../workspace/workspace.types";
 import type { ReaderConversationContext } from "../assistant/assistantContext.types";
 import {
@@ -198,8 +203,6 @@ import {
 } from "./pdf-whiteboard/pdfWhiteboardStorage";
 import type { PdfWhiteboardDocument } from "./pdf-whiteboard/pdfWhiteboard.types";
 
-ensureReadableStreamAsyncIterator();
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 type AnnotationKind = PdfAnnotationKind;
 type HighlightColor = PdfHighlightColor;
@@ -269,7 +272,7 @@ type PublicationTransport = {
   promise: Promise<PdfAnnotationPublication>;
 };
 
-type PdfSidebarMode = "thumbnails" | "annotations" | "outline";
+type PdfSidebarMode = "thumbnails" | "annotations" | "outline" | "variables";
 type PdfReaderView = "document" | "pages" | "annotations";
 
 const pdfPageLayoutStorageKey = "liteasy:pdf-reader:page-layout";
@@ -291,6 +294,7 @@ export type PdfAnnotationPublicationChange = {
 type PdfReaderProps = {
   selectionLookup?: SelectionLookupPort;
   onDocumentInfo?: (info: import("./pdfDocumentInfo").PdfDocumentInfo) => void;
+  variableAnalysis?: import("../paper-variables/PaperVariablesPanel").VariableAnalysisPort;
   onQuickAsk?: (request: PdfQuickAskRequest) => Promise<string>;
   onQuickAskTransfer?: (input: QuickAskTransferInput) => Promise<QuickAskTransferResult>;
   onGenerateGuide?: GuideGenerator;
@@ -1062,6 +1066,8 @@ export function buildPdfTextBoxRect(input: {
 }
 
 type PdfPageViewProps = {
+  rotation?: number;
+  onDirection?: (page: number, degrees: number) => void;
   activeSearchMatch?: PdfReaderSearchMatch;
   annotations: PdfAnnotationV2[];
   activePaper: Paper | null;
@@ -1115,6 +1121,7 @@ type PdfPageViewProps = {
 };
 
 export function PdfPageView({
+  rotation = 0, onDirection,
   activeSearchMatch,
   inkMode = null, inkColor = "#1b66b3", inkWidth = .3, onInkCreate, onInkDeleteStroke, onAnnotationDrag,
   activeTextAnnotationId,
@@ -1163,7 +1170,8 @@ export function PdfPageView({
   const pageShellRef = useRef<HTMLElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const [measuredPage, setMeasuredPage] = useState<{ document: PDFDocumentProxy; width: number; height: number }>();
-  const basePageSize = measuredPage?.document === pdfDocument ? measuredPage : defaultPageSize;
+  const natural = measuredPage?.document === pdfDocument ? measuredPage : defaultPageSize;
+  const basePageSize = rotation % 180 ? { width: natural.height, height: natural.width } : natural;
   const pageScale = getScaleForStage(basePageSize, stageWidth, zoom);
   const dimensions = pdfCanvasSize(basePageSize.width * pageScale, basePageSize.height * pageScale, pixelRatio);
   const pageSize = { height: dimensions.height / dimensions.ratio, width: dimensions.width / dimensions.ratio };
@@ -1276,7 +1284,8 @@ export function PdfPageView({
         const baseViewport = page.getViewport({ scale: 1 });
         setMeasuredPage({ document: pdfDocument, width: baseViewport.width, height: baseViewport.height });
         const viewport = page.getViewport({
-          scale: getScaleForStage(baseViewport, stageWidth, zoom)
+          rotation: angle((page.rotate || 0) + rotation),
+          scale: getScaleForStage(rotation % 180 ? { width: baseViewport.height } : baseViewport, stageWidth, zoom)
         });
         const context = getCanvasContext(canvas);
         const output = pdfCanvasSize(viewport.width, viewport.height, pixelRatio);
@@ -1311,12 +1320,16 @@ export function PdfPageView({
         textLayer.innerHTML = "";
         const textContent = await loadPdfPageText(pdfDocument, pageNumber, page);
         if (cancelled) return;
+        onDirection?.(pageNumber, suggestedRotation(textContent.items, page.rotate || 0));
         layer = new pdfjsLib.TextLayer({
           container: textLayer,
           textContentSource: textContent,
           viewport
         });
         await layer.render();
+        if (cancelled) return;
+        textLayer.style.width = (viewport.rotation % 180 ? viewport.height : viewport.width) + "px";
+        textLayer.style.height = (viewport.rotation % 180 ? viewport.width : viewport.height) + "px";
         if (!cancelled) {
           const pageElement = pageShellRef.current;
           if (pageElement) {
@@ -1338,7 +1351,10 @@ export function PdfPageView({
               else install(glyphs, true);
             }).catch(() => { /* Keep saved AI anchors if native refinement fails. */ });
           }
-          onPageTextRendered?.({
+          const fontError = await hasPdfFontError(page);
+          if (cancelled) return;
+          if (fontError) setPageStageMessage("本页部分字体加载失败，文字可能缺失。请重新打开文献后重试。");
+          else onPageTextRendered?.({
             page: pageNumber,
             text: normalizePdfPageText(joinPdfTextItems(textContent.items))
           });
@@ -1394,7 +1410,7 @@ export function PdfPageView({
     };
   // Focus changes while scrolling must not tear down the text layer in the middle of a drag.
   // Evidence/search overlays have their own effects below and do not require repainting the PDF.
-  }, [activePaper?.id, onPageCharModelRendered, onPageTextRendered, pageNumber, pixelRatio, pdfDocument, renderActive, stageWidth, zoom, readingBackground, preserveImages]);
+  }, [activePaper?.id, onPageCharModelRendered, onPageTextRendered, pageNumber, pixelRatio, pdfDocument, renderActive, stageWidth, zoom, rotation, readingBackground, preserveImages]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(updateTargetHighlightRects);
@@ -1409,13 +1425,14 @@ export function PdfPageView({
   // Re-anchor existing AI marks from their complete source quote when a page is rendered.
   // This also repairs previously saved partial geometry without changing notes or revisions.
   const pageAnnotations = useMemo(() => annotations.filter((annotation) => annotation.page === pageNumber).map((annotation) => {
+    if (rotation) return rotateAnnotation(annotation, rotation);
     if (!annotation.aiGuide || !renderActive) return annotation;
     // Match generation's native coordinates. DOM measurements remain a fallback for quotes
     // with unsupported fonts, never an override of a complete painted-glyph match.
     const glyphRects = readingQuoteRects(glyphCharModel, annotation.excerpt);
     const rects = glyphRects.length ? glyphRects : readingQuoteRects(nativeCharModel, annotation.excerpt);
     return rects.length ? { ...annotation, rects } : annotation;
-  }), [annotations, pageNumber, nativeCharModel, glyphCharModel, renderActive]);
+  }), [annotations, pageNumber, nativeCharModel, glyphCharModel, renderActive, rotation]);
 
   return (
     <div
@@ -1446,13 +1463,13 @@ export function PdfPageView({
         ) : null}
         <div aria-hidden="true" className="pdf-page-shadow" />
         <div className="textLayer pdf-text-layer" ref={textLayerRef} />
-        {pdfDocument && renderActive && linksEnabled ? <PdfInternalLinks
+        {pdfDocument && renderActive && linksEnabled ? <PdfInternalLinks rotation={rotation}
           document={pdfDocument} pageNumber={pageNumber} onNavigate={onInternalNavigate} /> : null}
         <div aria-label={pageNumber === 1 ? "PDF 批注覆盖层" : undefined} className="pdf-annotation-overlay">
         {onInkCreate && onTextAnnotationDelete ? <PdfInkLayer
           annotations={pageAnnotations.filter((annotation) => annotation.kind === "ink")}
           mode={inkMode} color={inkColor} width={inkWidth} aspectRatio={basePageSize.height / basePageSize.width}
-          onCreate={(stroke) => onInkCreate(pageNumber, stroke)} onDelete={onTextAnnotationDelete} onDeleteStroke={onInkDeleteStroke} /> : null}
+          onCreate={(stroke) => onInkCreate(pageNumber, rotateStroke(stroke, -rotation))} onDelete={onTextAnnotationDelete} onDeleteStroke={onInkDeleteStroke} /> : null}
         {pageAnnotations.filter((annotation) => annotation.kind !== "ink").map((annotation) => annotation.kind === "text" ? (
           annotation.rects[0] && onTextAnnotationActivate && onTextAnnotationCommit &&
           onTextAnnotationDelete && onTextAnnotationMove && onTextAnnotationOpacityChange ? (
@@ -1559,6 +1576,7 @@ export function PdfReader({
   targetEvidence,
   zoom,
   onZoomChange,
+  variableAnalysis,
   onQuickAsk,
   onQuickAskTransfer,
   onGenerateGuide,
@@ -1810,10 +1828,35 @@ export function PdfReader({
       }
     }
   });
+  const rotationKey = "liteasy.pdf.rotation.v1:" + JSON.stringify([quickAskAccount, activePaper?.id, activePaper?.contentHash ?? quickAskRevision]);
+  const [savedRotation, setSavedRotation] = useState(() => ({ key: rotationKey, state: readRotation(rotationKey) }));
+  const directions = savedRotation.key === rotationKey ? savedRotation.state : readRotation(rotationKey);
+  const [suggestions, setSuggestions] = useState<Record<number, number>>({});
+  useEffect(() => { setSuggestions({}); }, [rotationKey]);
+  const rotationFor = (page: number) => angle(directions.defaultRotation + (directions.pageRotations[page] ?? 0));
   const viewportAnchor = usePdfViewportAnchor(stageRef, documentFrameRef, {
     enabled: !readingView && readerView === "document", document: pdfDocument,
-    focusedPage, layout: layoutMode, zoom, width: stageWidth
+    focusedPage, layout: layoutMode, zoom, width: stageWidth, rotation: rotationFor(focusedPage)
   });
+  usePdfZoomGestures({ stage: stageRef, zoom, onZoomChange, viewportAnchor, markNavigation: readerPosition.markNavigation });
+  function persistRotation(state: typeof directions) {
+    setSavedRotation({ key: rotationKey, state });
+    try { localStorage.setItem(rotationKey, JSON.stringify(state)); }
+    catch { setStatus("阅读方向仅对本次打开有效，未能写入本地存储。"); }
+  }
+  function rotate(delta: number, all = false) {
+    const next = structuredClone(directions);
+    if (all && !delta) Object.assign(next, emptyRotation);
+    else if (all) next.defaultRotation = angle(next.defaultRotation + delta);
+    else {
+      if (!delta) delete next.pageRotations[focusedPage];
+      else next.pageRotations[focusedPage] = angle((next.pageRotations[focusedPage] ?? 0) + delta);
+      if (!next.ignored.includes(focusedPage)) next.ignored.push(focusedPage);
+    }
+    viewportAnchor.captureRotation(focusedPage, angle(next.defaultRotation + (next.pageRotations[focusedPage] ?? 0) - rotationFor(focusedPage)));
+    setSelection(null);
+    persistRotation(next);
+  }
   const hasVisibleMarginComments = marginCommentsVisible && annotations.some((annotation) =>
     (annotation.kind === "highlight" || annotation.kind === "underline") &&
     Boolean(annotation.note?.trim()) &&
@@ -2256,7 +2299,7 @@ export function PdfReader({
 
     let cancelled = false;
     let loadedDocument: PDFDocumentProxy | undefined;
-    let loadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
+    let loadingTask: ReturnType<typeof loadPdfDocument> | null = null;
     setStatus("正在用 PDF.js 加载文档。");
 
     const sourcePromise = localSourcePath
@@ -2265,7 +2308,7 @@ export function PdfReader({
     sourcePromise
       .then((source) => {
         if (cancelled) return null;
-        loadingTask = pdfjsLib.getDocument(source);
+        loadingTask = loadPdfDocument(source);
         return loadingTask.promise;
       })
       .then(async (document) => {
@@ -2459,7 +2502,7 @@ export function PdfReader({
         page,
         paperIdentity: resolvePaperIdentity(activePaper),
         publication: { desiredVisibility: "private", state: "not_published" },
-        rects: [rect],
+        rects: [rotateRect(rect, -rotationFor(page))],
         revision: 1,
         text: "Markdown 文本框",
         updatedAt: now
@@ -2930,7 +2973,7 @@ export function PdfReader({
       page: activeSelection.page,
       paperIdentity: resolvePaperIdentity(activePaper),
       publication: { desiredVisibility: "private", state: "not_published" },
-      rects: activeSelection.rects,
+      rects: activeSelection.rects.map(rect => rotateRect(rect, -rotationFor(activeSelection.page))),
       revision: 1,
       text: getAnnotationText(kind),
       updatedAt: now
@@ -2963,7 +3006,7 @@ export function PdfReader({
     if (!loadedPositionDocument || !activePaper || quickAskRevision === "unresolved") return;
     const abort = new AbortController();
     const timer = window.setTimeout(() => {
-      void preparePdfQuickAskContext({ source: { scopeId: quickAskAccount, paperId: activePaper.id, documentRevision: quickAskRevision, extractorRevision: "pdfjs-sections-v1" },
+      void preparePdfQuickAskContext({ source: { scopeId: quickAskAccount, paperId: activePaper.id, documentRevision: quickAskRevision, extractorRevision: "pdfjs-sections-v2" },
         pageCount: loadedPositionDocument.numPages, sourcePages: [], excerpt: "", signal: abort.signal,
         readPage: async page => { const pdfPage = await loadedPositionDocument.getPage(page); return normalizePdfPageText(joinPdfTextItems((await pdfPage.getTextContent()).items)); }
       }).catch(() => { /* Preparation reports exact unavailable sources when the user submits. */ });
@@ -2976,7 +3019,7 @@ export function PdfReader({
     if (!activePaper || !onQuickAsk) throw new Error("速问暂不可用。");
     const paper = activePaper;
     const scope = quickAskScope;
-    const source = { scopeId: quickAskAccount, paperId: paper.id, documentRevision: quickAskRevision, extractorRevision: "pdfjs-sections-v1" };
+    const source = { scopeId: quickAskAccount, paperId: paper.id, documentRevision: quickAskRevision, extractorRevision: "pdfjs-sections-v2" };
     async function readPage(page: number) {
       if (pageTexts[page]?.trim()) return pageTexts[page];
       if (!pdfDocument) return "";
@@ -3418,6 +3461,7 @@ export function PdfReader({
     const annotation = annotationsRef.current.find((item) => item.id === annotationId);
     setActiveTextAnnotationId(null);
     if (!annotation || annotation.kind !== "text") return;
+    rect = rotateRect(rect, -rotationFor(annotation.page));
     const previousRect = annotation.rects[0];
     const rectChanged = !previousRect ||
       previousRect.height !== rect.height ||
@@ -3437,6 +3481,7 @@ export function PdfReader({
 
   function moveTextAnnotation(annotationId: string, rect: PdfAnnotationRect, manualSize?: boolean) {
     const annotation = annotationsRef.current.find((item) => item.id === annotationId);
+    if (annotation) rect = rotateRect(rect, -rotationFor(annotation.page));
     const previousRect = annotation?.rects[0];
     if (!annotation || annotation.kind !== "text" || !previousRect || (
       previousRect.height === rect.height &&
@@ -3856,6 +3901,8 @@ export function PdfReader({
             <>
               <div className="pdf-sidebar-controls">
               <div className="pdf-sidebar-switcher">
+                <button aria-label="变量总览" title="变量总览" type="button" aria-pressed={sidebarMode === "variables"}
+                  onClick={() => { closeOverview(); setSidebarMode("variables"); }}><MathFormulaRegular /></button>
                 <button aria-label="目录" aria-pressed={sidebarMode === "outline"}
                   className={sidebarMode === "outline" ? "active" : ""}
                   onClick={() => setSidebarMode("outline")} title="查看 PDF 书签目录" type="button">
@@ -3913,7 +3960,15 @@ export function PdfReader({
                     onClick={() => { setAnnotationQuery(""); setAnnotationFilter(emptyNoteFilter); setAnnotationFacets(emptyPdfAnnotationFacets); }}>显示选中批注</Button></Tooltip> : null}
               </>}
               </div>
-              {sidebarMode === "outline" ? (
+              {sidebarMode === "variables" ? <div className="pdf-variable-scroll">
+                <PaperVariablesPanel key={rotationKey} port={variableAnalysis} pageCount={pageCount} currentPage={focusedPage}
+                  onLocate={(page, symbol) => { setSearchQuery(symbol); setSearchOpen(true); setSearchMatchCase(true); navigateToPage(page, "auto"); }}
+                  onExplain={onQuickAsk ? (prompt, page, excerpt) => {
+                    quickAskTask.open({ page, excerpt, rects: readingQuoteRects(pageCharModelsRef.current.get(page), excerpt),
+                      menuLeft: 24, menuTop: 24, menuPlacement: "below" }, prompt);
+                    setQuickAskContext(undefined);
+                  } : undefined} />
+              </div> : sidebarMode === "outline" ? (
                 <PdfOutline document={pdfDocument} onNavigate={({ page, topRatio }) => navigateToPage(page, "auto", topRatio)} />
               ) : ((readerView === "pages" && sidebarMode === "thumbnails") || (readerView === "annotations" && sidebarMode === "annotations")) ? (
                 <div className="pdf-overview-sidebar-note">
@@ -3923,7 +3978,7 @@ export function PdfReader({
               ) : sidebarMode === "thumbnails" ? (
                 <ol className="pdf-thumbnail-list">
                   {pageNumbers.map((pageNumber) => (
-                    <PdfThumbnail
+                    <PdfThumbnail rotation={rotationFor(pageNumber)}
                       active={pageNumber === focusedPage}
                       annotations={annotations}
                       key={pageNumber}
@@ -4196,7 +4251,7 @@ export function PdfReader({
           className="pdf-main-stage"
         >
           <div className="pdf-reader-top">
-            <PdfReaderToolbar
+            <PdfReaderToolbar rotationControls={pdfDocument ? <PdfRotateControls rotate={rotate} /> : null}
               readingControls={<>{readingControls}{guideControls}{pdfAppearance && onPdfAppearanceChange ? <PdfAppearanceControl value={pdfAppearance} onChange={onPdfAppearanceChange} /> : null}</>}
               activeSearchIndex={activeSearchIndex}
               currentPage={focusedPage}
@@ -4254,6 +4309,11 @@ export function PdfReader({
                 onClick={() => { const last = annotations.filter((annotation) => annotation.kind === "ink" && annotation.page === focusedPage).sort((a, b) => Date.parse(a.inkLastStrokeAt ?? a.createdAt) - Date.parse(b.inkLastStrokeAt ?? b.createdAt)).at(-1); if (last) deleteInkStroke(last, pdfInkStrokes(last).length - 1); }} />
               <Button size="small" appearance="subtle" onClick={() => setInkMode(null)}>完成手绘</Button>
             </div> : null}
+            {suggestions[focusedPage] && !rotationFor(focusedPage) && !directions.ignored.includes(focusedPage) ? <div className="pdf-evidence-status">
+              本页可能为横向排版
+              <Button size="small" onClick={() => rotate(suggestions[focusedPage])}>{suggestions[focusedPage] === 90 ? "向右旋转 90°" : "向左旋转 90°"}</Button>
+              <Button size="small" onClick={() => persistRotation({ ...directions, ignored: [...directions.ignored, focusedPage] })}>忽略</Button>
+            </div> : null}
             {status && (sidebarCollapsed || sidebarMode !== "annotations" || targetEvidence?.paperId === activePaper?.id) ? (
               <div aria-live="polite" className="pdf-evidence-status" role="status">
                 {status}
@@ -4279,6 +4339,11 @@ export function PdfReader({
             onPointerMove={readerView === "document" ? handleSelectionPointerMove : undefined}
             onPointerUp={readerView === "document" ? handleSelectionPointerUp : undefined}
             onKeyDown={readerView === "document" ? handleStageKeyDown : (event) => { if (event.key === "Escape") closeOverview(); }}
+            onKeyDownCapture={event => {
+              if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "r" && !(event.target as HTMLElement).closest("input,textarea,[contenteditable=true]")) {
+                event.preventDefault(); rotate(90);
+              }
+            }}
             ref={stageRef}
             style={{ overflowAnchor: "none" }}
             tabIndex={0}
@@ -4306,6 +4371,8 @@ export function PdfReader({
                   <PdfPageView
                     readingBackground={pdfBackground} preserveImages={pdfAppearance?.preserveImages !== false}
                     activeSearchMatch={activeSearchMatch}
+                    rotation={rotationFor(pageNumber)}
+                    onDirection={(page, degrees) => setSuggestions(previous => previous[page] === degrees ? previous : { ...previous, [page]: degrees })}
                     inkMode={inkMode} inkColor={inkColor} inkWidth={inkWidth} onInkCreate={createInkAnnotation}
                     onInkDeleteStroke={deleteInkStroke}
                     onAnnotationDrag={objectWorkbench ? dragAnnotation : undefined}

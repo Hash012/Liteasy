@@ -131,6 +131,7 @@ export function createQuickAskService(deps: QuickAskServiceDependencies) {
     const receipt = (terminal: QuickAskGenerationReceipt["terminal"]): QuickAskGenerationReceipt => frozen({ schema: "liteasy.quick-ask-receipt/v1", requestId, attemptId, scopeGeneration: generation, terminal, providerId: getActiveModelProvider(settings), modelId: getModelForSettings(settings), presetSnapshot, effectiveInstruction, context: snapshot, createdAt: new Date().toISOString(), modelAttempts: 1, contextPrepareMs: prepared - started, ...(firstTokenMs !== undefined ? { firstTokenMs } : {}) });
     try {
       const result = await createModelGatewayFromSettings(settings, { feature: "quick_ask", cloudTransport: deps.modelTransport, directTransport: deps.directTransport }).generateAnswer({
+        capability: "quick_ask",
         model: getModelForSettings(settings), provider: getActiveModelProvider(settings), prompt, requireLive: true, requireTerminal: true, signal: request.signal,
         onDelta: (delta, accumulated) => { check(); firstTokenMs ??= performance.now() - prepared; request.onDelta?.(delta, accumulated); }
       });

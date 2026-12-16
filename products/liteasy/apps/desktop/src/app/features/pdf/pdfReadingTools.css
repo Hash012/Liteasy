@@ -1,0 +1,11 @@
+.pdf-text-layer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.pdf-text-layer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdf-text-layer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.pdf-variable-scroll { overflow: auto; min-height: 0; padding: 8px; }
+.paper-variables-panel { display: grid; gap: 8px; font-size: 12px; min-width: 0; }
+.paper-variables-panel > * { min-width: 0; }
+.paper-variables-panel header { display: flex; gap: 4px; justify-content: space-between; flex-wrap: wrap; align-items: center; }
+.paper-variables-panel details { border-bottom: 1px solid var(--colorNeutralStroke2); padding: 6px 0; }
+.paper-variables-panel summary { font-weight: 600; cursor: pointer; }
+.paper-variables-panel blockquote { margin: 8px 0; padding-inline-start: 8px; border-inline-start: 2px solid var(--colorNeutralStroke1); user-select: text; }
+.pdf-left-sidebar .pdf-sidebar-switcher { grid-template-columns: repeat(5, minmax(22px, 28px)); gap: 2px; }
