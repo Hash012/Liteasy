@@ -14,7 +14,7 @@ const session: AdminSession = { accessToken: "layout-preview", expiresAt: date, 
 const account = { subjectId, email: "admin@example.test", nickname: "预览管理员", status: "active", grants: [] };
 const providers: ProviderConfiguration = {
   available: true,
-  connections: [{ reference, origin, baseUrl: `${origin}/v1`, name: "示例 AI 服务商", configured: true, revision: 1 }],
+  connections: [{ reference, origin, baseUrl: `${origin}/v1`, name: "示例 AI 服务商", purpose: "llm", configured: true, revision: 1 }],
   chatModels: [{ id: "example-chat", reference, origin, model: "example-chat", reasoningEffort: "high", revision: 1, enabled: true, tested: true }],
   retrieval: { configured: true, revision: 1 }
 };

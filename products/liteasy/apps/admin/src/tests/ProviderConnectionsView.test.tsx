@@ -85,7 +85,7 @@ test("uses a saved connection when configuring the image route", async () => {
   const api = {
     providerConfiguration: vi.fn(async () => ({
       available: true, retrieval: { configured: false, revision: 0 }, chatModels: [],
-      connections: [{ name: "AI supplier", origin: "https://supplier.example", baseUrl: "https://supplier.example/v1", reference: "viz-secret:supplier", revision: 1, configured: true }]
+      connections: [{ name: "AI supplier", origin: "https://supplier.example", baseUrl: "https://supplier.example/v1", reference: "viz-secret:supplier", revision: 1, configured: true, purpose: "image" }]
     })),
     listVisualizationProviderRoutes: vi.fn(async () => ({ routes: [] })),
     saveVisualizationProviderRoute
@@ -94,22 +94,47 @@ test("uses a saved connection when configuring the image route", async () => {
   const routes = (await screen.findByRole("heading", { name: "可视化模型路由" })).closest("section")!;
   const form = within(routes);
   await user.click(form.getByRole("button", { name: "新增路由" }));
+  expect(form.getByRole("combobox", { name: /用途/ })).toHaveValue("image_generation");
   await user.selectOptions(form.getByLabelText("服务商连接"), "viz-secret:supplier https://supplier.example");
-  await user.selectOptions(form.getByRole("combobox", { name: /用途/ }), "image_generation");
-  await user.type(form.getByLabelText("路由 ID"), "image-route");
+  const routeId = form.getByLabelText("路由 ID");
+  await user.type(routeId, "内测4");
+  expect(routeId).toBeInvalid();
+  await user.clear(routeId);
+  await user.type(routeId, "image-route");
+  expect(routeId).toBeValid();
   await user.type(form.getByLabelText("模型 ID"), "image-model");
-  const modalities = form.getByRole("textbox", { name: /模态（逗号分隔）/ });
-  await user.clear(modalities);
-  await user.type(modalities, "raster_illustration");
+  expect(form.getByText(/科学示意图 · 图片生成/)).toBeVisible();
+  expect(form.queryByRole("checkbox", { name: /电路图/ })).toBeNull();
   await user.type(form.getByLabelText("操作原因"), "配置图片生成测试路由");
   await user.click(form.getByRole("button", { name: "保存路由" }));
   expect(saveVisualizationProviderRoute).toHaveBeenCalledWith(expect.objectContaining({
     expectedRevision: 0,
     route: expect.objectContaining({
       enabled: false, endpoint: "https://supplier.example/v1/images/generations",
-      secretRef: "viz-secret:supplier", operations: ["image_generation", "validation"], modalities: ["raster_illustration"]
+      secretRef: "viz-secret:supplier", operations: ["image_generation", "validation"], modalities: ["raster_illustration"], timeoutMs: 240000
     })
   }));
+});
+
+test("saves independent LLM and image connection forms", async () => {
+  const user = userEvent.setup();
+  const mutateProvider = vi.fn(async () => ({ saved: true }));
+  const api = {
+    providerConfiguration: vi.fn(async () => ({ available: true, connections: [], chatModels: [], retrieval: { configured: false, revision: 0 } })),
+    listVisualizationProviderRoutes: vi.fn(async () => ({ routes: [] })), mutateProvider
+  } as unknown as AdminApiClient;
+  render(<ProviderConnectionsView api={api} mode="models" refreshKey={0} writable />);
+  const imageForm = (await screen.findByRole("heading", { name: "新增图片生成连接" })).nextElementSibling as HTMLElement;
+  const llmForm = screen.getByRole("heading", { name: "新增对话与结构化生成连接" }).nextElementSibling as HTMLElement;
+  for (const [form, name, key] of [[llmForm, "LLM", "llm-key"], [imageForm, "Image", "image-key"]] as const) {
+    await user.type(within(form).getByLabelText("连接名称"), name);
+    await user.type(within(form).getByLabelText("API 基础地址"), "https://supplier.example/v1");
+    await user.type(within(form).getByLabelText("API Key"), key);
+    await user.type(within(form).getByLabelText("操作原因"), "配置服务商连接测试");
+    await user.click(within(form).getByRole("button", { name: name === "LLM" ? "保存对话连接" : "保存图片连接" }));
+  }
+  expect(mutateProvider).toHaveBeenCalledWith(expect.objectContaining({ purpose: "llm", apiKey: "llm-key" }));
+  expect(mutateProvider).toHaveBeenCalledWith(expect.objectContaining({ purpose: "image", apiKey: "image-key" }));
 });
 
 test("displays each structured route contract result and highlights failures", async () => {

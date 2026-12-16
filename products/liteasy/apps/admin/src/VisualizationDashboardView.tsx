@@ -1,3 +1,4 @@
+import { diagramNames } from "./visualizationLabels";
 import { AdminPageActions } from "./AdminPage";
 import { useEffect, useMemo, useState } from "react";
 import { Button, Dropdown, Field, Input, Option, Spinner, Tab, TabList, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@fluentui/react-components";
@@ -20,14 +21,14 @@ const labels: Record<string, string> = {
   ready: "可用", degraded: "降级", pending_revalidation: "待重验", hidden: "已隐藏", missing: "未找到请求",
   closed: "正常", open: "熔断", half_open: "半开",
   structured_generation: "结构生成", image_generation: "图像生成", validation: "验证",
-  function_plot: "函数图", semantic_graph: "语义图", pass: "通过", fail: "失败",
+  ...diagramNames, pass: "通过", fail: "失败",
   hard: "硬性检查", soft: "提示性检查", helpful: "有帮助", incorrect_content: "内容不准确",
   incorrect_relationship: "关系不准确", display_issue: "显示问题", not_grounded: "缺少依据"
 };
 const reasonLabels: Record<string, string> = {
   provider_failed: "供应商调用失败", validation_failed: "产物验证失败", quota_exceeded: "额度不足",
   system_failure: "系统异常", internal_failure: "系统异常", source_access_revoked: "来源访问权限已撤回",
-  visualization_provider_timeout: "供应商响应超时", provider_result_recovery_required: "供应商结果需恢复"
+  visualization_provider_timeout: "供应商响应超时", provider_timeout: "供应商响应超时", provider_result_recovery_required: "供应商结果需恢复"
 };
 function reasonText(code: string | null) {
   if (!code) return "—";
@@ -95,6 +96,18 @@ function Overview({ data, open }: { data: VisualizationDashboardData; open: (fil
       <p>当前队列 · 排队 {data.queue.queued} · 运行中 {data.queue.running} · 取消处理中 {data.queue.cancelRequested}</p>
     </section>
     <Trend days={data.days} onSelect={(day, state) => open({ kind: "requests", day, state })} />
+    {data.effectiveRoutes && <section className="admin-section">
+      <h2>当前生效路由</h2>
+      <div className="admin-table-wrap"><Table size="small" aria-label="当前生效路由">
+        <TableHeader><TableRow><TableHeaderCell>图形类型</TableHeaderCell><TableHeaderCell>结构化生成</TableHeaderCell><TableHeaderCell>图片生成</TableHeaderCell><TableHeaderCell>状态</TableHeaderCell></TableRow></TableHeader>
+        <TableBody>{data.effectiveRoutes.map((route) => <TableRow key={route.modality}>
+          <TableCell>{display(route.modality)}</TableCell>
+          <TableCell>{route.structuredRouteId ? `${route.structuredRouteId} · ${route.structuredModel}` : "未配置"}</TableCell>
+          <TableCell>{route.modality === "raster_illustration" ? (route.imageRouteId ? `${route.imageRouteId} · ${route.imageModel}` : "未配置") : "—"}</TableCell>
+          <TableCell>{route.structuredRouteId && (route.modality !== "raster_illustration" || route.imageRouteId) ? "可用" : "不可用"}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table></div>
+    </section>}
     <section className="admin-section">
       <h2>供应商与路由健康</h2>
       {data.routes.length === 0 ? <p>暂无路由或供应商调用记录。</p> : <div className="admin-table-wrap"><Table size="small">
@@ -255,6 +268,7 @@ function DetailList({ api, range, filters, onBack }: {
               <p>Subject ID {item.subjectId}{item.traceId && <> · Trace {item.traceId}</>}
                 {item.attempts !== undefined && <> · 尝试 {item.attempts} 次</>}</p>
               {item.operation && <p>{display(item.operation)} · {item.routeId} · 修订 {item.routeRevision}</p>}
+              {item.failureStage && <p>失败阶段 {item.failureStage}{item.failureCode && <> · 错误代码 {item.failureCode}</>}</p>}
               {item.completedAt && <p>结束于 {formatDate(item.completedAt)}</p>}
               {!!item.artifactIds?.length && <p>关联产物 {item.artifactIds.join("、")}</p>}
             </AdminDisclosure>)}
@@ -377,6 +391,9 @@ export function VisualizationDashboardView({ api, principal, onOpenAiErrors, onO
             <section className="admin-section"><h2>可视化消耗（Token）</h2>
               <dl className="admin-details">
                 <div><dt>期间已结算</dt><dd>{counts.format(BigInt(data.usage.settled))}</dd></div>
+                {data.usage.confirmedTokens !== undefined && <div><dt>已确认供应商 Token</dt><dd>{counts.format(BigInt(data.usage.confirmedTokens))}</dd></div>}
+                {data.usage.convertedTokens !== undefined && <div><dt>图片折算用量</dt><dd>{counts.format(BigInt(data.usage.convertedTokens))}</dd></div>}
+                {data.usage.pendingTokens !== undefined && <div><dt>待确认用量</dt><dd>{counts.format(BigInt(data.usage.pendingTokens))}</dd></div>}
                 <div><dt>当前预留及待确认</dt><dd>{counts.format(BigInt(data.usage.reserved))}</dd></div>
                 <div><dt>期间释放的预留</dt><dd>{counts.format(BigInt(data.usage.released))}</dd></div>
                 <div><dt>期间缓存复用</dt><dd>{counts.format(data.usage.cacheReuse)} 次</dd></div>

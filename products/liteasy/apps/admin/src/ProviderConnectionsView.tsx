@@ -137,11 +137,11 @@ export function ProviderConnectionsView({ api, mode, writable, refreshKey }: {
       {!available ? <p>服务器尚未启用后台密钥管理。</p> : <>
         {connections.length > 0 && <div className="admin-table-wrap"><Table size="small">
           <TableHeader><TableRow>
-            <TableHeaderCell>名称</TableHeaderCell><TableHeaderCell>API 基础地址</TableHeaderCell>
+          <TableHeaderCell>名称</TableHeaderCell><TableHeaderCell>用途</TableHeaderCell><TableHeaderCell>API 基础地址</TableHeaderCell>
             <TableHeaderCell>密钥</TableHeaderCell><TableHeaderCell>操作</TableHeaderCell>
           </TableRow></TableHeader>
           <TableBody>{connections.map((item) => <TableRow key={connectionValue(item)}>
-            <TableCell>{item.name}</TableCell><TableCell>{item.baseUrl}</TableCell>
+            <TableCell>{item.name}</TableCell><TableCell>{item.purpose === "image" ? "图片生成" : "对话与结构化生成"}</TableCell><TableCell>{item.baseUrl}</TableCell>
             <TableCell>{item.configured ? "已配置" : "未配置"}</TableCell>
             <TableCell><Button appearance="subtle" disabled={disabled} onClick={() => setTarget(item)}>
               管理密钥
@@ -153,10 +153,11 @@ export function ProviderConnectionsView({ api, mode, writable, refreshKey }: {
           <p>保存或移除后，使用这把密钥的所有模型和路由会在下一次请求时生效。</p>
           {credentialForm(target.reference, target.revision, target.configured)}
         </>}
-        <h3>新增服务商连接</h3>
+        {(["llm", "image"] as const).map((purpose) => <div key={purpose}>
+        <h3>{purpose === "llm" ? "新增对话与结构化生成连接" : "新增图片生成连接"}</h3>
         <form className="admin-form admin-form-horizontal admin-form-inline-actions" onSubmit={(event) => void submit(event, (data) => ({
           action: "connection_create", name: String(data.get("name")).trim(),
-          baseUrl: String(data.get("baseUrl")).trim(), apiKey: String(data.get("apiKey")).trim()
+          baseUrl: String(data.get("baseUrl")).trim(), apiKey: String(data.get("apiKey")).trim(), purpose
         }))}>
           <Field label="连接名称" required><Input aria-label="连接名称" name="name" required maxLength={120} disabled={disabled} /></Field>
           <Field label="API 基础地址" hint="公网 HTTPS 地址，包含服务商要求的版本路径" required>
@@ -166,8 +167,9 @@ export function ProviderConnectionsView({ api, mode, writable, refreshKey }: {
             <Input aria-label="API Key" name="apiKey" type="password" autoComplete="off" maxLength={4096} required disabled={disabled} />
           </Field>
           <ProviderReason disabled={disabled} />
-          <Button type="submit" appearance="primary" disabled={disabled}>保存连接并批准域名</Button>
+          <Button type="submit" appearance="primary" disabled={disabled}>{purpose === "llm" ? "保存对话连接" : "保存图片连接"}</Button>
         </form>
+        </div>)}
       </>}
     </section>
 
@@ -213,12 +215,12 @@ export function ProviderConnectionsView({ api, mode, writable, refreshKey }: {
       </form>}
       <h3>新增对话模型</h3>
       <form className="admin-form admin-form-horizontal" onSubmit={(event) => void submit(event, (data) => {
-        const connection = connections.find((item) => connectionValue(item) === data.get("connection"));
+        const connection = connections.find((item) => item.purpose === "llm" && connectionValue(item) === data.get("connection"));
         return connection && { action: "chat_create", reference: connection.reference, origin: connection.origin,
           model: String(data.get("model")).trim(), reasoningEffort: "high" as const };
       })}>
         <Field label="服务商连接" required><Select aria-label="服务商连接" name="connection" required disabled={disabled}>
-          <ConnectionOptions connections={connections} />
+          <ConnectionOptions connections={connections.filter((item) => item.purpose === "llm")} />
         </Select></Field>
         <Field label="模型 ID" required><Input aria-label="模型 ID" name="model" maxLength={200} required disabled={disabled} /></Field>
         <ProviderReason disabled={disabled} />

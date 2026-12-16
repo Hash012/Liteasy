@@ -196,6 +196,7 @@ export type ProviderConnection = {
   origin: string;
   baseUrl: string;
   name: string;
+  purpose: "llm" | "image";
   configured: boolean;
   revision: number;
 };
@@ -217,7 +218,7 @@ export type ProviderConfiguration = {
 };
 
 export type ProviderMutation =
-  | { action: "connection_create"; name: string; baseUrl: string; apiKey: string }
+  | { action: "connection_create"; name: string; baseUrl: string; apiKey: string; purpose: "llm" | "image" }
   | { action: "credential_set"; reference: string; apiKey: string | null; expectedRevision: number }
   | { action: "chat_create"; reference: string; origin: string; model: string; reasoningEffort: "low" | "medium" | "high" }
   | { action: "chat_reasoning_set"; id: string; expectedRevision: number; reasoningEffort: "low" | "medium" | "high" }
@@ -384,8 +385,9 @@ export type VisualizationDashboardData = {
   days: VisualizationDashboardDay[];
   queue: { queued: number; running: number; cancelRequested: number };
   routes: VisualizationDashboardRoute[];
+  effectiveRoutes?: { modality: string; structuredRouteId: string | null; structuredModel: string | null; imageRouteId: string | null; imageModel: string | null }[];
   artifacts: { modality: string; state: string; total: number }[];
-  usage: { settled: string; reserved: string; released: string; cacheReuse: number };
+  usage: { settled: string; reserved: string; released: string; cacheReuse: number; confirmedTokens?: string; convertedTokens?: string; pendingTokens?: string };
   costs: { currency: string; amount: string }[];
   coverage: { total: number; recorded: number };
 };
@@ -397,7 +399,7 @@ export type VisualizationDashboardArtifact = {
 export type VisualizationDashboardDetail = {
   id: string; subjectId: string; createdAt: string; state: string; reason: string | null; traceId?: string;
   attempts?: number; routeId?: string; routeRevision?: string; operation?: string; completedAt?: string | null;
-  artifactIds?: string[];
+  artifactIds?: string[]; failureStage?: string | null; failureCode?: string | null;
 };
 export type VisualizationDashboardSamples = {
   configured: boolean;
