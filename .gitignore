@@ -13,9 +13,6 @@ tmp/
 **/*.tsbuildinfo
 **/test-results/
 **/playwright-report/
-**/*-snapshots/
-**/*.browser.spec.ts
-**/openBoardWorkspace.ts
 products/liteasy/apps/desktop/src-tauri/target/
 archive/generated/
 
