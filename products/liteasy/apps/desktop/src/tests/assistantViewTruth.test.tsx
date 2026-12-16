@@ -45,7 +45,8 @@ async function pendingWrite() {
   const persistence = createAssistantHistoryPersistence({ load: async () => fixture(), save });
   render(<AssistantSessionController {...props} historyPersistence={persistence} />);
   await screen.findByText("只属于 A 的旧回答");
-  await waitFor(() => expect(screen.getByText("已保存到此浏览器")).toBeInTheDocument());
+  await act(async () => { await persistence.flush(); });
+  expect(screen.queryByText("已保存到此浏览器")).toBeNull();
   delay = true;
   fireEvent.change(screen.getByPlaceholderText("输入你的问题或命令"), { target: { value: "修订 r7" } });
   fireEvent.blur(window);

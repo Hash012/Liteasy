@@ -56,7 +56,7 @@ test("isolated AppShell keeps paper, note, Studio draft, assistant view and brow
   await expect(assistant.getByPlaceholder("输入你的问题或命令")).toHaveCount(0);
   await assistant.getByRole("button", { name: "新建", exact: true }).click();
   await assistant.getByPlaceholder("输入你的问题或命令").fill("PR07_SYNTHETIC_DRAFT：仅保存草稿，不发送。");
-  await expect(assistant.getByText("已保存到此浏览器", { exact: true })).toBeVisible();
+  await expect(assistant.getByText("已保存到此浏览器", { exact: true })).toHaveCount(0);
 
   if (!await notes.isVisible()) await nav.getByRole("button", { name: "笔记与白板", exact: true }).click();
   const expand = notes.getByRole("button", { name: "展开 个人笔记", exact: true });

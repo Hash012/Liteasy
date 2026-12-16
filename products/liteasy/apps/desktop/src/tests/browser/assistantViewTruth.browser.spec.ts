@@ -62,7 +62,7 @@ test("assistant home, task list and selected run logs are exclusive with real pr
   await expect(page.getByRole("button", { name: "管理 离线测试问题" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("home-light.png") });
   await page.getByPlaceholder("输入你的问题或命令").fill("保留新草稿");
-  await expect(page.getByText("已保存到此浏览器", { exact: true })).toBeVisible();
+  await expect(page.getByText("已保存到此浏览器", { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(page.getByPlaceholder("输入你的问题或命令")).toHaveValue("保留新草稿");
 });

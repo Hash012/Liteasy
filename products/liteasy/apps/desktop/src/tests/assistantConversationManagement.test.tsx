@@ -74,7 +74,7 @@ test("a failed deletion restores the conversation and lets the user retry", asyn
   const transport = { load: async () => disk, save: async (snapshot: AssistantHistorySnapshot) => { if (fail) throw new Error("disk-write-failed internal-file-id"); disk = structuredClone(snapshot); } };
   render(<AssistantSessionController {...props} historyPersistence={createAssistantHistoryPersistence(transport)} />);
   await screen.findByText("区分采样偏差与测量误差。");
-  await screen.findByText("已保存到此浏览器");
+  expect(screen.queryByText("已保存到此浏览器")).toBeNull();
   fail = true;
   await userEvent.click(screen.getByRole("button", { name: "更多会话操作" }));
   await userEvent.click(screen.getByRole("menuitem", { name: "删除对话" }));

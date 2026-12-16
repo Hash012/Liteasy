@@ -5,7 +5,7 @@ export type AssistantView =
   | { kind: "home" }
   | { kind: "conversation"; conversationId: string }
   | { kind: "history"; filter: "conversations" | "archived" }
-  | { kind: "task-list" }
+  | { kind: "task-list"; focusId?: string }
   | { kind: "task-detail"; taskId: string; runId?: string };
 
 export function hasAssistantContent(session: AssistantSessionHistoryItem) {

@@ -1,8 +1,10 @@
+import { useEffect, useRef } from "react";
 import { Button, ProgressBar } from "@fluentui/react-components";
 import { getGenerationCapability } from "../ai-workbench/generationCapabilities";
 import type { ArtifactTask } from "./artifact.types";
 
 export type ArtifactTaskPanelProps = {
+  focusId?: string;
   tasks: readonly ArtifactTask[];
   onOpenConversation?(taskId: string): void;
   onOpenTask?(taskId: string): void;
@@ -20,10 +22,17 @@ const stageLabels: Record<ArtifactTask["stage"], string> = {
   thin_reading_repairing_trace: "校验引用", thin_reading_validating: "校验薄读内容", thin_reading_saving: "保存薄读内容",
   completed: "已完成", failed: "生成失败", cancelled: "已取消"
 };
-function stage(task: ArtifactTask) { return stageLabels[task.stage] ?? task.stage.replaceAll("_", " "); }
+export function taskStage(task: ArtifactTask) { return stageLabels[task.stage] ?? task.stage.replaceAll("_", " "); }
 function sourceTitles(task: ArtifactTask) { return task.recovery?.papers.map((paper) => paper.title).join("、") || `${task.sourcePaperIds?.length ?? 0} 篇论文`; }
 
-export function ArtifactTaskPanel({ tasks, onOpenTask, onOpenConversation, onCancel, onResume, onRetrySave, onOpenResult }: ArtifactTaskPanelProps) {
+export function ArtifactTaskPanel({ tasks, focusId, onOpenTask, onOpenConversation, onCancel, onResume, onRetrySave, onOpenResult }: ArtifactTaskPanelProps) {
+  const target = useRef<HTMLElement>(null);
+  const match = tasks.find(task => task.id === focusId);
+  useEffect(() => {
+    if (!match) return;
+    target.current?.focus({ preventScroll: true });
+    target.current?.scrollIntoView?.({ block: "nearest" });
+  }, [match?.id, match?.status]);
   const groups: Array<[string, ArtifactTask[]]> = [
     ["进行中", tasks.filter((task) => task.status === "running")],
     ["等待执行", tasks.filter((task) => task.status === "queued")],
@@ -32,14 +41,16 @@ export function ArtifactTaskPanel({ tasks, onOpenTask, onOpenConversation, onCan
   ];
   return <section className="artifact-task-panel" aria-label="生成任务">
     <h2>任务 <span>{tasks.filter((task) => task.status === "queued" || task.status === "running").length || ""}</span></h2>
+    {focusId && !match ? <p role="status">暂未找到该任务，正在等待同步或任务已删除。</p> : null}
     {!tasks.length ? <p>暂无任务</p> : null}
     {!tasks.length ? <p>生成任务会显示在这里，可随时回来查看进度或恢复失败的任务。</p> : null}
     {groups.map(([title, items]) => items.length ? <section key={title} aria-label={title}>
-      <h3>{title}</h3>{items.map((task) => <article className="artifact-task-row" key={task.id}>
+      <h3>{title}</h3>{items.map((task) => <article ref={task === match ? target : undefined} tabIndex={-1} aria-current={task === match || undefined} className="artifact-task-row" key={task.id}>
         <strong>{getGenerationCapability(task.type)?.label ?? task.type} · {sourceTitles(task)}</strong>
-        <p>{task.status === "failed" ? task.failure?.message ?? "任务失败，资料已保留。" : stage(task)}</p>
-        {task.message && task.message !== stage(task) ? <small>{task.message}</small> : null}
+        <p>{task.status === "failed" ? task.failure?.message ?? "任务失败，资料已保留。" : taskStage(task)}</p>
+        {task.message && task.message !== taskStage(task) ? <small>{task.message}</small> : null}
         {task.status === "running" ? task.progress > 0 ? <ProgressBar value={task.progress / 100} /> : <ProgressBar /> : null}
+        {task === match && <p>当前任务 · {taskStage(task)}{task.status === "running" ? " " + Math.round(task.progress) + "%" : ""}</p>}
         <div className="artifact-task-actions">
           {task.status !== "completed" && task.status !== "cancelled" ? <Button size="small" onClick={() => onOpenTask?.(task.id)}>查看详情</Button> : null}
           {task.status === "completed" && task.artifactId && onOpenResult ? <Button size="small" onClick={() => onOpenResult?.(task.artifactId!)}>打开结果</Button> : null}

@@ -1,5 +1,5 @@
 import { GenerationConfirmationCard } from "../../features/assistant/GenerationConfirmationCard";
-import { ArtifactTaskPanel } from "../../features/artifacts/ArtifactTaskPanel";
+import { ArtifactTaskPanel, taskStage } from "../../features/artifacts/ArtifactTaskPanel";
 import { createRecommendationEvidenceStore } from "../../features/recommendations/recommendationEvidence";
 import { artifactDiagnostic, type ArtifactDiagnostic } from "../../features/artifacts/artifactDiagnostic";
 import { ArtifactFailurePanel } from "../../features/artifacts/ArtifactFailurePanel";
@@ -22,7 +22,7 @@ import { assistantContentRevision, hasAssistantContent, type AssistantView } fro
 import { liteasyPath } from "../../features/resource-filesystem/liteasyPath";
 import { agentContextLimit } from "../../features/context/modelContextBudget";
 import { redactDiagnostic } from "../../features/context/objectContext";
-import { isTauri } from "@tauri-apps/api/core";
+
 import { AssistantPane, AssistantTranscript } from "../../features/assistant/AssistantPane";
 import { parseEvidenceReport } from "../../features/evidence/evidenceReport";
 import { parseResearchTask } from "../../features/research-loop/researchLoop";
@@ -2710,7 +2710,7 @@ export function AssistantSessionController({
   const currentScope = objectWorkbench?.scopeId ?? "local";
   currentSaveTargetRef.current = { scope: currentScope, target: activeSessionId, revision: currentRevision };
   const hasCurrentContent = !!activeSession && hasAssistantContent({ ...activeSession, draft: draftRef.current });
-  const projectedSaveStatus = saveStatus === "saved" && savedRevisionsRef.current.get(`${currentScope}:${activeSessionId}`) !== currentRevision ? "dirty" : saveStatus;
+
   const selectedTaskRun = view.kind === "task-detail" ? activeSession?.taskRuns?.find((run) => run.id === view.runId) ?? activeSession?.taskRuns?.at(-1) : undefined;
   const taskMessages = selectedTaskRun?.messages ?? assistantState.messages;
   const selectedTaskStatus = selectedTaskRun?.status ?? activeSession?.status ?? "unknown";
@@ -2723,7 +2723,16 @@ export function AssistantSessionController({
     ? activeSession.status === "running"
     : assistantState.pending;
 
-  const saveFeedback = !historyOpen && historyPersistence && hasCurrentContent ? <p className="assistant-save-status" role="status">{{ dirty: "有未保存内容", saving: "正在保存…", saved: isTauri() ? "已保存本机" : "已保存到此浏览器", failed: "保存失败 · 内容仍保留", conflict: "其他窗口已有更新 · 当前内容仍保留" }[projectedSaveStatus]}</p> : null;
+  const activeTaskCount = artifactTasks.filter(t => t.status === "queued" || t.status === "running").length;
+  const conversationMessages = assistantState.messages.map(message => {
+    if (!message.taskReference) return message;
+    const task = artifactTasks.find(t => t.id === message.taskReference?.taskId);
+    if (!task) return message;
+    const title = task.status === "failed" ? task.failure?.message ?? "生成失败" : taskStage(task);
+    return { ...message, taskReference: { ...message.taskReference, title } };
+  });
+  const saveFeedback = !historyError && !historyOpen && historyPersistence && hasCurrentContent && (saveStatus === "failed" || saveStatus === "conflict")
+    ? <p className="assistant-save-status" role="alert">{saveStatus === "failed" ? "保存失败 · 内容仍保留" : "其他窗口已有更新 · 当前内容仍保留"}</p> : null;
 
   return (
     <AssistantPane conversationStarted={conversationStarted} compact={compact}
@@ -2793,10 +2802,10 @@ export function AssistantSessionController({
       <div className="assistant-target-tabs" role="group" aria-label="对话与任务导航">
         <Button size="small" aria-pressed={view.kind === "home"} appearance={view.kind === "home" ? "primary" : "subtle"} onClick={() => startNewSession()}>首页</Button>
         <Button size="small" aria-pressed={view.kind === "conversation" || view.kind === "history"} appearance={view.kind === "conversation" || view.kind === "history" ? "primary" : "subtle"} onClick={() => navigateView({ kind: "history", filter: "conversations" })}>对话</Button>
-        <Button size="small" aria-pressed={view.kind === "task-list" || view.kind === "task-detail"} appearance={view.kind === "task-list" || view.kind === "task-detail" ? "primary" : "subtle"} onClick={() => navigateView({ kind: "task-list" })}>任务{sessionHistory.some((session) => session.kind === "artifact_generation" && session.status === "running") ? ` ${sessionHistory.filter((session) => session.kind === "artifact_generation" && session.status === "running").length}` : ""}</Button>
+        <Button size="small" aria-pressed={view.kind === "task-list" || view.kind === "task-detail"} appearance={view.kind === "task-list" || view.kind === "task-detail" ? "primary" : "subtle"} onClick={() => navigateView({ kind: "task-list" })}>任务{activeTaskCount ? " " + activeTaskCount : ""}</Button>
       </div>
       </div>
-      {view.kind === "task-list" ? <ArtifactTaskPanel tasks={artifactTasks}
+      {view.kind === "task-list" ? <ArtifactTaskPanel tasks={artifactTasks} focusId={view.focusId}
         onOpenTask={id => {
           const task = artifactTasks.find(item => item.id === id);
           if (task) void openSession(getArtifactTaskSessionId(id, task));
@@ -2862,14 +2871,14 @@ export function AssistantSessionController({
         targetId={activeSessionId}
         scrollAnchor={activeSession?.scrollAnchor}
         onScrollAnchor={(anchor) => updateSessionMetadata(activeSessionId, { scrollAnchor: anchor })}
-        onOpenTask={(taskId) => { const task = artifactTasks.find((item) => item.id === taskId); if (task) void openSession(getArtifactTaskSessionId(task.id, task)); }}
+        onOpenTask={taskId => navigateView({ kind: "task-list", focusId: taskId })}
         onOpenAsset={onOpenAsset}
         onOpenArtifact={onOpenArtifact}
         onResumeArtifactTask={onResumeArtifactTask}
         onCancelArtifactTask={(id) => { void onCancelArtifactTask?.(id); }}
         papers={availablePapers}
         onOpenCitation={onOpenCitation}
-        messages={view.kind === "task-detail" ? taskMessages : assistantState.messages}
+        messages={view.kind === "task-detail" ? taskMessages : conversationMessages}
         mode={assistantState.mode}
         onConfirmRequest={(confirmation) => {
           void handleConfirmRequest(confirmation);

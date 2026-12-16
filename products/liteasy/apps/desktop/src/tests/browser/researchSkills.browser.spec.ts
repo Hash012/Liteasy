@@ -10,7 +10,7 @@ test("research method selection stays separate from context and survives reload"
   await expect(page.getByRole("region", { name: "所选科研方法" })).toBeVisible();
   await expect(editor).toHaveValue("");
   await expect(page.getByRole("button", { name: "生成并保存", exact: true })).toBeVisible();
-  await expect(page.getByText("已保存到此浏览器", { exact: true })).toBeVisible();
+  await expect(page.getByText("已保存到此浏览器", { exact: true })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("research-skill-selection.png"), fullPage: true });
   await page.reload();
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
