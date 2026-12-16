@@ -449,6 +449,18 @@ describe("ThinReadingTab", () => {
     expect(screen.getByLabelText("完整思维导图")).toBeInTheDocument();
     expect(screen.getByText("前两级向右展开，第三级起在父节点下方单列排列")).toBeInTheDocument();
     expect(container.querySelector(".thin-reading__mindmap-node")).toBeInTheDocument();
+    const map = screen.getByLabelText("完整思维导图");
+    fireEvent.click(within(map).getAllByRole("button", { name: "添加子节点" })[0]);
+    fireEvent.change(within(map).getByLabelText("节点标题"), { target: { value: "对照实验" } });
+    fireEvent.click(within(map).getByRole("button", { name: "保存节点" }));
+    const undo = screen.getByRole("button", { name: "撤销" });
+    expect(undo).toBeEnabled();
+    fireEvent.keyDown(map, { key: "z", ctrlKey: true });
+    expect(undo).toBeDisabled();
+    fireEvent.keyDown(map, { key: "Z", metaKey: true, shiftKey: true });
+    expect(undo).toBeEnabled();
+    fireEvent.keyDown(map, { key: "z", metaKey: true });
+    expect(undo).toBeDisabled();
     fireEvent.click(within(screen.getByLabelText("完整思维导图")).getByRole("button", { exact: true, name: "实验" }));
     expect(onUpdateDocument).toHaveBeenCalledWith(rootActive.artifactId, {
       ...rootActive,
@@ -1081,15 +1093,16 @@ describe("ThinReadingTab", () => {
     } as unknown as Selection);
     fireEvent.mouseUp(paragraph);
 
+    fireEvent.click(screen.getByText("生成图解", { selector: "summary" }));
     const quickCommands = screen.getByLabelText("快捷命令列表");
     expect(within(quickCommands).getAllByRole("button").map((button) => button.getAttribute("aria-label")))
-      .toEqual(["生成流程可视化", "生成结构可视化", "生成过程可视化"]);
+      .toEqual(["自动选择", "流程图", "结构图", "概念关系图", "科学示意图", "思维导图", "因果图", "时间线", "电路图", "物理示意图", "物理过程图", "生物结构图", "二维几何图", "三维几何图", "函数图", "化学反应过程图"]);
     expect(within(quickCommands).queryByText(/HTML|mermaid/i)).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByRole("textbox", { name: "深入提示（可选）" }), {
       target: { value: "强调并行化收益" }
     });
-    fireEvent.click(screen.getByRole("button", { name: "生成流程可视化" }));
+    fireEvent.click(screen.getByRole("button", { name: "流程图" }));
 
     expect(onGenerateBranch).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "开始生成" }));
@@ -1114,10 +1127,11 @@ describe("ThinReadingTab", () => {
     const rootActive = { ...generated, activeNodeId: document.rootNodeId };
     rerender(<ThinReadingTab {...props} document={rootActive} />);
     fireEvent.mouseUp(paragraph);
+    fireEvent.click(screen.getByText("生成图解", { selector: "summary" }));
     fireEvent.change(screen.getByRole("textbox", { name: "深入提示（可选）" }), {
       target: { value: "强调并行化收益" }
     });
-    fireEvent.click(screen.getByRole("button", { name: "生成流程可视化" }));
+    fireEvent.click(screen.getByRole("button", { name: "流程图" }));
     await waitFor(() => expect(onGenerateBranch).toHaveBeenLastCalledWith({
       artifactId: document.artifactId, document: rootActive, source, systemPrompt: ""
     }));
@@ -1151,7 +1165,8 @@ describe("ThinReadingTab", () => {
     } as unknown as Selection);
     fireEvent.mouseUp(paragraph);
 
-    const command = screen.getByRole("button", { name: "生成流程可视化" });
+    fireEvent.click(screen.getByText("生成图解", { selector: "summary" }));
+    const command = screen.getByRole("button", { name: "流程图" });
     fireEvent.click(command);
     fireEvent.click(command);
     expect(onGenerateBranch).not.toHaveBeenCalled();

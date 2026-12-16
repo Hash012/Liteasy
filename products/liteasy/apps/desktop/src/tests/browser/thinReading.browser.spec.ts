@@ -567,7 +567,7 @@ test.describe("thin-reading multimodal integration", () => {
       await page.getByRole("button", { name: "开始生成", exact: true }).click();
       await expect(regionForm).not.toBeVisible();
 
-      const objectAction = page.getByRole("button", { name: "深入 Start" });
+      const objectAction = page.getByRole("button", { name: "深入原始对象 Start" });
       await expect(objectAction).toBeVisible();
       await objectAction.click();
       await page.getByRole("button", { name: "开始生成", exact: true }).click();

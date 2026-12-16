@@ -70,4 +70,21 @@ describe("renderRasterIllustration", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("插图不可用"));
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
+
+  test("persists descriptions and annotations over the validated raster", async () => {
+    localStorage.clear();
+    const rendered = renderRasterIllustration(fixture);
+    const loadAsset = async () => ({ bytes, mimeType: "image/png" as const });
+    const view = render(<RasterIllustrationRenderer artifactId="raster-edit-test" loadAsset={loadAsset} rendered={rendered} />);
+    await waitFor(() => expect(screen.getByTestId("raster-illustration-runtime")).toHaveAttribute("data-runtime", "ready"));
+    fireEvent.change(screen.getByLabelText("位图说明"), { target: { value: "我的说明" } });
+    fireEvent.change(screen.getByLabelText("新标注"), { target: { value: "我的标注" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加标注" }));
+    expect(screen.getByText("我的标注", { selector: "span" })).toBeInTheDocument();
+    view.unmount();
+    render(<RasterIllustrationRenderer artifactId="raster-edit-test" loadAsset={loadAsset} rendered={rendered} />);
+    await waitFor(() => expect(screen.getByText("我的标注", { selector: "span" })).toBeInTheDocument());
+    expect(screen.getByLabelText("位图说明")).toHaveValue("我的说明");
+    localStorage.clear();
+  });
 });

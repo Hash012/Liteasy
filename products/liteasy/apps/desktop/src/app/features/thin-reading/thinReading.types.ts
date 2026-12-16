@@ -30,9 +30,7 @@ export type ThinReadingQuickCommand =
   | "html_algorithm_animation"
   | "html_svg_structure"
   | "mermaid_causal"
-  | "visualize_flow"
-  | "visualize_process"
-  | "visualize_structure";
+  | import("./visualizationCommands").ChartCommand;
 
 export type ThinReadingRequestedOutput =
   | "explanation"
@@ -634,6 +632,7 @@ export type ThinReadingNodeBase<Evidence extends ThinReadingNodeEvidenceV1 = Thi
 };
 
 export type VisualizationIntentV1 = {
+  graphSubtype?: import("../visualization/visualizationArtifact.types").SemanticGraphSpecV1["subtype"];
   candidateModalities: readonly GeneratedVisualizationModality[];
   evidenceIds: readonly string[];
   expectedLearningGain: "low" | "medium" | "high";
@@ -753,6 +752,7 @@ export type AdvanceThinReadingDocumentInput = {
 };
 
 export type ThinReadingVisualizationNodeInput = {
+  regenerateId?: string;
   manual?: boolean;
   artifactId: string;
   document: ThinReadingDocumentV2;

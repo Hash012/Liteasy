@@ -370,9 +370,9 @@ export function ArtifactTabs({
         onUpdateDocument={onUpdateThinReadingDocument ?? (() => undefined)}
         onToggleVisualization={onToggleThinReadingVisualization}
         autoVisuals={autoVisuals}
-        onRequestVisualization={onPlanThinReadingVisualization && document.version === "liteasy.thin-reading/v2" ? () => {
+        onRequestVisualization={onPlanThinReadingVisualization && document.version === "liteasy.thin-reading/v2" ? (artifact) => {
           if (document.version === "liteasy.thin-reading/v2") {
-            void onPlanThinReadingVisualization?.({ artifactId: activeTab.artifactId, document, node: document.nodes[document.activeNodeId] });
+            void onPlanThinReadingVisualization?.({ artifactId: activeTab.artifactId, document, node: document.nodes[document.activeNodeId], regenerateId: artifact?.artifactId });
           }
         } : undefined}
         paperRelationsEndpoint={externalKnowledgeEndpoint}

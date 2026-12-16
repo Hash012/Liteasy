@@ -34,6 +34,7 @@ describe("thinReadingPromptRegistry", () => {
       kind: "selected_text",
       quickCommand: "visualize_structure"
     })).toEqual({
+      graphSubtype: "architecture_diagram",
       candidateModalities: ["semantic_graph"],
       explicit: true,
       purpose: "explain_structure"

@@ -1,0 +1,10 @@
+.visualization-semantic-graph { display: grid; gap: 8px; min-width: 0; }
+.visualization-semantic-graph__toolbar, .visualization-semantic-graph__objects { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.visualization-semantic-graph__svg { border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; overflow: auto; max-height: 620px; touch-action: none; }
+.visualization-semantic-graph__svg svg { display: block; min-width: 100%; height: auto; }
+.visualization-semantic-graph__svg g[data-object-id] { cursor: grab; }
+.visualization-semantic-graph__svg g[data-object-id]:active { cursor: grabbing; }
+.visualization-semantic-graph__editor { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 8px 0; }
+.visualization-semantic-graph__editor label { display: grid; gap: 4px; min-width: 130px; font-size: 12px; }
+.visualization-semantic-graph__editor textarea { min-height: 56px; }
+.visualization-semantic-graph__connections summary { cursor: pointer; }

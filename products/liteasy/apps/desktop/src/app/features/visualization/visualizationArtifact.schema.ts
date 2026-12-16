@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { generatedVisualizationModalities } from "./visualizationArtifact.types";
+import { generatedVisualizationModalities, semanticGraphSubtypes } from "./visualizationArtifact.types";
 import type { VisualizationArtifactV1 } from "./visualizationArtifact.types";
 
 const stableIdSchema = z.string().min(1).max(120).regex(/^[A-Za-z][A-Za-z0-9_-]*$/);
@@ -20,11 +20,12 @@ const bboxSchema = z.object({
 });
 
 const semanticGraphSchema = z.object({
-  subtype: z.enum(["flowchart", "mindmap", "causal_graph", "timeline"]),
+  subtype: z.enum(semanticGraphSubtypes),
   nodes: z.array(z.object({
     id: stableIdSchema,
     kind: boundedText(80),
     label: boundedText(500),
+    description: z.string().max(4000).optional(),
     objectPath: z.array(stableIdSchema).min(1).max(32),
     evidenceClaimIds: evidenceIdsSchema.optional(),
     position: z.object({ x: finiteNumberSchema, y: finiteNumberSchema }).strict().optional()

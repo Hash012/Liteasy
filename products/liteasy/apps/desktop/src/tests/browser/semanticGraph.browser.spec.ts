@@ -2,13 +2,14 @@ import { expect, test } from "@playwright/test";
 
 async function expectSemanticGraphRendered(page: import("@playwright/test").Page) {
   const stage = page.getByTestId("semantic-graph-browser-fixture");
-  await expect(stage).toBeVisible();
-  await expect(stage.locator("svg")).toBeVisible();
-  await expect(stage.locator("path")).toHaveCount(1);
+  const graph = stage.locator(".visualization-semantic-graph__svg svg");
+  await expect(stage).toBeVisible({ timeout: 30000 });
+  await expect(graph).toBeVisible();
+  await expect(graph.locator("path")).toHaveCount(1);
   await expect(stage.getByRole("button", { name: "输入" })).toBeVisible();
   await stage.getByRole("button", { name: "输入" }).click();
   await expect(stage.getByRole("button", { name: "输入" })).toHaveAttribute("aria-pressed", "true");
-  expect(await stage.locator("svg").evaluate((svg) => svg.outerHTML.includes("<script"))).toBe(false);
+  expect(await graph.evaluate((svg) => svg.outerHTML.includes("<script"))).toBe(false);
   expect(await page.getByTestId("semantic-graph-scene-metadata").textContent()).toBe("start,end|start,end");
 }
 

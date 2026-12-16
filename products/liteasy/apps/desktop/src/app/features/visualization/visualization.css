@@ -16,3 +16,8 @@
 .visualization-artifact-host__feedback { border-top: 1px solid var(--colorNeutralStroke2); flex-wrap: wrap; justify-content: flex-start; padding-top: 6px; }
 .visualization-artifact-host__feedback details { margin-right: auto; }
 .visualization-artifact-host__feedback summary { cursor: pointer; font-size: 12px; }
+.visualization-parameter-editor { margin-top: 8px; }
+.visualization-parameter-editor summary { cursor: pointer; }
+.visualization-parameter-editor__fields { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin: 8px 0; }
+.visualization-parameter-editor__fields label { display: grid; gap: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.visualization-parameter-editor__actions { align-items: center; display: flex; gap: 6px; margin: 8px 0; }

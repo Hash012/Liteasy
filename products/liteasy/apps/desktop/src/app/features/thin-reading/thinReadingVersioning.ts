@@ -1,3 +1,4 @@
+import { isChartCommand } from "./visualizationCommands";
 import { parseEvidenceReport } from "../evidence/evidenceReport";
 import { parseVisualizationArtifact } from "../visualization/visualizationArtifact.schema";
 import type {
@@ -317,8 +318,7 @@ function isPersistedThinReadingNodeSource(value: unknown): value is Record<strin
     ? "mermaid"
     : value.quickCommand === "html_algorithm_animation" || value.quickCommand === "html_svg_structure"
       ? "html_demo"
-      : value.quickCommand === "visualize_flow" || value.quickCommand === "visualize_process" ||
-          value.quickCommand === "visualize_structure"
+      : isChartCommand(value.quickCommand)
         ? "visualization_intent"
         : undefined;
   return value.kind === "selected_text" &&
@@ -326,8 +326,7 @@ function isPersistedThinReadingNodeSource(value: unknown): value is Record<strin
     (value.prompt === undefined || typeof value.prompt === "string") &&
     (value.quickCommand === undefined || value.quickCommand === "html_algorithm_animation" ||
       value.quickCommand === "html_svg_structure" || value.quickCommand === "mermaid_causal" ||
-      value.quickCommand === "visualize_flow" || value.quickCommand === "visualize_process" ||
-      value.quickCommand === "visualize_structure") &&
+      isChartCommand(value.quickCommand)) &&
     (value.requestedOutput === undefined || value.requestedOutput === "explanation" ||
       value.requestedOutput === "html_demo" || value.requestedOutput === "mermaid" ||
       value.requestedOutput === "visualization_intent") &&

@@ -34,6 +34,12 @@ test("binds submitted evidence to the current local PDF hash", async () => {
   expect(source).toMatchObject({ kind: "local_pdf", paperId: "paper-1", documentHash: hash, evidence: [{ id: "evidence-1", page: 1, quote: "quoted evidence" }] });
 });
 
+test("forwards the explicitly selected graph subtype with the submitted evidence", async () => {
+  const source = await prepareVisualizationSource({ ...request, graphSubtype: "concept_graph" }, deps());
+  expect(source.intent.graphSubtype).toBe("concept_graph");
+  expect(source.intent.candidateModalities).toEqual(["semantic_graph"]);
+});
+
 test.each([
   ["missing PDF", { readPdf: async () => { throw new Error("missing"); } }],
   ["changed PDF", { readPdf: async () => new Uint8Array([9]) }],

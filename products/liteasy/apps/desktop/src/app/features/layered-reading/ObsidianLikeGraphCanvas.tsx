@@ -24,10 +24,10 @@ function layout(nodes: IntuitionGraphNode[], edges: { sourceNodeId: string; targ
     return { id: node.id, x: 280 + Math.cos(angle) * 160, y: 190 + Math.sin(angle) * 120 };
   });
   forceSimulation(points)
-    .force("charge", forceManyBody().strength(-380))
+    .force("charge", forceManyBody().strength(-1400))
     .force("center", forceCenter(280, 190))
-    .force("collide", forceCollide(52))
-    .force("link", forceLink<LayoutNode, { source: string; target: string }>(edges.map((edge) => ({ source: edge.sourceNodeId, target: edge.targetNodeId }))).id((node) => node.id).distance(130).strength(0.65))
+    .force("collide", forceCollide(145).iterations(3))
+    .force("link", forceLink<LayoutNode, { source: string; target: string }>(edges.map((edge) => ({ source: edge.sourceNodeId, target: edge.targetNodeId }))).id((node) => node.id).distance(260).strength(0.5))
     .stop()
     .tick(180);
   return new Map(points.map((point) => [point.id, point]));
@@ -50,11 +50,11 @@ export function ObsidianLikeGraphCanvas({ graph, view, onViewChange, onExpand, o
     const focused = node.id === projection.focusNodeId;
     const faded = neighborhood.size > 0 && !neighborhood.has(node.id);
     return {
-      data: { label: nodeLabel(node) }, id: node.id, position: { x: point.x, y: point.y },
+      data: { label: nodeLabel(node).length > 100 ? `${nodeLabel(node).slice(0, 100)}…` : nodeLabel(node) }, id: node.id, position: { x: point.x, y: point.y },
       style: {
         background: node.status === "stub" ? "#e8eef6" : node.kind === "intuition" ? "#e7d9ff" : node.kind === "limitation" ? "#ffe5df" : "#d9f2ec",
-        border: focused ? "3px solid #125d71" : "1px solid #5c7180", borderRadius: 999, color: "#173844",
-        fontSize: 12, maxWidth: 190, opacity: faded ? 0.22 : 1, padding: "10px 14px", transition: "opacity 120ms ease"
+        border: focused ? "3px solid #125d71" : "1px solid #5c7180", borderRadius: 8, color: "#173844",
+        fontSize: 13, width: 220, whiteSpace: "normal", overflowWrap: "anywhere", opacity: faded ? 0.22 : 1, padding: "10px 14px", transition: "opacity 120ms ease"
       }
     };
   });

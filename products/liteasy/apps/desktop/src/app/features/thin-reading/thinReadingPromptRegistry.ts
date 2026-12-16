@@ -1,3 +1,4 @@
+import { chartChoice, isChartCommand } from "./visualizationCommands";
 import type {
   ThinReadingGenerationContext,
   ThinReadingNodeSource,
@@ -36,19 +37,25 @@ export const thinReadingPaperTypes: readonly ThinReadingPaperType[] = Object.fre
   "unknown"
 ]);
 
-export function resolveThinReadingVisualizationIntentRequest(source: ThinReadingNodeSource) {
+export function resolveThinReadingVisualizationIntentRequest(source: ThinReadingNodeSource): {
+  explicit: true;
+  candidateModalities: import("./thinReading.types").VisualizationIntentV1["candidateModalities"];
+  purpose: Exclude<import("./thinReading.types").VisualizationIntentV1["purpose"], "compare">;
+  graphSubtype?: import("./thinReading.types").VisualizationIntentV1["graphSubtype"];
+} | { explicit: true; candidateModalities?: undefined; graphSubtype?: undefined; purpose?: undefined } | undefined {
   if (source.kind !== "selected_text") {
     return undefined;
   }
+  if (isChartCommand(source.quickCommand)) {
+    const { modality, purpose, graphSubtype } = chartChoice(source.quickCommand);
+    return modality && purpose ? { candidateModalities: [modality], explicit: true, purpose, graphSubtype } : { explicit: true };
+  }
   switch (source.quickCommand) {
     case "html_svg_structure":
-    case "visualize_structure":
       return { candidateModalities: ["semantic_graph"] as const, explicit: true, purpose: "explain_structure" as const };
     case "html_algorithm_animation":
-    case "visualize_process":
       return { candidateModalities: ["physics_process"] as const, explicit: true, purpose: "show_process" as const };
     case "mermaid_causal":
-    case "visualize_flow":
       return { candidateModalities: ["semantic_graph"] as const, explicit: true, purpose: "show_process" as const };
     default:
       if (source.requestedOutput === "visualization_intent") {

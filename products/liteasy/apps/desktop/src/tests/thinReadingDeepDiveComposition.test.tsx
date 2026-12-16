@@ -19,7 +19,7 @@ describe("thin reading deep-dive production composition", () => {
     </FluentProvider>);
 
     fireEvent.click(screen.getByRole("button", { name: "深入整图" }));
-    fireEvent.click(screen.getByRole("button", { name: "深入 Object" }));
+    fireEvent.click(screen.getByRole("button", { name: "深入原始对象 Object" }));
     expect(onSourceTarget).toHaveBeenCalledWith(expect.objectContaining({ kind: "source_figure", sourceFigureId: "fig-1" }));
     expect(onObjectTarget).toHaveBeenCalledWith(expect.objectContaining({ kind: "generated_object", objectId: "object-1" }));
   });

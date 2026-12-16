@@ -58,12 +58,19 @@ function buildLayers(input: StableLayoutInput, seed: string): { layers: string[]
   const ready = stableSort(input.nodes.filter((node) => incoming.get(node.id) === 0), seed).map((node) => node.id);
   const layerByNode = new Map<string, number>();
   const processed = new Set<string>();
+  if (ready.length === 0 && input.nodes.length > 0) {
+    const remaining = stableSort(input.nodes, seed);
+    diagnostics.push({ code: "layout_cycle_detected", objectIds: remaining.map((node) => node.id).sort() });
+    ready.push(remaining[0].id);
+  }
 
   while (ready.length > 0) {
     const id = ready.shift()!;
+    if (processed.has(id)) continue;
     processed.add(id);
     const currentLayer = layerByNode.get(id) ?? 0;
     for (const target of stableSort(outgoing.get(id)!.map((targetId) => ({ id: targetId })), seed)) {
+      if (processed.has(target.id)) continue;
       incoming.set(target.id, (incoming.get(target.id) ?? 0) - 1);
       layerByNode.set(target.id, Math.max(layerByNode.get(target.id) ?? 0, currentLayer + 1));
       if (incoming.get(target.id) === 0) ready.push(target.id);
@@ -72,12 +79,11 @@ function buildLayers(input: StableLayoutInput, seed: string): { layers: string[]
       const byLayer = (layerByNode.get(left) ?? 0) - (layerByNode.get(right) ?? 0);
       return byLayer || stableHash(`${seed}:${left}`) - stableHash(`${seed}:${right}`) || left.localeCompare(right);
     });
-  }
-
-  if (processed.size !== input.nodes.length) {
-    const cyclicIds = input.nodes.filter((node) => !processed.has(node.id)).map((node) => node.id).sort();
-    diagnostics.push({ code: "layout_cycle_detected", objectIds: cyclicIds });
-    for (const id of cyclicIds) layerByNode.set(id, layerByNode.get(id) ?? 0);
+    if (ready.length === 0 && processed.size < input.nodes.length) {
+      const remaining = stableSort(input.nodes.filter((node) => !processed.has(node.id)), seed);
+      diagnostics.push({ code: "layout_cycle_detected", objectIds: remaining.map((node) => node.id).sort() });
+      ready.push(remaining[0].id);
+    }
   }
 
   const maxLayer = Math.max(0, ...[...layerByNode.values()]);
@@ -89,12 +95,12 @@ function buildLayers(input: StableLayoutInput, seed: string): { layers: string[]
 }
 
 export function layoutStableGraph(input: StableLayoutInput, seed = "liteasy-static-science-v1"): StableLayoutResultV1 {
-  const width = input.width ?? defaultWidth;
-  const height = input.height ?? defaultHeight;
   const { layers, diagnostics } = buildLayers(input, seed);
   const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
   const labelOrdinals = new Map([...nodesById.keys()].sort().map((id, index) => [id, index + 1]));
   const maxRows = Math.max(1, ...layers.map((layer) => layer.length));
+  const width = input.width ?? Math.max(defaultWidth, marginX * 2 + nodeWidth * layers.length + Math.max(0, layers.length - 1) * 56);
+  const height = input.height ?? Math.max(defaultHeight, marginY * 2 + nodeHeight * maxRows + Math.max(0, maxRows - 1) * 48);
   const columnSpacing = layers.length > 1 ? (width - marginX * 2 - nodeWidth) / (layers.length - 1) : 0;
   const rowSpacing = maxRows > 1 ? (height - marginY * 2 - nodeHeight) / (maxRows - 1) : 0;
 

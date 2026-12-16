@@ -57,7 +57,9 @@
                     "flowchart",
                     "mindmap",
                     "causal_graph",
-                    "timeline"
+                    "timeline",
+                    "architecture_diagram",
+                    "concept_graph"
                   ]
                 },
                 "nodes": {
@@ -81,6 +83,10 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 500
+                      },
+                      "description": {
+                        "type": "string",
+                        "maxLength": 4000
                       },
                       "objectPath": {
                         "minItems": 1,

@@ -592,7 +592,7 @@ test("ignores a result when the node intent changed while generation was in flig
   });
 });
 
-test("requests at most two artifacts for an explicit visualization intent", async () => {
+test("requests a single artifact for an explicit visualization intent", async () => {
   const explicitNode = {
     ...nodeWithIntent,
     visualizationDecision: {
@@ -614,7 +614,7 @@ test("requests at most two artifacts for an explicit visualization intent", asyn
   });
 
   expect(generateVisualization).toHaveBeenCalledWith(expect.objectContaining({
-    requestedArtifactCount: 2
+    requestedArtifactCount: 1
   }));
 });
 

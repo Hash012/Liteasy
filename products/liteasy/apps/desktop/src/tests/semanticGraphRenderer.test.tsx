@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import type { EvidenceBindingV1, SemanticGraphSpecV1 } from "../app/features/visualization/visualizationArtifact.types";
 import { SemanticGraphRenderer, renderSemanticGraph } from "../app/features/visualization/renderers/semanticGraphRenderer";
@@ -49,5 +49,42 @@ describe("renderSemanticGraph", () => {
     expect(screen.getByRole("img", { name: /输入, 输出/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "输入" })).toHaveAttribute("data-object-id", "start");
     expect(screen.getByText("输入先于输出")).toBeInTheDocument();
+  });
+
+  test("persists edits separately from the source and restores them with undo and redo", () => {
+    const rendered = renderSemanticGraph(validFlowchartFixture, { evidenceBindings, semanticObjects: [] });
+    localStorage.clear();
+    const view = render(<SemanticGraphRenderer artifactId="graph-edit-test" rendered={rendered} />);
+    fireEvent.click(screen.getByRole("button", { name: "输入" }));
+    fireEvent.change(screen.getByLabelText("节点标题"), { target: { value: "新标题" } });
+    fireEvent.change(screen.getByLabelText("节点内容"), { target: { value: "补充内容" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
+    fireEvent.change(screen.getByLabelText("连接起点"), { target: { value: "start" } });
+    fireEvent.change(screen.getByLabelText("连接终点"), { target: { value: "node-1" } });
+    fireEvent.change(screen.getByLabelText("连接标签"), { target: { value: "依赖" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加连接" }));
+    expect(screen.getByRole("button", { name: "新标题 → 新节点 · 依赖" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(screen.queryByRole("button", { name: "新标题 → 新节点 · 依赖" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重做" }));
+    expect(screen.getByRole("button", { name: "新标题 → 新节点 · 依赖" })).toBeInTheDocument();
+    expect(validFlowchartFixture.nodes[0].label).toBe("输入");
+    view.unmount();
+    render(<SemanticGraphRenderer artifactId="graph-edit-test" rendered={rendered} />);
+    expect(screen.getByRole("button", { name: "新标题" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "新标题 → 新节点 · 依赖" })).toBeInTheDocument();
+    cleanup();
+    localStorage.clear();
+  });
+
+  test("shows and allows removing hierarchy-only mindmap connections", () => {
+    const spec = { ...validFlowchartFixture, subtype: "mindmap" as const, edges: [], hierarchy: [{ parentId: "start", childId: "end" }] };
+    render(<SemanticGraphRenderer rendered={renderSemanticGraph(spec, { evidenceBindings, semanticObjects: [] })} />);
+    const graph = screen.getByTestId("semantic-graph-renderer").querySelector(".visualization-semantic-graph__svg svg")!;
+    expect(graph.querySelectorAll("path")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "输入 → 输出" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除连接" }));
+    expect(graph.isConnected).toBe(false);
+    expect(screen.getByTestId("semantic-graph-renderer").querySelectorAll(".visualization-semantic-graph__svg svg path")).toHaveLength(0);
   });
 });

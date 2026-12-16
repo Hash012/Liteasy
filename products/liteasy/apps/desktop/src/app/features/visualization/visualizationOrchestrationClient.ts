@@ -51,6 +51,7 @@ function reason(code: unknown): ThinReadingVisualizationOmissionReason {
   if (code === "stale_artifact" || code === "cancelled") return "stale_request";
   if (code === "evidence_invalid" || code === "validation_failed") return "result_invalid";
   if (code === "provider_unavailable") return "service_unavailable";
+  if (code === "provider_timeout") return "provider_timeout";
   if (code === "preference_disabled" || code === "modality_unavailable") return code;
   return "generation_failed";
 }

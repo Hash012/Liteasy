@@ -38,13 +38,13 @@
       },
       "invalid": {
         "domain": {
-          "diagnosticCode": "semantic_graph_cycle",
+          "diagnosticCode": "semantic_graph_reference_invalid",
           "patch": {
             "spec": {
               "payload": {
                 "edges": [
                   { "id": "edge-1", "from": "start", "to": "end", "kind": "precedes", "evidenceClaimIds": ["claim-1"] },
-                  { "id": "edge-2", "from": "end", "to": "start", "kind": "precedes", "evidenceClaimIds": ["claim-1"] }
+                  { "id": "edge-2", "from": "end", "to": "unknown", "kind": "precedes", "evidenceClaimIds": ["claim-1"] }
                 ]
               }
             }

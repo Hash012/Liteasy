@@ -30,7 +30,7 @@ export async function planSavedThinReadingVisualization(input: {
     feature: "thin_reading"
   }), agentContextLimit(settings["assistant.context_window"]));
   const planning = await runVisualizationDecisionPlanner({
-    availableModalities,
+    availableModalities: request?.candidateModalities?.filter(m => availableModalities.includes(m)) ?? availableModalities,
     evidence,
     generate: async ({ prompt, schema, schemaName }) => {
       const result = await gateway.generateAnswer({
@@ -56,6 +56,7 @@ export async function planSavedThinReadingVisualization(input: {
   });
   return planning.intent ? {
     ...planning.intent,
+    ...(request?.graphSubtype ? { graphSubtype: request.graphSubtype } : {}),
     nodeId: node.id,
     purpose: request?.purpose ?? planning.intent.purpose
   } : null;

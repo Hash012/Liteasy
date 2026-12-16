@@ -1,3 +1,5 @@
+import { SelectionToolbar } from "./SelectionToolbar";
+import { chartChoice, chartChoices, type ChartCommand } from "./visualizationCommands";
 import { submitVisualizationFeedback } from "../visualization/visualizationFeedback";
 import { ActionButton as Button } from "../../shared/ui/productPrimitives";
 import { GenerationPromptDialog } from "../ai-prompts/GenerationPromptDialog";
@@ -114,7 +116,7 @@ export type ThinReadingTabProps = {
   onOpenEvidence?: (request: ThinReadingEvidenceOpenRequest) => void;
   onOpenVisualization?: (data: VisualizationTabData) => void;
   autoVisuals?: { enabled: boolean; toggle(enabled: boolean): void };
-  onRequestVisualization?: () => void;
+  onRequestVisualization?: (artifact?: VisualizationArtifactV1) => void;
   onPromoteExternalPaperToLibrary?: (source: ThinReadingExternalSource) => Promise<void>;
   onRetryInterruptedBranch?: () => Promise<void>;
   onSyncIntuecho?: (input: { artifactId: string; document: ThinReadingDocument }) => Promise<void>;
@@ -135,6 +137,7 @@ export type ThinReadingTabProps = {
 };
 
 type ThinReadingSelection = {
+  range: Range;
   bottom?: number;
   evidenceIds: readonly string[];
   externalSourceIds: readonly string[];
@@ -148,35 +151,18 @@ type SelectionRect = Pick<DOMRect, "bottom" | "left" | "top">;
 
 type RecommendationStage = "article" | "marks" | "graph";
 
-const selectionQuickCommands = [
-  {
-    description: "把证据支持的步骤和关系整理成流程图。",
-    label: "生成流程可视化",
-    prompt: "请生成受控的流程可视化：只使用论文证据支持的步骤和关系，并配 2-3 句简短说明。",
-    quickCommand: "visualize_flow",
-    requestedOutput: "visualization_intent"
-  },
-  {
-    description: "把证据支持的部件和连接关系整理成结构图。",
-    label: "生成结构可视化",
-    prompt: "请生成受控的结构可视化：只使用论文证据支持的部件和连接关系，并配 2-3 句简短说明。",
-    quickCommand: "visualize_structure",
-    requestedOutput: "visualization_intent"
-  },
-  {
-    description: "把证据支持的变化步骤整理成过程图。",
-    label: "生成过程可视化",
-    prompt: "请生成受控的过程可视化：只使用论文证据支持的变化步骤，并配 2-3 句简短说明。",
-    quickCommand: "visualize_process",
-    requestedOutput: "visualization_intent"
-  }
-] as const satisfies ReadonlyArray<{
-  description: string;
-  label: string;
-  prompt: string;
-  quickCommand: ThinReadingQuickCommand;
-  requestedOutput: ThinReadingRequestedOutput;
-}>;
+const selectionQuickCommands = (Object.keys(chartChoices) as ChartCommand[]).map(quickCommand => {
+  const choice = chartChoice(quickCommand);
+  const kind = choice.modality ? choice.label : "最适合的图解";
+  return {
+    ...choice,
+    prompt: quickCommand === "visualize_flow"
+      ? "请生成受控的流程可视化：只使用论文证据支持的步骤和关系，并配 2-3 句简短说明。"
+      : `请根据选区生成${kind}，只使用论文证据支持的内容，并配简短说明。`,
+    quickCommand,
+    requestedOutput: "visualization_intent" as const
+  };
+});
 
 const selectionPopoverGutter = 12;
 const selectionPopoverPreferredWidth = 480;
@@ -585,6 +571,7 @@ export function ThinReadingTab({
     const target = annotationTargetForSelection(range);
     const externalSourceIds = summaryExternalSourceIdsForSelection(range);
     setSelection({
+      range: range.cloneRange?.() ?? range,
       evidenceIds: summaryEvidenceIdsForSelection(range),
       externalSourceIds: [...new Set(externalSourceIds)],
       excerpt,
@@ -1035,7 +1022,7 @@ export function ThinReadingTab({
               {autoVisuals && visualizationCapability?.enabled ? <Switch label="自动配图" checked={autoVisuals.enabled} onChange={(_, data) => autoVisuals.toggle(data.checked)} /> : null}
               {onRequestVisualization && !activeVisualizations.length && visualizationCapability?.allowed && visualizationCapability.enabled &&
                 visualizationStatus?.status !== "generating" ? (
-                <Button appearance="subtle" size="small" onClick={onRequestVisualization}
+                <Button appearance="subtle" size="small" onClick={() => onRequestVisualization?.()}
                   disabled={visualizationStatus?.status === "planning" || !visualizationCapability.explicitRequestsAllowed}>
                   {locale === "zh" ? (visualizationStatus?.status === "omitted" ? "重试图解" : "生成图解") : "Generate visual"}
                 </Button>
@@ -1556,42 +1543,32 @@ export function ThinReadingTab({
         const source = pendingBranch; setPendingBranch(undefined); void runBranch(source, systemPrompt);
       }} /> : null}
       {selection ? (
-        <div
-          className="thin-reading__selection-popover"
-          style={{
-            bottom: selection.bottom,
-            left: selection.left,
-            maxWidth: `calc(100vw - ${selection.left + selectionPopoverGutter}px)`,
-            top: selection.top
-          }}
-        >
+        <SelectionToolbar range={selection.range} close={() => setSelection(null)}>
           {selection.target.kind === "node_summary" ? (
             <>
               <label htmlFor="thin-reading-prompt">{labels.deepenPrompt}</label>
               <input id="thin-reading-prompt" maxLength={600} value={prompt} onChange={(event) => setPrompt(event.target.value)} />
-              <div className="thin-reading__selection-quick-commands" aria-label="快捷命令列表">
-                <span className="thin-reading__selection-quick-title">快捷命令</span>
-                <div className="thin-reading__selection-quick-list">
-                  {selectionQuickCommands.map((command) => (
-                    <button
-                      aria-label={command.label}
-                      className="thin-reading__selection-command"
-                      disabled={generationInProgress}
-                      key={command.quickCommand}
-                      onClick={() => void runSelectionQuickCommand(command)}
-                      type="button"
-                    >
-                      <span className="thin-reading__selection-command-icon" aria-hidden="true">
-                        {command.quickCommand === "visualize_structure" ? <LightbulbRegular /> : command.quickCommand === "visualize_process" ? <BranchForkRegular /> : <ArrowRightRegular />}
-                      </span>
-                      <span className="thin-reading__selection-command-copy">
-                        <strong>{command.label}</strong>
-                        <small>{command.description}</small>
-                      </span>
-                    </button>
-                  ))}
+              <details className="thin-reading__chart-picker">
+                <summary>生成图解</summary>
+                <div aria-label="快捷命令列表" role="group">
+                  {selectionQuickCommands.map((command) => {
+                    const cap = visualizationCapability;
+                    const reason = !cap ? "" : !cap.allowed || !cap.explicitRequestsAllowed ? "暂无权限"
+                      : !cap.enabled ? "请先启用图解" : !cap.serviceAvailable ? "服务不可用"
+                      : !cap.quota.available ? "额度不足"
+                      : command.modality && !cap.availableModalities.includes(command.modality) ? "暂未配置" : "";
+                    return <button key={command.quickCommand} type="button" aria-label={command.label}
+                      disabled={generationInProgress || Boolean(reason)}
+                      onClick={() => void runSelectionQuickCommand(command)}>
+                      {command.label}{reason && <small> · {reason}</small>}
+                    </button>;
+                  })}
                 </div>
-              </div>
+              </details>
+              <button type="button" disabled={generationInProgress} onClick={() => {
+                const source = buildSelectionBranchSource({ promptText: ("请解释所选文字，说明术语和上下文。" + prompt).slice(0, 600), requestedOutput: "explanation" });
+                if (source) { setSelection(null); setPrompt(""); void generateBranch(source); }
+              }}>解释</button>
               <button disabled={generationInProgress} onClick={() => void deepenSelection()} type="button">{labels.deepen}</button>
             </>
           ) : null}
@@ -1602,7 +1579,7 @@ export function ThinReadingTab({
             {labels.public}
           </label>
           <button onClick={saveSelectionAnnotation} type="button">{labels.saveAnnotation}</button>
-        </div>
+        </SelectionToolbar>
       ) : null}
     </main>
   );

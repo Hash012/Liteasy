@@ -1,6 +1,7 @@
 export type SceneNodeV1 = {
   id: string;
   label: string;
+  description?: string;
   x: number;
   y: number;
   width: number;

@@ -9,6 +9,7 @@ import { sha256Hex } from "../features/paper-identity/paperIdentity";
 import { withLocalResearchDocuments } from "../features/research-skills/researchArtifactClient";
 import { canonicalResourceJson } from "../features/resource-filesystem/resourceFileContent";
 import { configureLocalRasterScope, persistRasterAssets } from "../features/visualization/rasterAssetClient";
+import { configureVisualizationOverlayScope } from "../features/visualization/visualizationOverlay";
 
 export function useArtifactStorageController({ controlPlaneEndpoint, cloudEndpoint, libraryRoot }: {
   controlPlaneEndpoint: string;
@@ -24,6 +25,7 @@ export function useArtifactStorageController({ controlPlaneEndpoint, cloudEndpoi
   currentCloudEndpoint.current = cloudEndpoint;
   currentArtifactOwner.current = artifactLibraryKey;
   useEffect(() => configureLocalRasterScope(artifactDiskScope ? artifactLibraryKey : undefined), [artifactDiskScope, artifactLibraryKey]);
+  useEffect(() => configureVisualizationOverlayScope(artifactLibraryKey), [artifactLibraryKey]);
   const artifactDisk = useMemo(() => createLocalArtifactResultClient(undefined, artifactDiskScope, libraryRoot), [artifactDiskScope, libraryRoot]);
   const artifactBackup = useMemo(() => artifactDiskScope && libraryRoot && artifactIdentity ? artifactCloudBackup({
     scope: sha256Hex(JSON.stringify([artifactLibraryKey, cloudEndpoint])),

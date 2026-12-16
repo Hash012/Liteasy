@@ -1,11 +1,12 @@
 import { beginAiOperation } from "../ai-diagnostics/aiDiagnostics";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from "@fluentui/react-components";
 import { MoreHorizontalRegular } from "@fluentui/react-icons";
 import type { VisualizationArtifactV1 } from "./visualizationArtifact.types";
 import { createGeneratedObjectTarget } from "../thin-reading/thinReadingDeepDiveTarget";
 import type { DeepDiveTargetV1 } from "./visualizationArtifact.types";
 import { loadVisualizationRenderer, type VisualizationRenderer } from "./visualizationRendererRegistry";
+import { exportSvg, exportSvgPng } from "./visualizationExport";
 
 export type VisualizationFeedbackAction = "helpful" | "incorrect_content" | "incorrect_relationship" | "display_issue" | "not_grounded";
 
@@ -23,6 +24,17 @@ export function VisualizationArtifactHost({
   const [renderer, setRenderer] = useState<VisualizationRenderer | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [feedbackFailed, setFeedbackFailed] = useState(false);
+  const [exportFailed, setExportFailed] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+  const professional = artifact.modality !== "semantic_graph" && artifact.modality !== "source_figure" && artifact.modality !== "raster_illustration";
+  const [ParameterEditor, setParameterEditor] = useState<typeof import("./ProfessionalVisualizationEditor").ProfessionalVisualizationEditor | null>(null);
+  const exportGraph = (format: "svg" | "png") => {
+    const svg = stage.current?.querySelector<SVGSVGElement>("svg");
+    if (!svg) { setExportFailed(true); return; }
+    setExportFailed(false);
+    if (format === "svg") exportSvg(svg, `liteasy-${artifact.artifactId}`);
+    else void exportSvgPng(svg, `liteasy-${artifact.artifactId}`).catch(() => setExportFailed(true));
+  };
   async function sendFeedback(action: VisualizationFeedbackAction) {
     if (!onFeedback || feedback) return;
     setFeedbackFailed(false);
@@ -53,9 +65,18 @@ export function VisualizationArtifactHost({
     };
   }, [artifact.artifactId, artifact.implementation.rendererId]);
 
+  useEffect(() => {
+    if (!professional) return;
+    let active = true;
+    void import("./ProfessionalVisualizationEditor").then((module) => {
+      if (active) setParameterEditor(() => module.ProfessionalVisualizationEditor);
+    });
+    return () => { active = false; };
+  }, [professional]);
+
   let rendered: unknown = null;
   let renderFailed = false;
-  if (renderer?.render) {
+  if (renderer?.render && !professional) {
     try {
       rendered = renderer.render(artifact);
     } catch {
@@ -77,7 +98,7 @@ export function VisualizationArtifactHost({
       data-testid="visualization-artifact-stage"
     >
       <header className="visualization-artifact-host__toolbar">
-        <strong>{artifact.modality === "semantic_graph" ? "结构图" : "图解"}</strong>
+        <strong>{artifact.modality === "semantic_graph" ? "可编辑矢量图" : artifact.modality === "raster_illustration" ? "科学位图" : "专业图形"}</strong>
         <Menu>
           <MenuTrigger disableButtonEnhancement>
             <Tooltip content="图解选项" relationship="label">
@@ -86,11 +107,18 @@ export function VisualizationArtifactHost({
           </MenuTrigger>
           <MenuPopover><MenuList>
             <MenuItem onClick={() => onRegenerate?.(artifact)} disabled={!onRegenerate}>重新生成</MenuItem>
+            {artifact.modality !== "raster_illustration" && artifact.modality !== "source_figure" ? <>
+              <MenuItem onClick={() => exportGraph("svg")}>导出 SVG</MenuItem>
+              <MenuItem onClick={() => exportGraph("png")}>导出 PNG</MenuItem>
+            </> : null}
           </MenuList></MenuPopover>
         </Menu>
       </header>
-      {rendered && typeof rendered !== "string" ? rendered as JSX.Element : null}
-      {!rendered ? (
+      {exportFailed ? <span role="alert">导出失败，请重试。</span> : null}
+      <div ref={stage}>
+        {professional && renderer && ParameterEditor ? <ParameterEditor key={artifact.artifactId} artifact={artifact} renderer={renderer} /> : rendered && typeof rendered !== "string" ? rendered as JSX.Element : null}
+      </div>
+      {!rendered && !(professional && renderer && ParameterEditor) ? (
         <div className="visualization-artifact-host__fallback">
           <strong>{artifact.accessibility.summary}</strong>
           <span>{artifact.semanticObjects.length > 0 ? `${artifact.semanticObjects.length} 个可深入对象` : "已简化为可访问摘要"}</span>
@@ -127,7 +155,7 @@ export function VisualizationArtifactHost({
                 // Invalid or stale evidence stays non-actionable.
               }
             }}>
-              深入 {object.label}
+              深入原始对象 {object.label}
             </Button>
           ))}
         </div>

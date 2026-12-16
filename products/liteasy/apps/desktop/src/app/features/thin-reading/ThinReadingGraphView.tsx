@@ -1,5 +1,5 @@
 import { OptionPicker } from "../../shared/ui/productPrimitives";
-import { Background, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeChange, type NodeMouseHandler, type NodeProps } from "@xyflow/react";
+import { Panel, Background, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeChange, type NodeMouseHandler, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation } from "d3-force";
 import { useEffect, useMemo, useState } from "react";
@@ -88,7 +88,7 @@ export function ThinReadingGraphView({
   ))), [document.nodes, nodes]);
   const positions = useMemo(() => forceLayout(nodes, rawEdges), [nodes, rawEdges]);
   const [manualPositions, setManualPositions] = useState<Map<string, { x: number; y: number }>>(() => new Map());
-  useEffect(() => setManualPositions(new Map()), [document.artifactId, document.nodes, viewMode]);
+  useEffect(() => setManualPositions(new Map()), [document.artifactId]);
   const neighborhood = useMemo(() => {
     if (!hoveredNodeId) return new Set<string>();
     return new Set([hoveredNodeId, ...rawEdges.flatMap((edge) => (
@@ -128,13 +128,9 @@ export function ThinReadingGraphView({
   });
   const onNodeClick: NodeMouseHandler = (_, node) => onSelectNode(node.id);
   function persistDraggedNodePositions(changes: NodeChange[]) {
-    setManualPositions((current) => {
-      const next = new Map(current);
-      changes.forEach((change) => {
-        if (change.type === "position" && change.position) next.set(change.id, change.position);
-      });
-      return next;
-    });
+    const moves = changes.flatMap(change => change.type === "position" && change.position &&
+      Number.isFinite(change.position.x) && Number.isFinite(change.position.y) ? [[change.id, change.position] as const] : []);
+    if (moves.length) setManualPositions(current => new Map([...current, ...moves]));
   }
 
   return (
@@ -183,10 +179,14 @@ export function ThinReadingGraphView({
           nodeTypes={nodeTypes}
           onNodesChange={persistDraggedNodePositions}
           onNodeClick={onNodeClick}
+          onNodeDragStart={() => setHoveredNodeId(undefined)}
+          onMoveStart={() => setHoveredNodeId(undefined)}
+          onNodeDragStop={() => setHoveredNodeId(undefined)}
           onNodeMouseEnter={(_, node) => setHoveredNodeId(node.id)}
           onNodeMouseLeave={() => setHoveredNodeId(undefined)}
           proOptions={{ hideAttribution: true }}
         >
+          <Panel position="top-right"><button type="button" onClick={() => setManualPositions(new Map())}>恢复布局</button></Panel>
           <Background gap={20} size={1} />
           <Controls showInteractive={false} />
         </ReactFlow>

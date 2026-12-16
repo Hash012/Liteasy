@@ -89,6 +89,7 @@ function createRequestId() {
 
 function intentsMatch(left: VisualizationIntentV1, right: VisualizationIntentV1) {
   return left.nodeId === right.nodeId &&
+    left.graphSubtype === right.graphSubtype &&
     left.purpose === right.purpose &&
     left.requestedBy === right.requestedBy &&
     left.expectedLearningGain === right.expectedLearningGain &&
@@ -290,7 +291,7 @@ export function useThinReadingVisualizationController({
           return status;
         }
       }
-      const requestedArtifactCount = intent.requestedBy === "automatic" ? 1 : 2;
+      const requestedArtifactCount = intent.requestedBy === "automatic" ? 1 : recovery?.requestedArtifactCount ?? 1;
       if (recovery && (
         recovery.artifactId !== input.artifactId || recovery.nodeId !== input.node.id ||
         recovery.requestedArtifactCount !== requestedArtifactCount
@@ -310,6 +311,7 @@ export function useThinReadingVisualizationController({
           candidateModalities: intent.candidateModalities.filter((modality) => (
             capability.availableModalities.includes(modality)
           )),
+          ...(intent.graphSubtype ? { graphSubtype: intent.graphSubtype } : {}),
           evidenceIds: intent.evidenceIds,
           manual: input.manual ?? intent.requestedBy === "explicit_user_request",
           nodeId: input.node.id,
@@ -457,7 +459,12 @@ export function useThinReadingVisualizationController({
     if (!document || !node) return;
     const key = requestKey(artifactId, node.id);
     if ((node.visualizations.length > 0 && !input.manual) || activeRequestsRef.current.has(key)) return;
-    if (node.visualizationDecision?.status === "accepted" &&
+    const prior = input.regenerateId ? node.visualizations.find(item => item.artifactId === input.regenerateId) : undefined;
+    if (input.regenerateId && (!prior || prior.modality === "source_figure")) {
+      omit(node.id, "stale_request");
+      return;
+    }
+    if (!prior && node.visualizationDecision?.status === "accepted" &&
       (node.visualizationDecision.intent.requestedBy === "explicit_user_request" || (automaticPlanningEnabled && !input.manual))) {
       const pending = pendingVisualizations?.().find((item) => item.artifactId === artifactId && item.nodeId === node.id);
       await runVisualization({ artifactId, document, node }, pending);
@@ -468,10 +475,12 @@ export function useThinReadingVisualizationController({
     if (!manual && (retry || !automaticPlanningEnabled || !node.evidence.readingReview)) return;
 
     const capability = currentCapability();
-    const candidateModalities: VisualizationIntentV1["candidateModalities"] = explicit?.candidateModalities ?? capability.availableModalities;
+    const candidateModalities: VisualizationIntentV1["candidateModalities"] = prior && prior.modality !== "source_figure"
+      ? [prior.modality]
+      : explicit?.candidateModalities ?? capability.availableModalities;
     const requestedBy = manual ? "explicit_user_request" : "automatic";
     const denied = omissionReason(capability, { candidateModalities, requestedBy }, locallyEnabledRef.current);
-    if (denied || !planVisualization || !generateVisualization) {
+    if (denied || (!planVisualization && !prior) || !generateVisualization) {
       if (manual) omit(node.id, denied ?? "service_unavailable");
       return;
     }
@@ -483,7 +492,13 @@ export function useThinReadingVisualizationController({
     setNodeStatus(node.id, { status: "planning" });
     const isCurrent = () => !signal.aborted && activeRequestsRef.current.get(key) === planning;
     try {
-      const intent = await planVisualization({ artifactId, document, node, manual }, capability.availableModalities.filter((modality) =>
+      const intent: VisualizationIntentV1 | null = prior ? {
+        requestedBy: "explicit_user_request", nodeId: node.id, expectedLearningGain: "medium",
+        purpose: node.visualizationDecision?.intent.purpose ?? "explain_structure",
+        candidateModalities,
+        ...(prior.spec.modality === "semantic_graph" ? { graphSubtype: prior.spec.payload.subtype } : {}),
+        evidenceIds: [...new Set(prior.evidenceBindings.flatMap(binding => binding.evidenceIds))]
+      } : await planVisualization!({ artifactId, document, node, manual }, capability.availableModalities.filter((modality) =>
         candidateModalities.includes(modality)
       ), signal);
       if (!isCurrent()) return;

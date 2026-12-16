@@ -90,7 +90,7 @@ function completedRun(options: {
         analysis: {
           citations: [],
           claims: [],
-          evidence: [],
+          evidence: [{ id: "e1", analysisRunId: "analysis-1", chunkId: "chunk-1", page: 2, paperId: "demo-1", paperTitle: "Attention Is All You Need", quote: "The Transformer uses attention.", relevance: 1, retrievalReason: "正文", summary: "Transformer 使用注意力", terms: [] }],
           evidencePrompt: "",
           paperClaims: [],
           retrievalConfidence: 0,
@@ -115,6 +115,10 @@ function completedRun(options: {
             status: "completed"
           }
         },
+        authoredArtifact: { version: "liteasy.authored-artifact/v1", kind: "outline", title: "Literature Mind Map", nodes: [
+          { id: "n1", parentId: null, label: "Transformer 使用注意力", evidenceIds: ["e1"] },
+          { id: "n2", parentId: "n1", label: "注意力建模序列", evidenceIds: ["e1"] }
+        ] },
         artifactWorkflow: artifactWorkflow(options.workflowStatus ?? "verified")
       },
       runId: "run-1",
@@ -485,7 +489,7 @@ describe("useArtifactWorkflowController", () => {
     }
     await waitFor(() => expect(generateThinReadingVisualization).toHaveBeenCalledTimes(1));
     const request = generateThinReadingVisualization.mock.calls[0][0];
-    expect(request).toMatchObject({ candidateModalities: ["semantic_graph"], evidenceIds: [evidence.id], purpose: mode === "fast" ? "show_process" : "explain_structure", requestedArtifactCount: 2 });
+    expect(request).toMatchObject({ candidateModalities: ["semantic_graph"], evidenceIds: [evidence.id], purpose: mode === "fast" ? "show_process" : "explain_structure", requestedArtifactCount: 1 });
     await waitFor(() => expect(result.current.model.thinReadingVisualizationStatuses[request.nodeId]?.status).toBe("ready"));
     const saved = client.save.mock.calls.map(([document]) => document as AgentArtifactResult);
     expect(saved[1].thinReadingDocument?.nodes[request.nodeId]).not.toHaveProperty("visualizationDecision");

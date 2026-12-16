@@ -124,6 +124,7 @@ test.each([
   ["stale_artifact", "stale_request"],
   ["evidence_invalid", "result_invalid"],
   ["provider_unavailable", "service_unavailable"],
+  ["provider_timeout", "provider_timeout"],
   ["internal_failure", "generation_failed"]
 ])("maps terminal %s without exposing server detail", async (serverReason, expected) => {
   const client = createVisualizationOrchestrationClient({

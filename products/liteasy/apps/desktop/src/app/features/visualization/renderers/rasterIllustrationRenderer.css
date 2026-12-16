@@ -50,6 +50,13 @@
   width: 100%;
 }
 
+.visualization-raster-illustration__image { position: relative; height: 100%; width: 100%; transform-origin: center; }
+.visualization-raster-illustration__annotation { position: absolute; background: #fff; border: 1px solid #0f6cbd; border-radius: 4px; color: #1d2b36; font-size: 12px; padding: 3px 6px; transform: translate(-50%, -50%); }
+.visualization-raster-illustration__notes { display: grid; gap: 8px; }
+.visualization-raster-illustration__notes summary { cursor: pointer; }
+.visualization-raster-illustration__notes label { display: grid; gap: 4px; font-size: 12px; }
+.visualization-raster-illustration__annotation-editor { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; margin: 8px 0; }
+
 .visualization-raster-illustration__status {
   align-items: center;
   color: #475569;

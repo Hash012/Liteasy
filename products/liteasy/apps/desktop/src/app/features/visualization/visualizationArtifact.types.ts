@@ -38,12 +38,18 @@ export type SemanticObjectV1 = {
   selectable: boolean;
 };
 
+export const semanticGraphSubtypes = [
+  "flowchart", "mindmap", "causal_graph", "timeline", "architecture_diagram", "concept_graph"
+] as const;
+export type SemanticGraphSubtype = typeof semanticGraphSubtypes[number];
+
 export type SemanticGraphSpecV1 = {
-  subtype: "flowchart" | "mindmap" | "causal_graph" | "timeline";
+  subtype: SemanticGraphSubtype;
   nodes: Array<{
     id: string;
     kind: string;
     label: string;
+    description?: string;
     objectPath: string[];
     evidenceClaimIds?: string[];
     position?: { x: number; y: number };

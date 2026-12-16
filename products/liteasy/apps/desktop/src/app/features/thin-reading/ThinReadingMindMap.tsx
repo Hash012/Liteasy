@@ -1,3 +1,5 @@
+import { createContext, useContext } from "react";
+import { useVisualizationOverlay } from "../visualization/visualizationOverlay";
 import { DismissRegular } from "@fluentui/react-icons";
 import { useEffect, useMemo, useState, type DragEvent } from "react";
 import { ContentView } from "../markdown/ContentView";
@@ -10,6 +12,15 @@ type ThinReadingMindMapProps = {
   maxVisibleDepth: number;
   onSelectNode: (nodeId: string) => void;
 };
+
+type MapEdit = { id: string; title: string; summary: string; parent?: string; hidden?: boolean };
+const validEdits = (rows: unknown): rows is MapEdit[] => Array.isArray(rows) && rows.every(row =>
+  row && typeof row.id === "string" && typeof row.title === "string" && typeof row.summary === "string" &&
+  (row.parent === undefined || typeof row.parent === "string"));
+const EditContext = createContext<{
+  edits: MapEdit[];
+  change: (edit: MapEdit) => void;
+}>({ edits: [], change: () => {} });
 
 type MindMapBranchProps = {
   activeNodeId: string;
@@ -57,15 +68,32 @@ function MindMapBranch({
   path,
   relativeDepth
 }: MindMapBranchProps) {
+  const { edits, change } = useContext(EditContext);
+  const saved = edits.find(item => item.id === node.id);
+  const current = saved ?? { id: node.id, title: node.title, summary: node.summary };
+  const [draft, setDraft] = useState<MapEdit>();
+  const [full, setFull] = useState(false);
+  const add = (parent: string) => {
+    onToggleIfClosed();
+    setDraft({ id: "custom-" + crypto.randomUUID(), parent, title: "", summary: "" });
+  };
+  function onToggleIfClosed() {
+    if (collapsedNodeIds.has(node.id)) onToggleNode(node.id);
+  }
   const nextPath = new Set(path).add(node.id);
   const children = node.childIds.flatMap((childId) => {
     const child = document.nodes[childId];
-    return child && child.depth <= maxVisibleDepth && !path.has(child.id) ? [child] : [];
+    return child && child.depth <= maxVisibleDepth && !nextPath.has(child.id) && !edits.some(item => item.id === child.id && item.hidden) ? [child] : [];
   });
+  for (const item of edits) {
+    if (item.parent !== node.id || item.hidden || nextPath.has(item.id)) continue;
+    children.push({ ...node, id: item.id, title: item.title, summary: item.summary, childIds: [], depth: node.depth + 1 });
+  }
+  if (saved?.hidden) return null;
   const expanded = !collapsedNodeIds.has(node.id);
   const horizontal = relativeDepth < 2;
-  const count = evidenceCount(node);
-  const showSummary = node.summary.trim() && node.summary.trim() !== node.title.trim();
+  const count = current.parent ? 0 : evidenceCount(node);
+  const showSummary = current.summary.trim() && current.summary.trim() !== current.title.trim();
 
   return (
     <div
@@ -75,7 +103,18 @@ function MindMapBranch({
     >
       <article
         className={`thin-reading__mindmap-node ${node.id === activeNodeId ? "is-active" : ""}`}
-        draggable
+        draggable={!draft && !current.parent}
+        tabIndex={0}
+        onKeyDown={event => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !draft) { event.preventDefault(); add(node.id); }
+          if (event.key === "Enter") {
+            event.preventDefault();
+            const parent = current.parent ?? Object.values(document.nodes).find(n => n.childIds.includes(node.id))?.id;
+            if (parent) add(parent); else setDraft(current);
+          }
+          if (event.key === "Delete" && node.id !== document.rootNodeId) change({ ...current, hidden: true });
+        }}
         onDragEnd={onDragEnd}
         onDragStart={(event) => onDragStart(event, node.id)}
       >
@@ -91,16 +130,33 @@ function MindMapBranch({
               <span aria-hidden="true">{expanded ? "−" : "+"}</span>
             </button>
           ) : <span aria-hidden="true" className="thin-reading__mindmap-leaf">•</span>}
-          <button className="thin-reading__mindmap-title" onClick={() => onSelectNode(node.id)} type="button">
-            <MindMapMarkdown>{node.title}</MindMapMarkdown>
+          <button className="thin-reading__mindmap-title" onClick={() => current.parent ? setDraft(current) : onSelectNode(node.id)} type="button">
+            <MindMapMarkdown>{current.title}</MindMapMarkdown>
           </button>
           {count > 0 ? <span className="thin-reading__mindmap-evidence">{count} 条证据</span> : null}
         </div>
         {showSummary ? (
-          <div className="thin-reading__mindmap-summary">
-            <MindMapMarkdown>{node.summary}</MindMapMarkdown>
+          <div className={"thin-reading__mindmap-summary" + (full ? " is-expanded" : "")} onDoubleClick={() => setDraft(current)}>
+            <MindMapMarkdown>{current.summary}</MindMapMarkdown>
           </div>
         ) : null}
+        <div className="thin-reading__map-actions">
+          {showSummary && <button type="button" aria-expanded={full} onClick={() => setFull(!full)}>{full ? "收起正文" : "展开全文"}</button>}
+          <button type="button" onClick={() => setDraft(current)}>编辑</button>
+          <button type="button" onClick={() => add(node.id)}>添加子节点</button>
+          {node.id !== document.rootNodeId && <button type="button" onClick={() => change({ ...current, hidden: true })}>移除分支</button>}
+        </div>
+        {draft && <form className="thin-reading__map-edit" onSubmit={event => {
+          event.preventDefault();
+          if (!draft.title.trim()) return;
+          change({ ...draft, title: draft.title.trim() });
+          setDraft(undefined);
+        }}>
+          <input autoFocus aria-label="节点标题" required value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} />
+          <textarea aria-label="节点正文" rows={5} value={draft.summary} onChange={e => setDraft({ ...draft, summary: e.target.value })} />
+          <button type="submit" disabled={!draft.title.trim()}>保存节点</button>
+          <button type="button" onClick={() => setDraft(undefined)}>取消</button>
+        </form>}
       </article>
       {expanded && children.length > 0 ? (
         <div className={`thin-reading__mindmap-children ${horizontal ? "is-next-column" : "is-below"}`}>
@@ -132,6 +188,9 @@ export function ThinReadingMindMap({
   maxVisibleDepth,
   onSelectNode
 }: ThinReadingMindMapProps) {
+  const history = useVisualizationOverlay<MapEdit[]>("reading-map:" + document.artifactId, [], validEdits);
+  const edits = history.value;
+  const change = (edit: MapEdit) => history.update([...edits.filter(item => item.id !== edit.id), edit]);
   const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(() => new Set());
   const [draggedNodeId, setDraggedNodeId] = useState<string>();
   const [splitRootId, setSplitRootId] = useState<string>();
@@ -181,6 +240,22 @@ export function ThinReadingMindMap({
   if (!root) return <div className="thin-reading__mindmap-empty">暂无可展示的薄读节点。</div>;
 
   return (
+    <EditContext.Provider value={{ edits, change }}>
+    <div onKeyDown={event => {
+      if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
+        !(event.ctrlKey || event.metaKey) || (event.target as Element).closest("input,textarea,select,[contenteditable=true]")) return;
+      const key = event.key.toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      event.preventDefault();
+      if (key === "y" || event.shiftKey) history.redo();
+      else history.undo();
+    }}>
+    <div className="thin-reading__map-actions">
+      <button type="button" disabled={!history.canUndo} onClick={history.undo}>撤销</button>
+      <button type="button" disabled={!history.canRedo} onClick={history.redo}>重做</button>
+      <button type="button" disabled={!edits.length} onClick={() => history.update([])}>恢复原始导图</button>
+      {history.saveFailed && <span role="alert">导图修改未能保存到本机</span>}
+    </div>
     <div className={`thin-reading__mindmap-workspace ${splitRoot ? "has-split" : ""}`}>
       <div className="thin-reading__mindmap-panes">
         <section aria-label="完整思维导图" className="thin-reading__mindmap-pane">
@@ -226,5 +301,7 @@ export function ThinReadingMindMap({
         <span>拖到这里<br />创建对照</span>
       </div>
     </div>
+    </div>
+    </EditContext.Provider>
   );
 }

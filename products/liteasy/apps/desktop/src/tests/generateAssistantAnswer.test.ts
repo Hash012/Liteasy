@@ -8234,7 +8234,7 @@ test.each([
   expect(result.audit.rationale).not.toContain("provider-private-body");
 });
 
-test.each(["tree", "ppt"] as const)("authors %s directly from evidence without prose or remote audit", async artifactType => {
+test.each(["tree", "ppt", "mindmap", "layered_graph"] as const)("authors %s directly from evidence without prose or remote audit", async artifactType => {
   const modelTransport = vi.fn(liveModelTransport);
   const auditTransport = vi.fn(liveAuditTransport);
   const authorFromEvidence = vi.fn(async (source: string, ids: string[]) => {
@@ -8243,7 +8243,7 @@ test.each(["tree", "ppt"] as const)("authors %s directly from evidence without p
     return {
       message: "Finance",
       trace: { backend: "http_service", mode: "live", provider: "openai", source: "cloud_proxy", endpoint: "https://example.org" } as const,
-      authoredArtifact: artifactType === "tree"
+      authoredArtifact: artifactType !== "ppt"
         ? { version: "liteasy.authored-artifact/v1" as const, kind: "outline" as const, title: "Finance", nodes: [{ id: "a", parentId: null, label: "Finance", evidenceIds: ids }] }
         : { version: "liteasy.authored-artifact/v1" as const, kind: "slides" as const, title: "Finance", slides: [{ id: "a", title: "Finance", markdown: "rates", notes: "", evidenceIds: ids }] }
     };

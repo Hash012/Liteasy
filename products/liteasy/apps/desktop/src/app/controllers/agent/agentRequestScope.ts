@@ -1,3 +1,4 @@
+import { isChartCommand } from "../../features/thin-reading/visualizationCommands";
 import type { SubmitAgentTurnRequest } from "../../features/agent-api/agentApi.types";
 import type { PaperIdentityCandidate } from "../../features/paper-identity/paperIdentity";
 import type { RetrievalChunk } from "../../features/retrieval/retrieval.types";
@@ -71,8 +72,7 @@ function normalizeThinReadingSource(value: unknown): ThinReadingNodeSource | und
       ? "mermaid"
       : source.quickCommand === "html_algorithm_animation" || source.quickCommand === "html_svg_structure"
         ? "html_demo"
-        : source.quickCommand === "visualize_flow" || source.quickCommand === "visualize_process" ||
-            source.quickCommand === "visualize_structure"
+        : isChartCommand(source.quickCommand)
           ? "visualization_intent"
           : undefined;
     if (
@@ -80,8 +80,7 @@ function normalizeThinReadingSource(value: unknown): ThinReadingNodeSource | und
       (source.prompt !== undefined && (typeof source.prompt !== "string" || source.prompt.length > 600)) ||
       (source.quickCommand !== undefined && source.quickCommand !== "html_algorithm_animation" &&
         source.quickCommand !== "html_svg_structure" && source.quickCommand !== "mermaid_causal" &&
-        source.quickCommand !== "visualize_flow" && source.quickCommand !== "visualize_process" &&
-        source.quickCommand !== "visualize_structure") ||
+        !isChartCommand(source.quickCommand)) ||
       (source.requestedOutput !== undefined && source.requestedOutput !== "explanation" &&
         source.requestedOutput !== "html_demo" && source.requestedOutput !== "mermaid" &&
         source.requestedOutput !== "visualization_intent") ||

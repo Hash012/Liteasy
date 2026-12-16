@@ -22,6 +22,7 @@ export type ThinReadingVisualizationOmissionReason =
   | "modality_unavailable"
   | "preference_disabled"
   | "quota_unavailable"
+  | "provider_timeout"
   | "result_invalid"
   | "service_unavailable"
   | "source_unavailable"
@@ -45,6 +46,7 @@ export type ThinReadingSubmittedSource = {
 };
 
 export type ThinReadingVisualizationGenerationRequest = {
+  graphSubtype?: import("../thin-reading/thinReading.types").VisualizationIntentV1["graphSubtype"];
   manual?: boolean;
   source?: ThinReadingSubmittedSource;
   artifactId: string;

@@ -1,9 +1,9 @@
 import type { SceneEdgeV1, SceneNodeV1, SvgSceneV1 } from "./scene.types";
 
 const minSceneWidth = 160;
-const maxSceneWidth = 1600;
+const maxSceneWidth = 150000;
 const minSceneHeight = 120;
-const maxSceneHeight = 1200;
+const maxSceneHeight = 150000;
 const idPattern = /^[A-Za-z][A-Za-z0-9_-]{0,119}$/;
 
 type SafeSvgSceneInput = Omit<SvgSceneV1, "svg"> & {
@@ -69,19 +69,43 @@ function validateScene(input: SafeSvgSceneInput): void {
 }
 
 function renderEdge(edge: SceneEdgeV1, nodesById: ReadonlyMap<string, SceneNodeV1>): string {
-  const from = centerOf(nodesById.get(edge.from)!);
-  const to = centerOf(nodesById.get(edge.to)!);
+  const source = nodesById.get(edge.from)!;
+  const target = nodesById.get(edge.to)!;
+  const from = centerOf(source);
+  const to = centerOf(target);
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const sourceFactor = Math.max(Math.abs(dx) / (source.width / 2), Math.abs(dy) / (source.height / 2)) || 1;
+  const targetFactor = Math.max(Math.abs(dx) / (target.width / 2), Math.abs(dy) / (target.height / 2)) || 1;
+  const start = { x: from.x + dx / sourceFactor, y: from.y + dy / sourceFactor };
+  const end = { x: to.x - dx / targetFactor, y: to.y - dy / targetFactor };
+  const path = edge.from === edge.to
+    ? `M ${numericAttribute(source.x + source.width * 0.65)} ${numericAttribute(source.y)} C ${numericAttribute(source.x + source.width * 0.65)} ${numericAttribute(source.y - 28)}, ${numericAttribute(source.x + source.width * 0.35)} ${numericAttribute(source.y - 28)}, ${numericAttribute(source.x + source.width * 0.35)} ${numericAttribute(source.y)}`
+    : `M ${numericAttribute(start.x)} ${numericAttribute(start.y)} L ${numericAttribute(end.x)} ${numericAttribute(end.y)}`;
+  const labelX = edge.from === edge.to ? source.x + source.width / 2 : (from.x + to.x) / 2;
+  const labelY = edge.from === edge.to ? Math.max(12, source.y - 18) : (from.y + to.y) / 2 - 8;
   const label = edge.label
-    ? `<text x="${numericAttribute((from.x + to.x) / 2)}" y="${numericAttribute((from.y + to.y) / 2 - 8)}" text-anchor="middle" fill="#334155">${escapeText(edge.label)}</text>`
+    ? `<text x="${numericAttribute(labelX)}" y="${numericAttribute(labelY)}" text-anchor="middle" fill="#334155" stroke="#FFFFFF" stroke-width="4" paint-order="stroke" font-size="12">${escapeText(edge.label)}</text>`
     : "";
-  return `<g id="edge-${escapeText(edge.id)}" data-factual="${edge.factual === false ? "false" : "true"}"><path d="M ${numericAttribute(from.x)} ${numericAttribute(from.y)} L ${numericAttribute(to.x)} ${numericAttribute(to.y)}" fill="none" stroke="#475569" stroke-width="1.5"/>${label}</g>`;
+  return `<g id="edge-${escapeText(edge.id)}" data-factual="${edge.factual === false ? "false" : "true"}"><path d="${path}" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#scene-arrow)"/>${label}</g>`;
 }
 
 function renderNode(node: SceneNodeV1): string {
   const role = node.role ? ` data-role="${escapeText(node.role)}"` : "";
   const labelX = node.x + node.width / 2;
-  const labelY = node.y + node.height / 2 + 4;
-  return `<g id="object-${escapeText(node.id)}"${role} tabindex="0"><rect x="${numericAttribute(node.x)}" y="${numericAttribute(node.y)}" width="${numericAttribute(node.width)}" height="${numericAttribute(node.height)}" rx="6" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/><text x="${numericAttribute(labelX)}" y="${numericAttribute(labelY)}" text-anchor="middle" fill="#0F172A">${escapeText(node.label)}</text></g>`;
+  const labelLines = wrapText(node.label, 19).slice(0, node.description ? 2 : 3);
+  const descriptionLines = node.description ? wrapText(node.description, 23).slice(0, 2) : [];
+  const lines = [...labelLines, ...descriptionLines];
+  const firstY = node.y + node.height / 2 - (lines.length - 1) * 8 + 4;
+  const text = lines.map((line, index) => `<text x="${numericAttribute(labelX)}" y="${numericAttribute(firstY + index * 16)}" text-anchor="middle" fill="${index < labelLines.length ? "#0F172A" : "#475569"}" font-size="${index < labelLines.length ? 13 : 11}">${escapeText(line)}</text>`).join("");
+  return `<g id="object-${escapeText(node.id)}" data-object-id="${escapeText(node.id)}"${role} tabindex="0"><title>${escapeText(node.description ? `${node.label}: ${node.description}` : node.label)}</title><rect x="${numericAttribute(node.x)}" y="${numericAttribute(node.y)}" width="${numericAttribute(node.width)}" height="${numericAttribute(node.height)}" rx="6" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>${text}</g>`;
+}
+
+function wrapText(value: string, limit: number): string[] {
+  const characters = Array.from(value);
+  const lines: string[] = [];
+  for (let index = 0; index < characters.length; index += limit) lines.push(characters.slice(index, index + limit).join(""));
+  return lines.length ? lines : [""];
 }
 
 export function createSafeSvgScene(input: SafeSvgSceneInput): SvgSceneV1 {
@@ -94,6 +118,7 @@ export function createSafeSvgScene(input: SafeSvgSceneInput): SvgSceneV1 {
     `<svg viewBox="0 0 ${numericAttribute(input.width)} ${numericAttribute(input.height)}" width="${numericAttribute(input.width)}" height="${numericAttribute(input.height)}" role="img" aria-labelledby="scene-title scene-desc" xmlns="http://www.w3.org/2000/svg">`,
     `<title id="scene-title">Liteasy visualization scene</title>`,
     `<desc id="scene-desc">${escapeText(summary || "Visualization scene")}</desc>`,
+    `<defs><marker id="scene-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><polygon points="0,0 10,5 0,10" fill="#475569"/></marker></defs>`,
     `<rect x="0" y="0" width="${numericAttribute(input.width)}" height="${numericAttribute(input.height)}" fill="#FFFFFF"/>`,
     ...edges.map((edge) => renderEdge(edge, nodesById)),
     ...nodes.map(renderNode),

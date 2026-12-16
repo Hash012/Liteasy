@@ -212,6 +212,7 @@ async function planThinReadingVisualization(input: {
       intent = {
         ...intent,
         candidateModalities: [...requested.candidateModalities],
+        ...(requested.graphSubtype ? { graphSubtype: requested.graphSubtype } : {}),
         ...(requested.purpose ? { purpose: requested.purpose } : {})
       };
     }
@@ -4697,7 +4698,7 @@ async function generateAssistantAnswerInternal({
   }
   // A structured deliverable is itself the answer. Reuse retrieval and local
   // citation auditing without asking the model for a separate prose draft.
-  if (authorFromEvidence && (artifactType === "tree" || artifactType === "ppt")) {
+  if (authorFromEvidence && (artifactType === "tree" || artifactType === "ppt" || artifactType === "mindmap" || artifactType === "layered_graph")) {
     if (!preparedAnalysis?.evidence.length) throw new Error("未找到可引用的原文，请检查论文解析结果。");
     onProgress?.({ phase: "structuring_artifact", progress: 55,
       summary: artifactType === "tree" ? "正在生成提纲" : "正在生成幻灯片" });

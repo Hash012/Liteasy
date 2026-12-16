@@ -44,7 +44,7 @@ export async function prepareVisualizationSource(request: ThinReadingVisualizati
   return {
     kind: paper.libraryReference ? "managed_pdf" : "local_pdf",
     documentHash: hash, paperId: paper.id, locale: document.targetLanguage,
-    intent: { ...decision.intent, candidateModalities: request.candidateModalities },
+    intent: { ...decision.intent, candidateModalities: request.candidateModalities, ...(request.graphSubtype ? { graphSubtype: request.graphSubtype } : {}) },
     evidence: spans.map(({ id, page, quote }) => ({ id, page: page!, quote }))
   };
 }

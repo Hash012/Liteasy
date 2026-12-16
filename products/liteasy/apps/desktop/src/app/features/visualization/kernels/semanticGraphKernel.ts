@@ -31,7 +31,7 @@ function requireEvidence(ids: readonly string[] | undefined, knownClaims: Readon
   }
 }
 
-function orderedDagNodes(nodeIds: readonly string[], edges: ReadonlyArray<{ from: string; to: string }>): string[] {
+function orderedDagNodes(nodeIds: readonly string[], edges: ReadonlyArray<{ from: string; to: string }>, allowCycles = false): string[] {
   const incoming = new Map(nodeIds.map((id) => [id, 0]));
   const outgoing = new Map(nodeIds.map((id) => [id, [] as string[]]));
   for (const edge of edges) {
@@ -50,23 +50,26 @@ function orderedDagNodes(nodeIds: readonly string[], edges: ReadonlyArray<{ from
     }
     ready.sort();
   }
-  if (ordered.length !== nodeIds.length) throw new Error("semantic_graph_cycle");
+  if (ordered.length !== nodeIds.length) {
+    if (!allowCycles) throw new Error("semantic_graph_cycle");
+    ordered.push(...nodeIds.filter((id) => !ordered.includes(id)).sort());
+  }
   return ordered;
 }
 
 function validateSubtypeRules(spec: SemanticGraphSpecV1, nodeIds: readonly string[]): string[] {
-  const factualEdges = spec.edges.filter((edge) => edge.kind !== "layout");
-  if (spec.subtype === "flowchart" || spec.subtype === "causal_graph") {
-    return orderedDagNodes(nodeIds, factualEdges);
-  }
   if (spec.subtype === "timeline") {
     const ordered = [...spec.timeOrder];
     if (ordered.length !== nodeIds.length || new Set(ordered).size !== ordered.length || nodeIds.some((id) => !ordered.includes(id))) {
       throw new Error("semantic_graph_time_order_invalid");
     }
-    orderedDagNodes(nodeIds, factualEdges);
+    const index = new Map(ordered.map((id, position) => [id, position]));
+    if (spec.edges.some((edge) => edge.kind === "precedes" && index.get(edge.from)! >= index.get(edge.to)!)) {
+      throw new Error("semantic_graph_time_order_invalid");
+    }
     return ordered;
   }
+  if (spec.subtype !== "mindmap") return orderedDagNodes(nodeIds, spec.edges.filter((edge) => edge.kind !== "layout"), true);
   const childIds = spec.hierarchy.map((item) => item.childId);
   assertUnique(childIds, "semantic_graph_hierarchy_invalid");
   if (spec.hierarchy.length !== Math.max(0, nodeIds.length - 1)) throw new Error("semantic_graph_hierarchy_invalid");
@@ -83,6 +86,8 @@ export function validateSemanticGraph(spec: SemanticGraphSpecV1, seed = "semanti
 
   const knownClaims = claimIds(spec);
   if (spec.claims.some((claim) => claim.evidenceIds.length === 0)) throw new Error("semantic_graph_evidence_missing");
+  assertUnique(spec.claims.map((claim) => claim.id), "semantic_graph_id_duplicate");
+  assertUnique(spec.groups.map((group) => group.id), "semantic_graph_id_duplicate");
 
   const nodeIds = spec.nodes.map((node) => node.id);
   const edgeIds = spec.edges.map((edge) => edge.id);
@@ -115,13 +120,27 @@ export function validateSemanticGraph(spec: SemanticGraphSpecV1, seed = "semanti
       selectable: true
     } satisfies SemanticObjectV1;
   });
+  const implied = spec.subtype === "mindmap"
+    ? spec.hierarchy.map((item, index) => ({ id: `hierarchy-${index}`, from: item.parentId, to: item.childId, kind: "layout" as const }))
+    : spec.subtype === "timeline"
+      ? spec.timeOrder.slice(1).map((id, index) => ({ id: `time-${index}`, from: spec.timeOrder[index], to: id, kind: "layout" as const }))
+      : [];
+  const used = new Set(edgeIds);
+  const layoutEdges = [...spec.edges, ...implied
+    .filter(link => !spec.edges.some(edge => edge.from === link.from && edge.to === link.to))
+    .map(link => {
+      let id = link.id;
+      while (used.has(id)) id = "_" + id;
+      used.add(id);
+      return { ...link, id };
+    })];
   const layout = layoutStableGraph({
     nodes: spec.nodes.map((node) => ({ id: node.id, label: node.label })),
-    edges: spec.edges.map((edge) => ({
+    edges: layoutEdges.map((edge) => ({
       factual: edge.kind !== "layout",
       from: edge.from,
       id: edge.id,
-      label: edge.label,
+      label: "label" in edge ? edge.label : undefined,
       to: edge.to
     }))
   }, seed);
@@ -129,10 +148,6 @@ export function validateSemanticGraph(spec: SemanticGraphSpecV1, seed = "semanti
   if (layout.diagnostics.some((diagnostic) => diagnostic.code === "layout_reference_invalid")) {
     throw new Error("semantic_graph_reference_invalid");
   }
-  if (layout.diagnostics.some((diagnostic) => diagnostic.code === "layout_cycle_detected") && spec.subtype !== "mindmap") {
-    throw new Error("semantic_graph_cycle");
-  }
-
   return {
     accessibility: {
       summary: spec.claims.map((claim) => claim.text).join("；"),
