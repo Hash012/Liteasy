@@ -629,7 +629,7 @@
       "batch": "M5",
       "owner": "M5 surface owner / shared UI review",
       "symbols": [
-        "stage",
+        "taskStage",
         "sourceTitles",
         "ArtifactTaskPanel"
       ],
@@ -4331,6 +4331,7 @@
       "batch": "M6",
       "owner": "M6 surface owner / shared UI review",
       "symbols": [
+        "VariableSymbol",
         "PaperVariablesPanel"
       ],
       "interactions": [
@@ -4341,7 +4342,9 @@
         "DialogSurface",
         "DialogTitle"
       ],
-      "styles": [],
+      "styles": [
+        "katex/dist/katex.min.css"
+      ],
       "migration": "existing-Fluent-adapter",
       "disclosure": {
         "contextualActions": false,
@@ -6390,6 +6393,34 @@
       "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
     },
     {
+      "path": "src/app/features/thin-reading/SelectionToolbar.tsx",
+      "batch": "M5",
+      "owner": "M5 surface owner / shared UI review",
+      "symbols": [
+        "SelectionToolbar",
+        "reposition",
+        "outside",
+        "key"
+      ],
+      "interactions": [],
+      "styles": [],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
       "path": "src/app/features/thin-reading/SourceFigureSelectionOverlay.tsx",
       "batch": "M5",
       "owner": "M5 surface owner / shared UI review",
@@ -6520,14 +6551,16 @@
         "MindMapMarkdown",
         "evidenceCount",
         "MindMapBranch",
+        "onToggleIfClosed",
         "ThinReadingMindMap",
         "acceptSplitDrop"
       ],
       "interactions": [
-        "button"
+        "button",
+        "form"
       ],
       "styles": [],
-      "migration": "inherited-semantic-surface",
+      "migration": "existing-Fluent-adapter",
       "disclosure": {
         "contextualActions": false,
         "semanticSection": false,
@@ -6911,6 +6944,35 @@
       "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
     },
     {
+      "path": "src/app/features/visualization/ProfessionalVisualizationEditor.tsx",
+      "batch": "M5",
+      "owner": "M5 surface owner / shared UI review",
+      "symbols": [
+        "fieldsFor",
+        "fieldLabel",
+        "applyField",
+        "validateProfessionalSpec",
+        "ProfessionalVisualizationEditor"
+      ],
+      "interactions": [],
+      "styles": [],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
       "path": "src/app/features/visualization/VisualizationArtifactHost.tsx",
       "batch": "M5",
       "owner": "M5 surface owner / shared UI review",
@@ -7238,6 +7300,7 @@
       "batch": "M5",
       "owner": "M5 surface owner / shared UI review",
       "symbols": [
+        "isRasterAnnotations",
         "renderRasterIllustration",
         "RasterIllustrationRenderer",
         "clampScale"
@@ -7303,13 +7366,17 @@
       "symbols": [
         "assertEvidenceBindings",
         "renderSemanticGraph",
+        "initialOverlay",
+        "isGraphOverlay",
+        "graphSvg",
+        "makeId",
         "SemanticGraphRenderer"
       ],
-      "interactions": [
-        "button"
+      "interactions": [],
+      "styles": [
+        "./semanticGraphRenderer.css"
       ],
-      "styles": [],
-      "migration": "inherited-semantic-surface",
+      "migration": "existing-Fluent-adapter",
       "disclosure": {
         "contextualActions": false,
         "semanticSection": false,

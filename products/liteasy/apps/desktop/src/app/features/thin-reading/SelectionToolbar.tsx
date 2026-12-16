@@ -1,3 +1,4 @@
+import { Button } from "@fluentui/react-components";
 import { DismissRegular, ReOrderDotsVerticalRegular } from "@fluentui/react-icons";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
@@ -51,7 +52,7 @@ export function SelectionToolbar({ range, close, children }: { range: Range; clo
     };
   }, [range]);
   return <div ref={toolbar} className="thin-reading__selection-popover" role="group" aria-label="选区操作">
-    <button title="拖动工具栏" aria-label="拖动工具栏" type="button" style={{ cursor: "move", touchAction: "none" }}
+    <Button size="small" appearance="subtle" title="拖动工具栏" aria-label="拖动工具栏" type="button" style={{ cursor: "move", touchAction: "none" }}
       onPointerDown={event => {
         const rect = toolbar.current!.getBoundingClientRect();
         drag.current = { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -62,8 +63,8 @@ export function SelectionToolbar({ range, close, children }: { range: Range; clo
         if (!drag.current) return;
         pinned.current = { x: event.clientX - drag.current.x, y: event.clientY - drag.current.y };
         place.current();
-      }}><ReOrderDotsVerticalRegular /></button>
+      }}><ReOrderDotsVerticalRegular /></Button>
     {children}
-    <button type="button" title="关闭选区操作" aria-label="关闭选区操作" onClick={close}><DismissRegular /></button>
+    <Button size="small" appearance="subtle" type="button" title="关闭选区操作" aria-label="关闭选区操作" onClick={close}><DismissRegular /></Button>
   </div>;
 }

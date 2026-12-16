@@ -1,3 +1,4 @@
+import { Button, Input, Textarea } from "@fluentui/react-components";
 import { createContext, useContext } from "react";
 import { useVisualizationOverlay } from "../visualization/visualizationOverlay";
 import { DismissRegular } from "@fluentui/react-icons";
@@ -130,9 +131,9 @@ function MindMapBranch({
               <span aria-hidden="true">{expanded ? "−" : "+"}</span>
             </button>
           ) : <span aria-hidden="true" className="thin-reading__mindmap-leaf">•</span>}
-          <button className="thin-reading__mindmap-title" onClick={() => current.parent ? setDraft(current) : onSelectNode(node.id)} type="button">
+          <Button size="small" appearance="subtle" className="thin-reading__mindmap-title" onClick={() => current.parent ? setDraft(current) : onSelectNode(node.id)} type="button">
             <MindMapMarkdown>{current.title}</MindMapMarkdown>
-          </button>
+          </Button>
           {count > 0 ? <span className="thin-reading__mindmap-evidence">{count} 条证据</span> : null}
         </div>
         {showSummary ? (
@@ -141,10 +142,10 @@ function MindMapBranch({
           </div>
         ) : null}
         <div className="thin-reading__map-actions">
-          {showSummary && <button type="button" aria-expanded={full} onClick={() => setFull(!full)}>{full ? "收起正文" : "展开全文"}</button>}
-          <button type="button" onClick={() => setDraft(current)}>编辑</button>
-          <button type="button" onClick={() => add(node.id)}>添加子节点</button>
-          {node.id !== document.rootNodeId && <button type="button" onClick={() => change({ ...current, hidden: true })}>移除分支</button>}
+          {showSummary && <Button size="small" type="button" aria-expanded={full} onClick={() => setFull(!full)}>{full ? "收起正文" : "展开全文"}</Button>}
+          <Button size="small" type="button" onClick={() => setDraft(current)}>编辑</Button>
+          <Button size="small" type="button" onClick={() => add(node.id)}>添加子节点</Button>
+          {node.id !== document.rootNodeId && <Button size="small" type="button" onClick={() => change({ ...current, hidden: true })}>移除分支</Button>}
         </div>
         {draft && <form className="thin-reading__map-edit" onSubmit={event => {
           event.preventDefault();
@@ -152,10 +153,10 @@ function MindMapBranch({
           change({ ...draft, title: draft.title.trim() });
           setDraft(undefined);
         }}>
-          <input autoFocus aria-label="节点标题" required value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} />
-          <textarea aria-label="节点正文" rows={5} value={draft.summary} onChange={e => setDraft({ ...draft, summary: e.target.value })} />
-          <button type="submit" disabled={!draft.title.trim()}>保存节点</button>
-          <button type="button" onClick={() => setDraft(undefined)}>取消</button>
+          <Input autoFocus aria-label="节点标题" required value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} />
+          <Textarea aria-label="节点正文" rows={5} value={draft.summary} onChange={e => setDraft({ ...draft, summary: e.target.value })} />
+          <Button size="small" type="submit" disabled={!draft.title.trim()}>保存节点</Button>
+          <Button size="small" type="button" onClick={() => setDraft(undefined)}>取消</Button>
         </form>}
       </article>
       {expanded && children.length > 0 ? (
@@ -251,9 +252,9 @@ export function ThinReadingMindMap({
       else history.undo();
     }}>
     <div className="thin-reading__map-actions">
-      <button type="button" disabled={!history.canUndo} onClick={history.undo}>撤销</button>
-      <button type="button" disabled={!history.canRedo} onClick={history.redo}>重做</button>
-      <button type="button" disabled={!edits.length} onClick={() => history.update([])}>恢复原始导图</button>
+      <Button size="small" type="button" disabled={!history.canUndo} onClick={history.undo}>撤销</Button>
+      <Button size="small" type="button" disabled={!history.canRedo} onClick={history.redo}>重做</Button>
+      <Button size="small" type="button" disabled={!edits.length} onClick={() => history.update([])}>恢复原始导图</Button>
       {history.saveFailed && <span role="alert">导图修改未能保存到本机</span>}
     </div>
     <div className={`thin-reading__mindmap-workspace ${splitRoot ? "has-split" : ""}`}>

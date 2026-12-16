@@ -1557,18 +1557,18 @@ export function ThinReadingTab({
                       : !cap.enabled ? "请先启用图解" : !cap.serviceAvailable ? "服务不可用"
                       : !cap.quota.available ? "额度不足"
                       : command.modality && !cap.availableModalities.includes(command.modality) ? "暂未配置" : "";
-                    return <button key={command.quickCommand} type="button" aria-label={command.label}
+                    return <Button size="small" key={command.quickCommand} type="button" aria-label={command.label}
                       disabled={generationInProgress || Boolean(reason)}
                       onClick={() => void runSelectionQuickCommand(command)}>
                       {command.label}{reason && <small> · {reason}</small>}
-                    </button>;
+                    </Button>;
                   })}
                 </div>
               </details>
-              <button type="button" disabled={generationInProgress} onClick={() => {
+              <Button size="small" type="button" disabled={generationInProgress} onClick={() => {
                 const source = buildSelectionBranchSource({ promptText: ("请解释所选文字，说明术语和上下文。" + prompt).slice(0, 600), requestedOutput: "explanation" });
                 if (source) { setSelection(null); setPrompt(""); void generateBranch(source); }
-              }}>解释</button>
+              }}>解释</Button>
               <button disabled={generationInProgress} onClick={() => void deepenSelection()} type="button">{labels.deepen}</button>
             </>
           ) : null}

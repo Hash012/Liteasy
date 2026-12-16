@@ -1,3 +1,4 @@
+import { Button } from "@fluentui/react-components";
 import { OptionPicker } from "../../shared/ui/productPrimitives";
 import { Panel, Background, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeChange, type NodeMouseHandler, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -186,7 +187,7 @@ export function ThinReadingGraphView({
           onNodeMouseLeave={() => setHoveredNodeId(undefined)}
           proOptions={{ hideAttribution: true }}
         >
-          <Panel position="top-right"><button type="button" onClick={() => setManualPositions(new Map())}>恢复布局</button></Panel>
+          <Panel position="top-right"><Button size="small" type="button" onClick={() => setManualPositions(new Map())}>恢复布局</Button></Panel>
           <Background gap={20} size={1} />
           <Controls showInteractive={false} />
         </ReactFlow>
