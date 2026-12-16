@@ -43,12 +43,15 @@ export class CloudUsageStatistics {
 
   async directoryStatus() {
     const { rows: [status] } = await this.pool.query(`
-      SELECT synced_at AS "updatedAt",
-        (SELECT count(*)::int FROM cloud_model_directory_accounts a WHERE ${activeAccount}) AS count
-      FROM cloud_model_directory_snapshot
+      SELECT snapshot.synced_at AS "updatedAt",
+        (SELECT count(*)::int FROM cloud_model_directory_accounts a WHERE ${activeAccount}) AS count,
+        snapshot.synced_at IS NOT NULL AS complete
+      FROM (SELECT synced_at FROM cloud_model_directory_snapshot UNION ALL
+        SELECT NULL::timestamptz WHERE NOT EXISTS (SELECT 1 FROM identity_directory_accounts LIMIT 1)) snapshot
     `);
     return { count: status?.count ?? null, updatedAt: status?.updatedAt ?? null,
-      stale: this.syncFailed === true || !status || Date.now() - status.updatedAt.getTime() >= 86_400_000, syncing: Boolean(this.syncing) };
+      complete: status?.complete === true,
+      stale: this.syncFailed === true || !status?.updatedAt || Date.now() - status.updatedAt.getTime() >= 86_400_000, syncing: Boolean(this.syncing) };
   }
 
   startDirectorySync({ force = false } = {}) {
@@ -63,6 +66,34 @@ export class CloudUsageStatistics {
     await this.syncing;
   }
 
+  async capabilityUsage(params) {
+    if ([...params.keys()].some((key) => !["from", "to"].includes(key)) ||
+        params.getAll("from").length > 1 || params.getAll("to").length > 1) throw invalid();
+    const { rows: [state] } = await this.pool.query(`
+      SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date::text AS today,
+        (available_from AT TIME ZONE 'Asia/Shanghai')::date::text AS available_from
+      FROM cloud_model_capability_statistics WHERE singleton
+    `);
+    const to = validatedDay(params.get("to") ?? state.today, state.today);
+    const fallbackFrom = new Date(`${to}T00:00:00Z`);
+    fallbackFrom.setUTCDate(fallbackFrom.getUTCDate() - 6);
+    const requestedFrom = validatedDay(params.get("from") ?? fallbackFrom.toISOString().slice(0, 10), state.today);
+    const from = requestedFrom < state.available_from ? state.available_from : requestedFrom;
+    if (from > to) return { from: requestedFrom, to, availableFrom: state.available_from, rows: [] };
+    const { rows } = await this.pool.query(`
+      SELECT capability, sum(submitted_requests)::int AS requests,
+        sum(confirmed_requests)::int AS confirmed_requests, sum(pending_requests)::int AS pending_requests,
+        sum(input_tokens + output_tokens + unclassified_tokens + converted_tokens)::text AS total_tokens
+      FROM cloud_model_capability_days
+      WHERE usage_day BETWEEN $1::date AND $2::date
+      GROUP BY capability ORDER BY sum(input_tokens + output_tokens + unclassified_tokens + converted_tokens) DESC, capability
+    `, [from, to]);
+    return { from: requestedFrom, to, availableFrom: state.available_from, rows: rows.map((row) => ({
+      capability: row.capability, requests: Number(row.requests), confirmedRequests: Number(row.confirmed_requests),
+      pendingRequests: Number(row.pending_requests), totalTokens: Number(row.total_tokens)
+    })) };
+  }
+
   async #syncDirectory(force) {
     const client = await this.pool.connect();
     let locked = false;
@@ -75,6 +106,9 @@ export class CloudUsageStatistics {
         if (rowCount) return;
       }
       await client.query("CREATE TEMP TABLE model_directory_import (LIKE cloud_model_directory_accounts INCLUDING INDEXES)");
+      await client.query(`CREATE TEMP TABLE identity_directory_import (
+        subject_id text PRIMARY KEY, email text, email_verified boolean NOT NULL, nickname text, enabled boolean NOT NULL, created_at timestamptz
+      )`);
       try {
         const expected = await this.identity.countAccounts();
         const limit = 100;
@@ -85,6 +119,11 @@ export class CloudUsageStatistics {
           imported += accounts.length;
           if (imported > expected) throw new Error("directory_changed_during_sync");
           // Stage every subject to reject duplicate pages even when the duplicate is disabled.
+          await client.query(`INSERT INTO identity_directory_import (subject_id, email, email_verified, nickname, enabled, created_at)
+            SELECT item.subject_id, item.email, item.email_verified, item.nickname, item.enabled, item.created_at
+            FROM jsonb_to_recordset($1::jsonb) AS item(subject_id text, email text, email_verified boolean, nickname text, enabled boolean, created_at timestamptz)`,
+          [JSON.stringify(accounts.map((account) => ({ subject_id: account.subjectId, email: account.email ?? null,
+            email_verified: account.emailVerified === true, nickname: account.nickname ?? null, enabled: account.enabled, created_at: account.createdAt ?? null })))]);
           await client.query(`
             INSERT INTO model_directory_import (subject_id, display_name, registered_at)
             SELECT item.subject_id, item.display_name, item.registered_at
@@ -102,6 +141,14 @@ export class CloudUsageStatistics {
         await client.query("BEGIN");
         try {
           await client.query("LOCK TABLE cloud_model_directory_accounts IN SHARE ROW EXCLUSIVE MODE");
+          await client.query("LOCK TABLE identity_directory_accounts IN SHARE ROW EXCLUSIVE MODE");
+          await client.query("DELETE FROM identity_directory_accounts current WHERE NOT EXISTS (SELECT 1 FROM identity_directory_import incoming WHERE incoming.subject_id = current.subject_id)");
+          await client.query(`INSERT INTO identity_directory_accounts AS current SELECT * FROM identity_directory_import
+            WHERE NOT EXISTS (SELECT 1 FROM account_deletion_jobs deleted WHERE deleted.subject_id = identity_directory_import.subject_id AND deleted.state = 'completed')
+            ON CONFLICT (subject_id) DO UPDATE SET email = EXCLUDED.email, email_verified = EXCLUDED.email_verified, nickname = EXCLUDED.nickname,
+              enabled = EXCLUDED.enabled, created_at = EXCLUDED.created_at
+            WHERE (current.email, current.email_verified, current.nickname, current.enabled, current.created_at) IS DISTINCT FROM
+              (EXCLUDED.email, EXCLUDED.email_verified, EXCLUDED.nickname, EXCLUDED.enabled, EXCLUDED.created_at)`);
           await client.query(`DELETE FROM cloud_model_directory_accounts current
             WHERE NOT EXISTS (SELECT 1 FROM model_directory_import incoming
               WHERE incoming.subject_id = current.subject_id AND incoming.display_name <> '')`);
@@ -119,6 +166,7 @@ export class CloudUsageStatistics {
         }
       } finally {
         await client.query("DROP TABLE model_directory_import");
+        await client.query("DROP TABLE identity_directory_import");
       }
     } finally {
       try {

@@ -2,7 +2,7 @@ import { providerProposalVersion } from "./visualizationProviderProposal.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { withPostgresTransaction } from "./postgres.mjs";
-import { visualizationDashboard, visualizationDashboardDetails, visualizationDashboardSamples } from "./visualizationDashboardRepository.mjs";
+import { visualizationDashboard, visualizationDashboardDetails, visualizationDashboardSamples, visualizationFeedbackDetails } from "./visualizationDashboardRepository.mjs";
 import { withAccountWriteTransaction } from "./accountDeletionFence.mjs";
 
 export class VisualizationRepositoryError extends Error {
@@ -695,6 +695,14 @@ export class PostgresVisualizationRepository {
 
   async dashboard(input) {
     return visualizationDashboard(this.pool, input, { unified: Boolean(this.cloudModelUsage) });
+  }
+
+  async feedbackDetails(input, actor) {
+    await this.pool.query(`
+      INSERT INTO audit_events (audit_id, actor_id, actor_audience, action, resource_type, resource_id, trace_id, detail)
+      VALUES ($1, $2, 'liteasy-admin', 'visualization.feedback.read', 'visualization_feedback', NULL, $3, '{}'::jsonb)
+    `, [`audit_${randomUUID()}`, actor, input.auditTraceId ?? "trace_admin_feedback"]);
+    return visualizationFeedbackDetails(this.pool, input);
   }
 
   async dashboardSamples(sample) {
@@ -1487,11 +1495,18 @@ export class PostgresVisualizationRepository {
     if (input.cost?.invocationId !== undefined && input.cost.invocationId !== completion.invocationId) {
       throw new VisualizationRepositoryError("visualization_invocation_identity_invalid");
     }
-    return withPostgresTransaction(this.pool, async (client) => {
-      const finalized = await completeProviderInvocationRow(client, completion);
-      if (finalized.completed && input.cost) await insertProviderCost(client, input.cost);
-      return finalized.row;
-    });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await withPostgresTransaction(this.pool, async (client) => {
+          const finalized = await completeProviderInvocationRow(client, completion);
+          if (finalized.completed && input.cost) await insertProviderCost(client, input.cost);
+          return finalized.row;
+        });
+      } catch (error) {
+        if (!new Set(["40001", "40P01"]).has(error?.code) || attempt >= 3) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+      }
+    }
   }
 
   async recordProviderInvocation(input) {

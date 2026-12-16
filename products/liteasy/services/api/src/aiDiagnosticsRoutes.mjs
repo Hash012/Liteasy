@@ -6,7 +6,9 @@ import {
 import { PlatformAdminError } from "./platformAdminRepository.mjs";
 
 const reportFields = new Set(["id", "attemptId", "operationId", "retryId", "outcome", "feature", "mode", "phase", "code", "traceId", "httpStatus", "version", "occurredAt"]);
-const queryFields = new Set(["view", "from", "to", "feature", "mode", "version", "subjectId", "traceId", "phase", "code", "cursor", "operationId", "attemptId", "origin"]);
+const taskFields = new Set([...reportFields, "capability", "durationMs", "taskStage"]);
+const taskCapabilities = new Set(["paper_variables", "tree", "ppt", "thin_reading", "mindmap", "layered_graph", "comparison_table"]);
+const queryFields = new Set(["view", "from", "to", "feature", "capability", "mode", "version", "subjectId", "traceId", "phase", "code", "cursor", "operationId", "attemptId", "origin"]);
 const day = 86_400_000;
 const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const permittedReportModes = {
@@ -34,6 +36,7 @@ function date(value) {
 
 function eventRow(input) {
   return {
+    ...(input.capability ? { capability: input.capability, duration_ms: input.durationMs, task_stage: input.taskStage } : {}),
     event_id: input.id, attempt_id: input.attemptId, operation_id: input.operationId, retry_id: input.retryId ?? null,
     outcome: input.outcome, feature: input.feature, mode: input.mode, phase: input.phase,
     code: input.code, trace_id: input.traceId ?? null, http_status: input.httpStatus ?? null,
@@ -42,7 +45,7 @@ function eventRow(input) {
 }
 
 export function desktopDiagnosticBatch(input, now = Date.now()) {
-  if (!fields(input, new Set(["schemaVersion", "events"])) || input.schemaVersion !== 1 ||
+  if (!fields(input, new Set(["schemaVersion", "events"])) || ![1, 2].includes(input.schemaVersion) ||
     !Array.isArray(input.events) || input.events.length < 1 || input.events.length > 25) {
     throw new PlatformAdminError("ai_diagnostics_batch_invalid");
   }
@@ -53,14 +56,18 @@ export function desktopDiagnosticBatch(input, now = Date.now()) {
     if (acknowledged.has(item.id)) continue;
     acknowledged.add(item.id);
     const occurredAt = date(item.occurredAt);
-    const valid = fields(item, reportFields) && matches(item.attemptId, uuidPattern) && matches(item.operationId, uuidPattern) &&
+    const task = input.schemaVersion === 2 && item.capability !== undefined;
+    const valid = fields(item, task ? taskFields : reportFields) && matches(item.attemptId, uuidPattern) && matches(item.operationId, uuidPattern) &&
       (item.retryId === undefined || matches(item.retryId, uuidPattern)) &&
-      ["failed", "recovered"].includes(item.outcome) && aiModes.includes(item.mode) &&
+      (task ? (item.taskStage === undefined || ["sources", "generate", "validate", "save", "complete", "authoring", "repair"].includes(item.taskStage)) && taskCapabilities.has(item.capability) && Number.isInteger(item.durationMs) &&
+        item.durationMs >= 0 && item.durationMs <= 2147483647 &&
+        ["created", "started", "succeeded", "failed", "cancelled", "recovered"].includes(item.outcome)
+        : ["failed", "recovered"].includes(item.outcome)) && aiModes.includes(item.mode) &&
       permittedReportModes[item.mode].includes(item.feature) && aiPhases.includes(item.phase) &&
       typeof item.code === "string" && diagnosticCode(item.code) === item.code &&
       (item.traceId === undefined || (["cloud", "visualization"].includes(item.mode) && matches(item.traceId, tracePattern))) &&
       (item.httpStatus === undefined || httpStatus(item.httpStatus)) && matches(item.version, versionPattern) &&
-      (item.outcome === "failed" || (item.retryId !== undefined && item.code === "unknown" && item.traceId === undefined && item.httpStatus === undefined)) &&
+      (item.outcome === "failed" || ((task || item.retryId !== undefined) && item.code === "unknown" && item.traceId === undefined && item.httpStatus === undefined)) &&
       occurredAt >= now - aiQueueMaxAge && occurredAt <= now + 300_000;
     // Acknowledge invalid/expired events so an outdated client cannot block its whole queue.
     if (valid) events.push(eventRow({ ...item, occurredAt: new Date(Math.min(occurredAt, now)).toISOString() }));
@@ -80,6 +87,7 @@ export function diagnosticQuery(input, now = Date.now()) {
   if (!Number.isFinite(from) || !Number.isFinite(to) || to > now + 300_000 || from >= to || to - from > 30 * day) throw invalid();
   const allowed = {
     feature: (value) => aiFeatures.includes(value),
+    capability: (value) => taskCapabilities.has(value),
     mode: (value) => aiModes.includes(value),
     version: (value) => matches(value, versionPattern),
     subjectId: (value) => matches(value, /^[^\s\x00-\x1f\x7f]{1,300}$/u),

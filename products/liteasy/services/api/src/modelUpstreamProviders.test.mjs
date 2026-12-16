@@ -37,7 +37,9 @@ test("counts the exact metered Responses input and reads only terminal usage, wi
   assert.deepEqual(await providers.openai.generateMetered(input), { answer: "answer", usage: normalized, complete: true });
   assert.deepEqual(await Array.fromAsync(providers.openai.streamMetered(input)), [{ delta: "answer" }, { usage: normalized, complete: true }]);
   const { max_output_tokens, store, ...generation } = requests[1].body;
-  assert.deepEqual(generation, requests[0].body);
+  assert.deepEqual({ ...generation, reasoning: undefined }, { ...requests[0].body, reasoning: undefined });
+  assert.deepEqual(generation.reasoning, { effort: "high" });
+  assert.deepEqual(requests[0].body.reasoning, { effort: "high" });
   assert.equal(max_output_tokens, 42);
   assert.equal(store, false);
   assert.deepEqual(requests.map(({ url }) => url), [
@@ -47,6 +49,25 @@ test("counts the exact metered Responses input and reads only terminal usage, wi
   ]);
   assert.ok(requests.every(({ authorization }) => authorization === "Bearer deployment-openai-secret"));
   assert.ok(requests.every(({ redirect }) => redirect === "error"));
+});
+
+test("uses the per-model reasoning effort for token counting and all generation modes", async () => {
+  const requests = [];
+  const providers = createModelUpstreamProviders({ ...config(), providers: { openai: { ...config().providers.openai, reasoningEffort: "low" } } }, {
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      requests.push(body);
+      return body.stream
+        ? new Response(`data: ${JSON.stringify({ type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: { cached_tokens: 0 } } } })}\n\n`)
+        : Response.json(body.input && !body.max_output_tokens ? { input_tokens: 1 }
+          : { status: "completed", output_text: "answer", usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: { cached_tokens: 0 } } });
+    }
+  });
+  const input = { prompt: "test", outputLimit: 10 };
+  await providers.openai.countInput(input);
+  await providers.openai.generateMetered(input);
+  await Array.fromAsync(providers.openai.streamMetered(input));
+  assert.deepEqual(requests.map((body) => body.reasoning), [{ effort: "low" }, { effort: "low" }, { effort: "low" }]);
 });
 
 test("uses only the deployment model and credential for OpenAI Responses", async () => {
@@ -70,6 +91,7 @@ test("uses only the deployment model and credential for OpenAI Responses", async
   assert.equal(result.answer, "Grounded answer");
   assert.equal(observed.url, "https://models.example/openai/v1/responses");
   assert.equal(observed.body.model, "gpt-6.1-terra");
+  assert.deepEqual(observed.body.reasoning, { effort: "high" });
   assert.equal(observed.body.input, "Explain the paper");
   assert.equal(observed.headers.Authorization, "Bearer deployment-openai-secret");
 });

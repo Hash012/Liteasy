@@ -121,6 +121,28 @@ export class PostgresVisualizationGenerationRepository {
     this.recoveryBatchSize = options.recoveryBatchSize ?? 50;
   }
 
+  async feedback(subjectInput, artifactId, action) {
+    const subject = subjectId(subjectInput);
+    return withAccountWriteTransaction(this.pool, subject, async client => {
+      const { rows } = await client.query(`
+        WITH owned AS (
+          SELECT a.subject_id, r.request_id, a.artifact_id, a.body->>'artifactVersion' AS artifact_version, a.modality
+          FROM visualization_artifacts a
+          JOIN visualization_generation_requests r ON r.subject_id = a.subject_id AND r.node_id = a.node_id
+            AND r.state = 'succeeded' AND r.result_artifact_ids ? a.artifact_id
+          WHERE a.subject_id = $1 AND a.artifact_id = $2 AND a.state IN ('ready','degraded')
+            AND a.body->>'artifactVersion' = 'liteasy.visualization/v1'
+          ORDER BY r.updated_at DESC LIMIT 1
+        ), recorded AS (
+          INSERT INTO visualization_feedback (subject_id, request_id, artifact_id, artifact_version, modality, action)
+          SELECT owned.*, $3 FROM owned ON CONFLICT DO NOTHING
+        )
+        SELECT request_id FROM owned
+      `, [subject, artifactId, action]);
+      return rows[0]?.request_id;
+    });
+  }
+
   async create(subjectInput, input) {
     const subject = subjectId(subjectInput);
     const request = requestInput(input);

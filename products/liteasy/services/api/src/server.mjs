@@ -596,6 +596,14 @@ export function createCloudRequestHandler(runtime, config) {
         return;
       }
 
+      if (request.method === "GET" && url.pathname === "/v1/admin/model/usage/by-capability") {
+        const identity = await runtime.identityVerifier.verifyAuthorizationHeader(request.headers.authorization, "liteasy-admin", config.identity?.adminClientId);
+        const principal = await runtime.platformAdminRepository.principal(identity);
+        if (!principal.roles.includes("platform_admin")) throw new PlatformAdminError("platform_admin_required", 403);
+        sendJson(response, 200, await runtime.cloudUsageStatistics.capabilityUsage(url.searchParams));
+        return;
+      }
+
       if (
         url.pathname === "/v1/agent-artifacts" ||
         url.pathname.startsWith("/v1/agent-artifacts/")

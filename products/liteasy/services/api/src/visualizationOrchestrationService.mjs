@@ -96,7 +96,12 @@ function sourceError(error) {
     : code === "evidence_invalid" ? 422
       : code === "stale_artifact" ? 409
         : 500;
-  return new VisualizationServiceError(code, status);
+  const failure = new VisualizationServiceError(code, status);
+  if (code === "source_access_revoked" && error?.sourceBranch) {
+    failure.sourceBranch = error.sourceBranch;
+    console.warn("visualization_source_denied", { phase: "admission", branch: error.sourceBranch });
+  }
+  return failure;
 }
 
 function gateReason(source, capability, compilerRegistry, requestedArtifactCount) {

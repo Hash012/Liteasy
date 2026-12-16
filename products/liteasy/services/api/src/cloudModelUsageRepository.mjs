@@ -74,13 +74,16 @@ export class PostgresCloudModelUsageRepository {
     };
   }
 
-  async reserve({ requestId, subject, source, minimumTokens = 16, chatModelId, visualizationInvocationId, upstreamTimeoutMs }) {
+  async reserve({ requestId, subject, source, minimumTokens = 16, chatModelId, visualizationInvocationId, capability, upstreamTimeoutMs }) {
     if (!Number.isSafeInteger(minimumTokens) || minimumTokens < 16 || minimumTokens > maxCloudRequestTokens) {
       throw new ModelProxyError("model_quota_insufficient", 429);
     }
     if (!this.meteringEnabled) throw new ModelProxyError("model_cloud_disabled", 503);
+    const supportedCapabilities = new Set(["paper_variables", "tree", "ppt", "thin_reading", "mindmap", "layered_graph", "comparison_table", "visualization", "assistant", "quick_ask", "other"]);
+    if (capability !== undefined && !supportedCapabilities.has(capability)) throw new ModelProxyError("model_request_invalid", 400);
     const sourceKey = this.sourceKeySecret && source
       ? createHmac("sha256", this.sourceKeySecret).update(source).digest("hex") : null;
+    const classifiedCapability = capability ?? (visualizationInvocationId ? "visualization" : "other");
     return withAccountWriteTransaction(this.pool, subject, async (client) => {
       const { rows: [status] } = await client.query(`
         SELECT status FROM account_status_projections WHERE subject_id = $1
@@ -125,10 +128,10 @@ export class PostgresCloudModelUsageRepository {
       await client.query("UPDATE cloud_model_platform_days SET reserved_tokens = reserved_tokens + $2 WHERE usage_day = $1", [day, reservedTokens]);
       await client.query("UPDATE cloud_model_user_days SET reserved_tokens = reserved_tokens + $3 WHERE subject_id = $1 AND usage_day = $2", [subject, day, reservedTokens]);
       await client.query(`
-        INSERT INTO cloud_model_requests(request_id, subject_id, source_key, usage_day, active_until, reserved_tokens, state, chat_model_id, visualization_invocation_id, source_kind)
-        VALUES ($1, $2, $3, $4, clock_timestamp() + ($5::integer * interval '1 millisecond'), $6, 'preflight', $7, $8, $9)
+        INSERT INTO cloud_model_requests(request_id, subject_id, source_key, usage_day, active_until, reserved_tokens, state, chat_model_id, visualization_invocation_id, source_kind, capability)
+        VALUES ($1, $2, $3, $4, clock_timestamp() + ($5::integer * interval '1 millisecond'), $6, 'preflight', $7, $8, $9, $10)
       `, [requestId, subject, sourceKey, day, Math.max(2 * this.timeoutMs, upstreamTimeoutMs ?? 0) + 10_000,
-        reservedTokens, chatModelId, visualizationInvocationId, visualizationInvocationId ? "visualization" : "chat"]);
+        reservedTokens, chatModelId, visualizationInvocationId, visualizationInvocationId ? "visualization" : "chat", classifiedCapability]);
       return { reservedTokens, resetsAt };
     });
   }
@@ -138,7 +141,9 @@ export class PostgresCloudModelUsageRepository {
       const { rows: [status] } = await client.query("SELECT status FROM account_status_projections WHERE subject_id = $1", [subject]);
       if (status && status.status !== "active") throw new ModelProxyError("model_account_ineligible", 403);
       const { rows: [request] } = await client.query(`
-        SELECT usage_day::text AS day, reserved_tokens FROM cloud_model_requests
+        SELECT usage_day::text AS day, reserved_tokens,
+          created_at < (SELECT available_from FROM cloud_model_capability_statistics WHERE singleton) AS before_capability_start
+        FROM cloud_model_requests
         WHERE request_id = $1 AND subject_id = $2 AND state = 'preflight'
           AND active_until > clock_timestamp() AND reserved_tokens >= $3
         FOR UPDATE
@@ -150,6 +155,12 @@ export class PostgresCloudModelUsageRepository {
         await client.query("UPDATE cloud_model_user_days SET reserved_tokens = reserved_tokens - $3 WHERE subject_id = $1 AND usage_day = $2", [subject, request.day, released]);
       }
       await client.query("UPDATE cloud_model_requests SET state = 'submitted', reserved_tokens = $2 WHERE request_id = $1", [requestId, bound]);
+      const { rows: [classification] } = await client.query("SELECT usage_day::text AS day, capability FROM cloud_model_requests WHERE request_id = $1", [requestId]);
+      if (!request.before_capability_start) await client.query(`
+        INSERT INTO cloud_model_capability_days(usage_day, capability, submitted_requests)
+        VALUES ($1, $2, 1) ON CONFLICT (usage_day, capability) DO UPDATE
+        SET submitted_requests = cloud_model_capability_days.submitted_requests + 1
+      `, [classification.day, classification.capability ?? "unknown_legacy"]);
     });
   }
 
@@ -158,12 +169,15 @@ export class PostgresCloudModelUsageRepository {
       const { rows: [request] } = await client.query(`
         SELECT *, usage_day::text AS day,
           created_at < (SELECT started_at FROM cloud_model_statistics) AS before_start,
+          created_at < (SELECT available_from FROM cloud_model_capability_statistics WHERE singleton) AS before_capability_start,
           active_until <= clock_timestamp() AS expired
         FROM cloud_model_requests WHERE request_id = $1 FOR UPDATE
       `, [requestId]);
       if (!request || (expiredOnly && !request.expired) || !["preflight", "submitted", "pending"].includes(request.state)) return;
       if (!usage && request.state !== "preflight") {
         await client.query("UPDATE cloud_model_requests SET state = 'pending' WHERE request_id = $1", [requestId]);
+        if (request.state !== "pending") await client.query(`UPDATE cloud_model_capability_days SET pending_requests = pending_requests + 1
+          WHERE usage_day = $1 AND capability = $2`, [request.day, request.capability ?? "unknown_legacy"]);
         return;
       }
       const input = request.before_start ? 0 : usage?.inputTokens ?? 0;
@@ -172,6 +186,14 @@ export class PostgresCloudModelUsageRepository {
       const unclassified = request.before_start ? 0 : usage?.unclassifiedTokens ?? 0;
       const converted = request.before_start ? 0 : usage?.convertedTokens ?? 0;
       const total = input + output + unclassified + converted;
+      if (request.state === "pending" && !request.before_capability_start) await client.query(`UPDATE cloud_model_capability_days SET pending_requests = pending_requests - 1
+        WHERE usage_day = $1 AND capability = $2`, [request.day, request.capability ?? "unknown_legacy"]);
+      if (usage && !request.before_capability_start) await client.query(`
+        UPDATE cloud_model_capability_days SET confirmed_requests = confirmed_requests + 1,
+          input_tokens = input_tokens + $3, output_tokens = output_tokens + $4, cached_tokens = cached_tokens + $5,
+          unclassified_tokens = unclassified_tokens + $6, converted_tokens = converted_tokens + $7
+        WHERE usage_day = $1 AND capability = $2
+      `, [request.day, request.capability ?? "unknown_legacy", input, output, cached, unclassified, converted]);
       const reservation = Number(request.reserved_tokens);
       if (request.source_kind === "visualization" && !request.before_start && (total || !usage)) {
         await client.query(`

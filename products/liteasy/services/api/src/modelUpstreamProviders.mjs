@@ -118,6 +118,7 @@ function openAiBody(input, model, stream) {
       ]),
     ] }] : input.prompt,
     model,
+    reasoning: { effort: input.reasoningEffort ?? "high" },
     ...(input.outputFormat ? {
       text: {
         format: {
@@ -199,13 +200,13 @@ function createOpenAiProvider(config, options) {
     }, signal, timeoutMs);
   }
   function meteredBody(input, stream) {
-    return { ...openAiBody(input, config.model, stream), max_output_tokens: input.outputLimit, store: false, truncation: "disabled" };
+    return { ...openAiBody({ ...input, reasoningEffort: config.reasoningEffort }, config.model, stream), max_output_tokens: input.outputLimit, store: false, truncation: "disabled" };
   }
   return Object.freeze({
     supportsImages: true,
     async countInput(input) {
-      const { input: content, model, text } = openAiBody(input, config.model, false);
-      const response = await request("responses/input_tokens", { input: content, model, text, truncation: "disabled" }, input.signal);
+      const { input: content, model, text, reasoning } = openAiBody({ ...input, reasoningEffort: config.reasoningEffort }, config.model, false);
+      const response = await request("responses/input_tokens", { input: content, model, text, reasoning, truncation: "disabled" }, input.signal);
       const payload = await jsonPayload(response);
       if (!Number.isSafeInteger(payload?.input_tokens) || payload.input_tokens < 1) {
         throw new ModelUpstreamError("model_provider_response_invalid", 502);
@@ -234,7 +235,9 @@ export function createModelUpstreamProviders(config = {}, options = {}) {
   const timeoutMs = config.timeoutMs ?? 60_000;
   const providers = {};
   if (config.providers?.openai) {
-    providers.openai = createOpenAiProvider(config.providers.openai, { ...options, timeoutMs });
+    const connection = config.providers.openai;
+    providers.openai = createOpenAiProvider({ ...connection,
+      reasoningEffort: connection.reasoningEffort ?? config.reasoningEffort ?? "high" }, { ...options, timeoutMs });
   }
   return Object.freeze(providers);
 }

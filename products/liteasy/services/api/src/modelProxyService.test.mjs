@@ -38,6 +38,14 @@ test("reserves before counting, bounds output with remaining tokens, and settles
   assert.equal(JSON.stringify(events).includes("private prompt body"), false);
 });
 
+test("passes a validated capability through to the metering ledger", async () => {
+  const calls = [];
+  const { instance } = service({ repository: { async reserve(input) { calls.push(input); return { reservedTokens: 300 }; } } });
+  await instance.generate(body({ capability: "ppt" }), context);
+  assert.equal(calls[0].capability, "ppt");
+  await assert.rejects(instance.generate(body({ capability: "prompt injection" }), context), { code: "model_request_invalid" });
+});
+
 test("rejects client routing, credentials, oversized prompts and loose schemas before an upstream request", async () => {
   const { events, instance } = service();
   for (const override of [{ model: "arbitrary" }, { provider: "other" }, { apiKey: "secret" }, { url: "https://example.test/" }, { max_output_tokens: 1 }]) {

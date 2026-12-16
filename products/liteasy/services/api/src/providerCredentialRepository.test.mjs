@@ -30,3 +30,11 @@ test("connection approval requires a named HTTPS origin without embedded credent
     assert.throws(() => providerEndpoint(endpoint), /provider_endpoint_invalid/);
   }
 });
+
+test("migrates every existing chat model to high reasoning by default", async () => {
+  const { readMigrations } = await import("./migrations.mjs");
+  const migration = readMigrations().find(({ name }) => name === "041_chat_model_reasoning_effort.sql");
+  assert.ok(migration);
+  assert.match(migration.sql, /ADD COLUMN reasoning_effort text NOT NULL DEFAULT 'high'/);
+  assert.match(migration.sql, /CHECK \(reasoning_effort IN \('low', 'medium', 'high'\)\)/);
+});

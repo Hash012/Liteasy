@@ -136,7 +136,14 @@ test("production migration set includes visualization and literature projections
     "037_marketing_contact_applications.sql",
     "038_default_inbox_notice.sql",
     "039_visualization_request_evidence.sql",
-    "040_unified_model_usage.sql"
+    "040_unified_model_usage.sql",
+    "041_chat_model_reasoning_effort.sql",
+    "042_ai_task_diagnostics.sql",
+    "043_visualization_feedback.sql",
+    "044_ai_task_stages.sql",
+    "045_paper_variables.sql",
+    "046_model_usage_capabilities.sql",
+    "047_identity_account_directory.sql"
   ]);
   const normalization = migrations.find(({ name }) => name === "026_normalize_library_literature_references.sql")?.sql;
   assert.ok(normalization);

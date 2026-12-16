@@ -36,6 +36,26 @@ function roleRow(overrides = {}) {
   };
 }
 
+test("account directory uses the complete index and orders registration before offset pagination", async () => {
+  const calls = [];
+  const pool = { async query(sql, values) {
+    calls.push({ sql, values });
+    if (sql.includes("FROM identity_directory_accounts")) return { rows: [
+      { subjectId: "new-user", email: "new@example.test", emailVerified: true, nickname: "New", enabled: true,
+        createdAt: new Date("2026-12-15T00:00:00Z") }
+    ] };
+    if (sql.includes("FROM unnest")) return { rows: [] };
+    if (sql.includes("FROM platform_role_grants")) return { rows: [] };
+    return { rows: [] };
+  } };
+  const repository = new PostgresPlatformAdminRepository(pool, { environment: "production", identityDirectory: {} });
+  const result = await repository.listDirectoryAccounts({ roles: ["platform_admin"] }, new URLSearchParams("offset=25"));
+  assert.equal(result.accounts[0].createdAt, "2026-12-15T00:00:00.000Z");
+  const query = calls.find((call) => call.sql.includes("FROM identity_directory_accounts"));
+  assert.match(query.sql, /ORDER BY created_at DESC NULLS LAST, subject_id ASC OFFSET \$2 LIMIT \$3/);
+  assert.deepEqual(query.values, ["", 25, 26, "", ""]);
+});
+
 test("bootstraps exactly one pending administrator and appends a service audit event", async () => {
   const harness = transactionHarness(async (sql) => {
     if (sql.includes("SELECT 1 FROM platform_role_grants")) return { rows: [] };

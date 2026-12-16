@@ -69,7 +69,7 @@ export async function startCloudRuntime(config, dependencies = {}) {
     const upstream = createModelUpstreamProviders({ ...config.models, providers: { openai: connection } }, {
       fetchImpl: dependencies.modelFetch ?? createPinnedModelFetch(new URL(connection.baseUrl).origin)
     }).openai;
-    return { ...upstream, chatModelId: connection.chatModelId };
+    return { ...upstream, chatModelId: connection.chatModelId, reasoningEffort: connection.reasoningEffort };
   }
   const objectStore = dependencies.objectStore ?? new S3ObjectStore(config.s3);
   const marketingWaitlist = config.marketingWaitlist ? new MarketingWaitlistService(

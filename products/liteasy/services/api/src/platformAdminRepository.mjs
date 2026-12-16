@@ -410,16 +410,18 @@ export class PostgresPlatformAdminRepository {
       subjectGrants.push(mapRoleGrant(row));
       grantsById.set(row.subject_id, subjectGrants);
     }
-    return accounts.map(({ subjectId, email, emailVerified, nickname, enabled }) => {
+    return accounts.map(({ subjectId, email, emailVerified, nickname, enabled, createdAt }) => {
       const projection = stateById.get(subjectId);
       const deletionState = projection?.deletion_state ?? null;
       const status = deletionState === "completed" || projection?.status === "deleted" ? "deleted"
         : deletionState ? "deletion_pending"
         : !enabled || projection?.status === "disabled" ? "disabled" : "active";
-      const record = { subjectId, email, emailVerified, nickname, status };
+      const record = { subjectId, email, emailVerified, nickname, status,
+        ...(!recipients && createdAt ? { createdAt } : {}) };
       if (recipients) return record;
       return {
         ...record,
+        ...(status === "deleted" ? { email: null, nickname: null, createdAt: undefined } : {}),
         grants: grantsById.get(subjectId) ?? [],
         ...(history ? {
           statusReason: projection?.reason ?? null,
@@ -498,6 +500,28 @@ export class PostgresPlatformAdminRepository {
     }
     const historyOnly = status === "deleted" || (status === "deletion_pending" && !q);
     if (historyOnly && q) return { accounts: [], next: null };
+    if (!recipients && !historyOnly) {
+      const { rows: candidates } = await this.pool.query(`
+          SELECT subject_id AS "subjectId", email, email_verified AS "emailVerified", nickname, enabled,
+            created_at AS "createdAt"
+          FROM identity_directory_accounts
+          WHERE NOT EXISTS (SELECT 1 FROM account_deletion_jobs d WHERE d.subject_id = identity_directory_accounts.subject_id AND d.state = 'completed')
+            AND ($1 = '' OR strpos(lower(COALESCE(email, '')), lower($1)) > 0 OR strpos(lower(subject_id), lower($1)) > 0)
+            AND ($4 = '' OR EXISTS (SELECT 1 FROM platform_role_grants g WHERE g.subject_id = identity_directory_accounts.subject_id
+              AND g.role = $4 AND g.state <> 'revoked'))
+            AND ($5 = '' OR CASE
+              WHEN EXISTS (SELECT 1 FROM account_deletion_jobs d WHERE d.subject_id = identity_directory_accounts.subject_id AND d.state <> 'completed') THEN 'deletion_pending'
+              WHEN EXISTS (SELECT 1 FROM account_status_projections s WHERE s.subject_id = identity_directory_accounts.subject_id AND s.status = 'disabled') THEN 'disabled'
+              WHEN EXISTS (SELECT 1 FROM account_deletion_jobs d WHERE d.subject_id = identity_directory_accounts.subject_id AND d.state = 'completed')
+                OR EXISTS (SELECT 1 FROM account_status_projections s WHERE s.subject_id = identity_directory_accounts.subject_id AND s.status = 'deleted') THEN 'deleted'
+              WHEN NOT enabled THEN 'disabled'
+              ELSE 'active' END = $5)
+          ORDER BY created_at DESC NULLS LAST, subject_id ASC OFFSET $2 LIMIT $3
+        `, [q, offset, pageSize + 1, roleFilter, status]);
+      const records = await this.#directoryDetails(candidates.slice(0, pageSize).map((item) => ({ ...item,
+        createdAt: item.createdAt?.toISOString?.() ?? item.createdAt })), {});
+      return { accounts: records, next: candidates.length > pageSize ? offset + pageSize : null };
+    }
     const batchSize = 50;
     const accounts = [];
     let first = offset;

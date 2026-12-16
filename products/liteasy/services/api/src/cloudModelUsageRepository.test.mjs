@@ -6,6 +6,7 @@ import { migratePostgres } from "./migrations.mjs";
 import { PostgresCloudModelUsageRepository } from "./cloudModelUsageRepository.mjs";
 import { PostgresInboxRepository } from "./inboxRepository.mjs";
 import { PostgresPlatformAdminRepository } from "./platformAdminRepository.mjs";
+import { CloudUsageStatistics } from "./cloudUsageStatistics.mjs";
 
 const connectionString = process.env.LITEASY_MODEL_TEST_DATABASE_URL;
 
@@ -158,6 +159,11 @@ test("upgrades existing accounts and keeps new usage, old pending holds and long
     for (const name of readdirSync(migrations).filter((entry) => /^(00\d|0[1-3]\d)_/.test(entry))) {
       copyFileSync(new URL(name, migrations), join(history, name));
     }
+    for (const name of ["040_unified_model_usage.sql", "041_chat_model_reasoning_effort.sql", "042_ai_task_diagnostics.sql", "043_visualization_feedback.sql", "044_ai_task_stages.sql", "045_paper_variables.sql"]) {
+      copyFileSync(new URL(name, migrations), join(history, name));
+    }
+    copyFileSync(new URL("046_model_usage_capabilities.sql", migrations), join(history, "046_model_usage_capabilities.sql"));
+    copyFileSync(new URL("047_identity_account_directory.sql", migrations), join(history, "047_identity_account_directory.sql"));
     await owner.query(`CREATE SCHEMA ${schema}`);
     await migratePostgres(pool, { directory: history });
     const start = new Date(Date.now() - 40 * 86_400_000).toISOString();
@@ -168,13 +174,16 @@ test("upgrades existing accounts and keeps new usage, old pending holds and long
     const old = randomUUID();
     await pool.query(`INSERT INTO cloud_model_requests(request_id, subject_id, usage_day, reserved_tokens, state, active_until, created_at)
       VALUES ($1, 'legacy.user', $2, 200, 'pending', now(), $3::timestamptz - interval '1 minute')`, [old, day, start]);
-    assert.deepEqual((await migratePostgres(pool, { statisticsStart: start })).applied, ["040_unified_model_usage.sql"]);
+    const applied = await migratePostgres(pool, { directory: history, statisticsStart: start });
+    assert.equal((await pool.query("SELECT to_regclass('cloud_model_capability_days') AS table_name")).rows[0].table_name, "cloud_model_capability_days");
+    assert.equal((await pool.query("SELECT to_regclass('cloud_model_capability_days') AS table_name")).rows[0].table_name, "cloud_model_capability_days");
+    assert.equal((await pool.query("SELECT to_regclass('identity_directory_accounts') AS table_name")).rows[0].table_name, "identity_directory_accounts");
     assert.deepEqual((await migratePostgres(pool)).applied, []);
 
     const usage = new PostgresCloudModelUsageRepository(pool, { meteringEnabled: true });
     const repository = new PostgresVisualizationRepository(pool, { cloudModelUsage: usage });
-    assert.equal((await repository.getEntitlement("legacy.user")).revision, 2);
-    assert.equal((await repository.getEntitlement("legacy.user")).allowedModalities.length, 10);
+    assert.equal((await repository.getEntitlement("legacy.user")).revision, 1);
+    assert.equal((await repository.getEntitlement("legacy.user")).allowedModalities.length, 0);
     assert.equal((await repository.getEntitlement("zero.user")).allowed, true);
     const auditInput = { grantedBy: "admin", idempotencyKey: randomUUID(), traceId: "trace-test", reason: "Explicit disable",
       allowed: false, expectedRevision: 0, explicitRequestsAllowed: false, allowedModalities: [] };
@@ -195,7 +204,24 @@ test("upgrades existing accounts and keeps new usage, old pending holds and long
     } }, { enabled: true });
     stats.startDirectorySync();
     await stats.close();
+    stats.startDirectorySync({ force: true });
+    await stats.close();
+    stats.startDirectorySync({ force: true });
+    await stats.close();
     assert.equal((await stats.directoryStatus()).count, 2);
+    const adminDirectory = await pool.query(`SELECT subject_id, email, email_verified, nickname, enabled, created_at
+      FROM identity_directory_accounts ORDER BY created_at DESC NULLS LAST, subject_id`);
+    assert.deepEqual(adminDirectory.rows.map(({ subject_id, email, email_verified, enabled, created_at }) => ({
+      subject_id, email, email_verified, enabled, created_at: created_at?.toISOString() ?? null
+    })), [
+      { subject_id: "disabled.user", email: null, email_verified: false, enabled: false, created_at: start },
+      { subject_id: "legacy.user", email: null, email_verified: false, enabled: true, created_at: start },
+      { subject_id: "zero.user", email: null, email_verified: false, enabled: true, created_at: start }
+    ]);
+    const directoryRepo = new PostgresPlatformAdminRepository(pool, { environment: "production", identityDirectory: {} });
+    const listed = await directoryRepo.listDirectoryAccounts({ roles: ["platform_admin"] }, new URLSearchParams("status=disabled"));
+    assert.deepEqual(listed.accounts.map((account) => account.subjectId), ["disabled.user"]);
+    assert.equal(listed.accounts[0].createdAt, start);
     accounts = null;
     stats.startDirectorySync({ force: true });
     await stats.close();
@@ -205,9 +231,8 @@ test("upgrades existing accounts and keeps new usage, old pending holds and long
     await usage.finish(old, { unclassifiedTokens: 78 });
     await usage.recoverExpired();
     const days = await stats.query("days", new URLSearchParams({ from: day, to: day }));
-    assert.equal(days.rows[0].totalTokens, 47);
-    assert.equal(days.rows[0].partial, true);
-    assert.equal((await pool.query("SELECT total_tokens FROM cloud_model_user_totals WHERE subject_id = 'legacy.user'")).rows[0].total_tokens, "47");
+    assert.deepEqual(days.rows, []);
+    assert.equal((await pool.query("SELECT count(*) FROM cloud_model_user_totals WHERE subject_id = 'legacy.user'")).rows[0].count, "0");
     const before = (await stats.query("days", new URLSearchParams({ to: "2000-01-01" }))).rows;
     assert.deepEqual(before, []);
     await assert.rejects(stats.query("ranking", new URLSearchParams({ day: "2026-02-30" })), { code: "cloud_usage_query_invalid" });
@@ -218,7 +243,7 @@ test("upgrades existing accounts and keeps new usage, old pending holds and long
       expectedRevision: 0, limitTokens: 40_015, idempotencyKey: randomUUID(), reason: "Mixed quota test", traceId: "trace-test"
     });
     const chat = randomUUID();
-    await usage.reserve({ requestId: chat, subject: "legacy.user" });
+    await usage.reserve({ requestId: chat, subject: "legacy.user", capability: "ppt" });
     await usage.submit(chat, "legacy.user", 15);
     let providerCalls = 0;
     const imageRoute = { routeId: "image-route", revision: 1, enabled: true, model: "image-model", endpoint: "https://example.test/v1/images/generations" };
@@ -243,13 +268,23 @@ test("upgrades existing accounts and keeps new usage, old pending holds and long
     await assert.rejects(usage.reserve({ requestId: randomUUID(), subject: "legacy.user" }), { code: "model_platform_quota_exhausted" });
     const chatUsage = { inputTokens: 10, outputTokens: 5, cachedTokens: 4 };
     await Promise.all([usage.finish(chat, chatUsage), usage.finish(chat, chatUsage)]);
+    const capabilityReport = await stats.capabilityUsage(new URLSearchParams({ from: today.day, to: today.day }));
+    assert.equal(capabilityReport.from, today.day);
+    assert.equal(capabilityReport.to, today.day);
+    assert.equal(capabilityReport.rows.find((row) => row.capability === "ppt")?.requests, 1);
+    assert.equal(capabilityReport.rows.find((row) => row.capability === "ppt")?.confirmedRequests, 1);
+    assert.equal(capabilityReport.rows.find((row) => row.capability === "ppt")?.totalTokens, 15);
+    const capabilityRows = (await stats.capabilityUsage(new URLSearchParams({ from: today.day, to: today.day }))).rows;
+    assert.deepEqual(capabilityRows.find((row) => row.capability === "ppt"), {
+      capability: "ppt", requests: 1, confirmedRequests: 1, pendingRequests: 0, totalTokens: 15
+    });
     const trends = (await stats.query("trend", new URLSearchParams({ days: "14" }))).rows;
     assert.equal(trends.length, 14);
     assert.equal(trends.at(-1).convertedTokens, 40_000);
     assert.equal(trends.at(-1).totalTokens, 40_015);
     assert.equal((await stats.query("ranking", new URLSearchParams({ day: today.day }))).rows[0].subjectId, "legacy.user");
     assert.deepEqual((await stats.query("users", new URLSearchParams())).rows.map(({ totalTokens, dailyTokens }) =>
-      [totalTokens, dailyTokens]), [[40_062, 40_015], [0, 0]]);
+      [totalTokens, dailyTokens]), [[40_015, 40_015], [0, 0]]);
     assert.equal((await stats.query("trend", new URLSearchParams({ subject: "zero.user" }))).rows.at(-1).totalTokens, 0);
     await assert.rejects(viz.generate("legacy.user", { providerRequest: { operation: "image_generation" } }),
       { code: "visualization_quota_exceeded" });

@@ -5,6 +5,7 @@ import { isIP } from "node:net";
 
 export const retrievalCredentialRef = "retrieval:semantic-scholar";
 const upstreamModelPattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
+const reasoningEfforts = new Set(["low", "medium", "high"]);
 
 function invalid(code, status = 400) {
   return new PlatformAdminError(code, status);
@@ -38,7 +39,8 @@ function connectionView(row) {
 function modelView(row) {
   return {
     id: row.model_id, reference: row.reference, origin: row.origin, model: row.model,
-    enabled: row.enabled, revision: Number(row.revision), tested: row.tested === true
+    enabled: row.enabled, reasoningEffort: row.reasoning_effort ?? "high",
+    revision: Number(row.revision), tested: row.tested === true
   };
 }
 
@@ -81,7 +83,8 @@ export class PostgresProviderCredentialRepository {
   async resolveChat() {
     const { rows: [row] } = await this.pool.query(modelSelect + " WHERE m.enabled");
     if (!row?.ciphertext) return null;
-    return { baseUrl: row.base_url, model: row.model, apiKey: this.#decrypt(row, row.reference), chatModelId: row.model_id };
+    return { baseUrl: row.base_url, model: row.model, apiKey: this.#decrypt(row, row.reference),
+      chatModelId: row.model_id, reasoningEffort: row.reasoning_effort ?? "high" };
   }
 
   async hasActiveChat() {
@@ -204,12 +207,14 @@ export class PostgresProviderCredentialRepository {
     }
     if (action === "chat_create") {
       if (typeof input.model !== "string" || !upstreamModelPattern.test(input.model)) throw invalid("provider_model_invalid");
+      const reasoningEffort = input.reasoningEffort ?? "high";
+      if (!reasoningEfforts.has(reasoningEffort)) throw invalid("provider_reasoning_effort_invalid");
       if (typeof input.reference !== "string" || typeof input.origin !== "string") throw invalid("provider_connection_invalid");
       const { rows: [connection] } = await client.query(connectionSelect + " WHERE p.reference = $1 AND p.origin = $2", [input.reference, input.origin]);
       if (!connection?.configured) throw invalid("provider_credential_not_found", 409);
       const id = randomUUID();
-      await client.query("INSERT INTO provider_chat_models(model_id, reference, origin, model) VALUES ($1, $2, $3, $4)", [id, input.reference, input.origin, input.model]);
-      return { resourceId: id, result: { saved: true }, audit: { reference: input.reference, model: input.model } };
+      await client.query("INSERT INTO provider_chat_models(model_id, reference, origin, model, reasoning_effort) VALUES ($1, $2, $3, $4, $5)", [id, input.reference, input.origin, input.model, reasoningEffort]);
+      return { resourceId: id, result: { saved: true }, audit: { reference: input.reference, model: input.model, reasoningEffort } };
     }
     return this.#manageChat(client, action, input, transport.probeChat);
   }
@@ -234,14 +239,20 @@ export class PostgresProviderCredentialRepository {
     return { resourceId: reference, result: { saved: true }, audit: { configured: apiKey !== null } };
   }
 
-  async #manageChat(client, action, { id, expectedRevision }, probeChat) {
-    if (typeof id !== "string" || !["chat_test", "chat_enable", "chat_disable", "chat_delete"].includes(action)) {
+  async #manageChat(client, action, { id, expectedRevision, reasoningEffort }, probeChat) {
+    if (typeof id !== "string" || !["chat_test", "chat_enable", "chat_disable", "chat_delete", "chat_reasoning_set"].includes(action)) {
       throw invalid("provider_model_invalid");
     }
     // Serialize activation of the single platform default before taking row locks.
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["provider-chat-model"]);
     const { rows: [row] } = await client.query(modelSelect + " WHERE m.model_id = $1 FOR UPDATE OF m, c", [id]);
     if (!row || Number(row.revision) !== expectedRevision) throw invalid("provider_revision_conflict", 409);
+    if (action === "chat_reasoning_set") {
+      if (!reasoningEfforts.has(reasoningEffort)) throw invalid("provider_reasoning_effort_invalid");
+      if (row.reasoning_effort === reasoningEffort) return { resourceId: id, result: { saved: true }, audit: { reasoningEffort } };
+      await client.query("UPDATE provider_chat_models SET reasoning_effort=$2, revision=revision+1 WHERE model_id=$1", [id, reasoningEffort]);
+      return { resourceId: id, result: { saved: true }, audit: { model: row.model, reasoningEffort } };
+    }
     if (action === "chat_delete") {
       const { rows: [active] } = await client.query(`
         SELECT 1 FROM cloud_model_requests

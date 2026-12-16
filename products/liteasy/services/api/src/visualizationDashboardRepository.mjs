@@ -185,6 +185,38 @@ export async function visualizationDashboardDetails(pool, query) {
   };
 }
 
+export async function visualizationFeedbackDetails(pool, query) {
+  const { from, to, action, modality, cursor } = query;
+  const { rows } = await pool.query(`
+    SELECT feedback.request_id AS "requestId", feedback.artifact_id AS "artifactId", feedback.artifact_version AS "artifactVersion",
+      feedback.modality, feedback.action, feedback.created_at, feedback.created_at::text AS cursor_at,
+      request.trace_id AS "traceId", invocation.route_id AS "routeId", invocation.route_revision AS "routeRevision",
+      CASE WHEN config.revision = invocation.route_revision THEN config.model END AS model
+    FROM visualization_feedback feedback
+      LEFT JOIN visualization_generation_requests request ON request.subject_id = feedback.subject_id AND request.request_id = feedback.request_id
+    LEFT JOIN LATERAL (
+      SELECT invocation.route_id, invocation.route_revision FROM visualization_provider_invocations invocation
+      JOIN visualization_quota_reservations reservation ON reservation.reservation_id = invocation.reservation_id
+        AND reservation.subject_id = invocation.subject_id
+      WHERE invocation.subject_id = feedback.subject_id AND invocation.generation_request_id = feedback.request_id
+        AND invocation.state = 'succeeded' AND invocation.operation <> 'validation'
+      ORDER BY invocation.started_at DESC, invocation.invocation_id DESC LIMIT 1
+    ) invocation ON true
+    LEFT JOIN visualization_provider_configs config ON config.route_id = invocation.route_id
+    WHERE feedback.created_at >= $1 AND feedback.created_at < $2
+      AND ($3::text IS NULL OR feedback.action = $3) AND ($4::text IS NULL OR feedback.modality = $4)
+      AND ($5::timestamptz IS NULL OR (feedback.created_at, feedback.request_id, feedback.artifact_id, feedback.artifact_version, feedback.action) < ($5, $6::text, $7::text, $8::text, $9::text))
+    ORDER BY feedback.created_at DESC, feedback.request_id DESC, feedback.artifact_id DESC, feedback.artifact_version DESC, feedback.action DESC LIMIT 26
+  `, [from, to, action, modality, cursor?.at ?? null, cursor?.requestId ?? null, cursor?.artifactId ?? null, cursor?.artifactVersion ?? null, cursor?.action ?? null]);
+  const { rows: summary } = await pool.query(`SELECT action, modality, count(*)::int AS total FROM visualization_feedback
+    WHERE created_at >= $1 AND created_at < $2 AND ($3::text IS NULL OR action = $3) AND ($4::text IS NULL OR modality = $4)
+    GROUP BY action, modality ORDER BY action, modality`, [from, to, action, modality]);
+  const page = rows.slice(0, 25);
+  const last = page.at(-1);
+  return { summary, items: page.map(({ cursor_at, created_at, ...row }) => ({ ...row, createdAt: created_at.toISOString() })),
+    next: rows.length > 25 ? Buffer.from(JSON.stringify({ at: last.cursor_at, requestId: last.requestId, artifactId: last.artifactId, artifactVersion: last.artifactVersion, action: last.action })).toString("base64url") : null };
+}
+
 export async function visualizationDashboardSamples(pool, sample) {
   if (!sample) return { configured: false, requests: [] };
   const { rows } = await pool.query(`

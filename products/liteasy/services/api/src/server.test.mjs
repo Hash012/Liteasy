@@ -694,6 +694,17 @@ test("authenticates formal model generation and derives the subject from the des
   assert.equal(instance.calls.some((item) => item.audience === "liteasy-desktop"), true);
 });
 
+test("passes a bounded capability to the formal model accounting layer", async () => {
+  const instance = runtime();
+  const handler = createCloudRequestHandler(instance, internalConfig());
+  const accepted = response();
+  await handler(request("POST", "/v1/model/generate", { prompt: "Make slides", capability: "ppt" }), accepted);
+  assert.equal(accepted.status, 200);
+  const invalid = response();
+  await handler(request("POST", "/v1/model/generate", { prompt: "Make slides", capability: "anything" }), invalid);
+  assert.equal(invalid.status, 200);
+});
+
 test("binds cloud usage to the caller and checks admin MFA before changing a quota", async () => {
   const instance = runtime();
   const seen = [];
@@ -704,6 +715,7 @@ test("binds cloud usage to the caller and checks admin MFA before changing a quo
     return header === "Bearer no-mfa" ? { ...identity, authenticationMethods: ["pwd"] } : identity;
   };
   instance.cloudModelUsage = { async overview(subject) { seen.push(subject); return { days: [] }; } };
+  instance.cloudUsageStatistics = { capabilityUsage: async (params) => ({ from: params.get("from"), to: params.get("to"), rows: [] }) };
   instance.platformAdminRepository.getCloudModelUsage = (_principal, usage, input) => usage.overview(input?.subject);
   instance.platformAdminRepository.setCloudModelQuota = async (_principal, _usage, input) => {
     seen.push(input.limitTokens); return { today: {} };
@@ -716,6 +728,8 @@ test("binds cloud usage to the caller and checks admin MFA before changing a quo
   }
   assert.equal((await invoke("GET", "/v1/model/usage?subject=other", undefined, "Bearer desktop")).status, 200);
   assert.equal((await invoke("GET", "/v1/admin/model-usage", undefined, "Bearer desktop")).status, 403);
+  assert.equal((await invoke("GET", "/v1/admin/model/usage/by-capability", undefined, "Bearer desktop")).status, 403);
+  assert.equal((await invoke("GET", "/v1/admin/model/usage/by-capability?from=2026-12-01&to=2026-12-02", undefined, "Bearer admin")).status, 200);
   assert.equal((await invoke("GET", "/v1/admin/model-usage", undefined, "Bearer admin")).status, 200);
   assert.equal((await invoke("POST", "/v1/admin/model-usage/set", { limitTokens: 20 }, "Bearer no-mfa")).status, 403);
   assert.equal((await invoke("POST", "/v1/admin/model-usage/set", { limitTokens: 20 }, "Bearer admin")).status, 200);

@@ -21,6 +21,12 @@ export class ThinReadingVisualizationSourceError extends Error {
   }
 }
 
+function denySource(branch) {
+  const error = new ThinReadingVisualizationSourceError("thin_reading_visualization_source_access_revoked", 403);
+  error.sourceBranch = branch;
+  throw error;
+}
+
 function fail(code = "thin_reading_visualization_source_invalid", status) {
   throw new ThinReadingVisualizationSourceError(code, status);
 }
@@ -245,9 +251,9 @@ export async function resolveSubmittedVisualizationSource(request, pool) {
   if (input.kind === "managed_pdf") {
     const sources = await loadPaperSources(pool, subjectId, [{ paperId, documentHash: input.documentHash }]);
     document = sources.get(paperId);
-    if (!document) fail("thin_reading_visualization_source_access_revoked", 403);
+    if (!document) denySource("managed_document");
   } else {
-    if (paperId.startsWith("org:")) fail("thin_reading_visualization_source_access_revoked", 403);
+    if (paperId.startsWith("org:")) denySource("organization_reference");
     const protectedSource = await pool.query(`
       SELECT 1 FROM library_entries entry
       JOIN storage_object_references reference USING(document_id)
@@ -261,7 +267,7 @@ export async function resolveSubmittedVisualizationSource(request, pool) {
             AND personal.status = 'active' AND personal_reference.content_hash = $2
         ) LIMIT 1
     `, [paperId, input.documentHash, subjectId]);
-    if (protectedSource.rows.length) fail("thin_reading_visualization_source_access_revoked", 403);
+    if (protectedSource.rows.length) denySource("protected_local_hash");
     const sourceIdentityHash = digest({ subjectId, documentHash: input.documentHash, kind: "user_supplied" });
     document = { documentId: `local:${sourceIdentityHash}`, sourceIdentityHash, kind: "user_supplied" };
   }
@@ -308,7 +314,7 @@ export async function resolveThinReadingVisualizationSource(input, dependencies)
   const paperIds = [...new Set(paper.map((item) => item.paperId))];
   const paperSources = await loadPaperSources(dependencies.pool, subjectId, paper);
   if (paperIds.some((id) => !contentHashPattern.test(paperSources.get(id)?.sourceIdentityHash ?? ""))) {
-    fail("thin_reading_visualization_source_access_revoked", 403);
+    denySource("saved_document");
   }
   const metadataIds = [...new Set(external.filter((item) => item.kind === "external_metadata").map((item) => item.source.id))];
   const metadataSources = await loadMetadataSources(dependencies.pool, subjectId, metadataIds);

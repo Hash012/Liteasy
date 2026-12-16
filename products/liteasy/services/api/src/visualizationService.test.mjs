@@ -2,6 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { VisualizationService } from "./visualizationService.mjs";
 
+test("feedback detail access is platform-admin only and bounds action and pagination filters", async () => {
+  const calls = [];
+  const service = new VisualizationService({ authorizeDocument: async () => ({}), gateway: {}, validateArtifact: async () => ({}), repository: { async feedbackDetails(input, actor) { calls.push([input, actor]); return { items: [] }; } } });
+  const principal = { subjectId: "admin", roles: ["platform_admin"] };
+  await service.feedbackDetails(principal, { from: "2026-01-01", to: "2026-01-01", action: "helpful", modality: "semantic_graph", traceId: "trace-1" });
+  assert.equal(calls[0][0].action, "helpful");
+  assert.equal(calls[0][0].modality, "semantic_graph");
+  assert.equal(calls[0][1], "admin");
+  await assert.rejects(service.feedbackDetails({ subjectId: "reader", roles: [] }, { from: "2026-01-01", to: "2026-01-01" }), /platform_admin_required/);
+  await assert.rejects(service.feedbackDetails(principal, { from: "2026-01-01", to: "2026-01-01", action: "bad" }), /visualization_feedback_filter_invalid/);
+});
+
 const sourceIdentityHash = "c".repeat(64);
 
 function serviceHarness(overrides = {}) {

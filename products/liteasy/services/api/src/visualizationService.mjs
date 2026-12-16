@@ -796,6 +796,25 @@ export class VisualizationService {
     return this.repository.dashboardDetails(dashboardInput(input, true));
   }
 
+  async feedbackDetails(principal, input) {
+    requirePlatformAdmin(principal);
+    const range = dashboardInput(input);
+    const action = input.action || null;
+    const modality = input.modality || null;
+    if (action && !["helpful", "incorrect_content", "incorrect_relationship", "display_issue", "not_grounded"].includes(action)) throw new VisualizationServiceError("visualization_feedback_filter_invalid");
+    if (modality && !/^[A-Za-z0-9._:-]{1,80}$/.test(modality)) throw new VisualizationServiceError("visualization_feedback_filter_invalid");
+    let cursor = null;
+    if (input.cursor !== undefined) {
+      try {
+        if (!/^[A-Za-z0-9_-]{1,1000}$/.test(input.cursor)) throw new Error();
+        cursor = JSON.parse(Buffer.from(input.cursor, "base64url").toString());
+        if (!Number.isFinite(Date.parse(cursor.at)) || typeof cursor.requestId !== "string" || typeof cursor.artifactId !== "string" || typeof cursor.artifactVersion !== "string" ||
+          !["helpful", "incorrect_content", "incorrect_relationship", "display_issue", "not_grounded"].includes(cursor.action)) throw new Error();
+      } catch { throw new VisualizationServiceError("visualization_dashboard_cursor_invalid"); }
+    }
+    return this.repository.feedbackDetails({ ...range, action, modality, cursor, auditTraceId: input.traceId }, principal.subjectId);
+  }
+
   async listUsage(principal, input = {}) {
     requirePlatformAdmin(principal);
     try { return await this.repository.listUsage(input); } catch (error) { throw publicError(error); }

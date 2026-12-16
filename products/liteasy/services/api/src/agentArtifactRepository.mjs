@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { LibraryRepositoryError } from "./libraryRepository.mjs";
 import { withAccountWriteTransaction } from "./accountDeletionFence.mjs";
 
-const artifactTypes = new Set(["comparison_table", "layered_graph", "mindmap", "ppt", "thin_reading", "tree"]);
+const artifactTypes = new Set(["paper_variables", "comparison_table", "layered_graph", "mindmap", "ppt", "thin_reading", "tree"]);
 
 function text(value, maximum, code) {
   if (typeof value !== "string") throw new LibraryRepositoryError(code);

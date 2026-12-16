@@ -6,6 +6,7 @@ const adminReadQueryKeys = new Map([
   ["/v1/admin/visualization/dashboard/samples", new Set()],
   ["/v1/admin/visualization/dashboard", new Set(["from", "to"])],
   ["/v1/admin/visualization/dashboard/details", new Set(["from", "to", "kind", "state", "subjectId", "routeId", "operation", "traceId", "cursor"])],
+  ["/v1/admin/visualization/dashboard/feedback", new Set(["from", "to", "action", "modality", "cursor", "traceId"])],
   ["/v1/admin/visualization/providers", new Set()],
   ["/v1/admin/visualization/usage", new Set(["limit", "subjectId"])],
   ["/v1/admin/visualization/audit", new Set(["action", "from", "limit", "subjectId", "to"])]
@@ -104,6 +105,19 @@ export async function handleVisualizationRequest({
   traceId,
   url
 }) {
+  if (request.method === "POST" && url.pathname === "/v1/account/visualization/feedback") {
+    const identity = await desktopIdentity(runtime, request);
+    const input = exactObject(await readJsonBody(request, 1024), new Set(["artifactId", "action"]), "visualization_feedback_invalid");
+    const artifactId = requestIdentifier(input.artifactId, "visualization_artifact_id_invalid", 160);
+    if (!["helpful", "incorrect_content", "incorrect_relationship", "display_issue", "not_grounded"].includes(input.action)) {
+      throw new VisualizationServiceError("visualization_feedback_invalid");
+    }
+    const requestId = await runtime.visualizationGenerationRepository.feedback(identity.subject, artifactId, input.action);
+    if (!requestId) throw new VisualizationServiceError("visualization_artifact_not_found", 404);
+    sendJson(response, 200, { artifactId, requestId });
+    return true;
+  }
+
   if (request.method === "POST" && url.pathname === "/v1/account/visualization/requests") {
     const identity = await desktopIdentity(runtime, request);
     try {
@@ -167,6 +181,7 @@ export async function handleVisualizationRequest({
     ["/v1/admin/visualization/dashboard/samples", "dashboardSamples"],
     ["/v1/admin/visualization/dashboard", "dashboard"],
     ["/v1/admin/visualization/dashboard/details", "dashboardDetails"],
+    ["/v1/admin/visualization/dashboard/feedback", "feedbackDetails"],
     ["/v1/admin/visualization/providers", "listProviderRoutes"],
     ["/v1/admin/visualization/usage", "listUsage"],
     ["/v1/admin/visualization/audit", "listAudit"]

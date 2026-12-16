@@ -63,7 +63,7 @@ function imageInputs(value) {
 
 function generationInput(value) {
   exactFields(value, new Set([
-    "outputFormat", "prompt", "images"
+    "outputFormat", "prompt", "images", "capability"
   ]), "model_request_invalid");
   if (typeof value.prompt !== "string" || value.prompt.trim().length === 0 || value.prompt.includes("\u0000")) {
     throw new ModelProxyError("model_prompt_invalid");
@@ -101,6 +101,8 @@ function publicError(error, phase) {
   return failure;
 }
 
+const modelCapabilities = new Set(["paper_variables", "tree", "ppt", "thin_reading", "mindmap", "layered_graph", "comparison_table", "visualization", "assistant", "quick_ask", "other"]);
+
 export class ModelProxyService {
   constructor({ loadPolicy, logger = console, providers, resolveProvider, usageRepository }) {
     this.loadPolicy = loadPolicy;
@@ -113,6 +115,7 @@ export class ModelProxyService {
   async #prepare(body, context, state) {
     state.phase = "admission";
     const input = generationInput(body);
+    if (body.capability !== undefined && !modelCapabilities.has(body.capability)) throw new ModelProxyError("model_request_invalid", 400);
     const policy = await this.loadPolicy();
     const provider = this.resolveProvider ? await this.resolveProvider()
       : Object.hasOwn(this.providers, policy.defaultProvider) ? this.providers[policy.defaultProvider] : null;
@@ -123,6 +126,7 @@ export class ModelProxyService {
     if (input.images?.length && provider.supportsImages !== true) throw new ModelProxyError("model_images_unsupported", 415);
     const { reservedTokens, resetsAt } = await this.usageRepository.reserve({
       requestId: context.requestId, subject: context.subjectId, source: context.sourceIp,
+      capability: body.capability,
       ...(provider.chatModelId ? { chatModelId: provider.chatModelId } : {})
     });
     state.reserved = true;

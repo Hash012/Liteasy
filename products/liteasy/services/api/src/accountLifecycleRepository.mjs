@@ -265,6 +265,8 @@ export class PostgresAccountLifecycleRepository {
       await client.query("DELETE FROM ai_diagnostic_events WHERE subject_id = $1", [input.subjectId]);
       await client.query("DELETE FROM cloud_model_user_totals WHERE subject_id = $1", [input.subjectId]);
       await client.query("DELETE FROM cloud_model_directory_accounts WHERE subject_id = $1", [input.subjectId]);
+      await client.query("DELETE FROM identity_directory_accounts WHERE subject_id = $1", [input.subjectId]);
+      await client.query("DELETE FROM cloud_model_directory_snapshot");
       await client.query("DELETE FROM cloud_model_user_days WHERE subject_id = $1", [input.subjectId]);
       const agentArtifacts = await client.query(
         "DELETE FROM agent_artifacts WHERE subject_id = $1",
