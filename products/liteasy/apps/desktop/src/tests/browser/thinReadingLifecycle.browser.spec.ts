@@ -40,7 +40,7 @@ test(`generates thin reading from ${entry} with a real PDF without library selec
     });
   });
   await page.goto("/?pdf-highlight-fixture#importable");
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByLabel("AI 接入方式").selectOption("direct");
   await page.getByLabel("模型 ID", { exact: true }).fill("gpt-6.1-terra");
   await page.getByLabel("API key", { exact: true }).fill("browser-test-only-key");

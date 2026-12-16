@@ -1,3 +1,4 @@
+import { submitVisualizationFeedback } from "../visualization/visualizationFeedback";
 import { ActionButton as Button } from "../../shared/ui/productPrimitives";
 import { GenerationPromptDialog } from "../ai-prompts/GenerationPromptDialog";
 import { EvidenceLens } from "../evidence/components/EvidenceLens";
@@ -112,6 +113,8 @@ export type ThinReadingTabProps = {
   onOpenGenerationDetails?: () => void;
   onOpenEvidence?: (request: ThinReadingEvidenceOpenRequest) => void;
   onOpenVisualization?: (data: VisualizationTabData) => void;
+  autoVisuals?: { enabled: boolean; toggle(enabled: boolean): void };
+  onRequestVisualization?: () => void;
   onPromoteExternalPaperToLibrary?: (source: ThinReadingExternalSource) => Promise<void>;
   onRetryInterruptedBranch?: () => Promise<void>;
   onSyncIntuecho?: (input: { artifactId: string; document: ThinReadingDocument }) => Promise<void>;
@@ -284,6 +287,7 @@ export function ThinReadingTab({
   onOpenGenerationDetails,
   onOpenEvidence,
   onOpenVisualization,
+  autoVisuals, onRequestVisualization,
   onPromoteExternalPaperToLibrary,
   onRetryInterruptedBranch,
   onSyncIntuecho,
@@ -1025,9 +1029,17 @@ export function ThinReadingTab({
               <Switch
                 checked={Boolean(visualizationCapability?.allowed && visualizationCapability.enabled)}
                 disabled={!visualizationCapability?.allowed}
-                label="多模态"
+                label="启用图解"
                 onChange={(_, data) => onToggleVisualization?.(data.checked)}
               />
+              {autoVisuals && visualizationCapability?.enabled ? <Switch label="自动配图" checked={autoVisuals.enabled} onChange={(_, data) => autoVisuals.toggle(data.checked)} /> : null}
+              {onRequestVisualization && !activeVisualizations.length && visualizationCapability?.allowed && visualizationCapability.enabled &&
+                visualizationStatus?.status !== "generating" ? (
+                <Button appearance="subtle" size="small" onClick={onRequestVisualization}
+                  disabled={visualizationStatus?.status === "planning" || !visualizationCapability.explicitRequestsAllowed}>
+                  {locale === "zh" ? (visualizationStatus?.status === "omitted" ? "重试图解" : "生成图解") : "Generate visual"}
+                </Button>
+              ) : null}
               {!visualizationCapability?.allowed ? <small>暂不可用</small> : null}
               {visualizationCapability?.allowed && visualizationStatus?.status === "generating" ? <small>生成中</small> : null}
               {visualizationCapability?.allowed && visualizationStatus?.status === "omitted" ? <small>已简化</small> : null}
@@ -1174,7 +1186,11 @@ export function ThinReadingTab({
           <h2>{activeNode.title}</h2>
           <ThinReadingVisualizationRegion
             artifacts={activeVisualizations}
-            explicit={Boolean(resolveThinReadingVisualizationIntentRequest(activeNode.source))}
+            onFeedback={visualizationCapability?.allowed ? submitVisualizationFeedback : undefined}
+            onRegenerate={visualizationCapability?.enabled && visualizationCapability.allowed &&
+              visualizationCapability.explicitRequestsAllowed && visualizationStatus?.status !== "generating" &&
+              visualizationStatus?.status !== "planning" ? onRequestVisualization : undefined}
+            explicit={Boolean(resolveThinReadingVisualizationIntentRequest(activeNode.source)) || visualizationStatus?.status === "omitted"}
             onDeepDiveTarget={(target) => void generateBranch({ kind: "visualization_target", target })}
             status={visualizationStatus}
           />

@@ -751,3 +751,10 @@ export type AdvanceThinReadingDocumentInput = {
   title: string;
   createdAt?: string;
 };
+
+export type ThinReadingVisualizationNodeInput = {
+  manual?: boolean;
+  artifactId: string;
+  document: ThinReadingDocumentV2;
+  node: ThinReadingNodeV2;
+};

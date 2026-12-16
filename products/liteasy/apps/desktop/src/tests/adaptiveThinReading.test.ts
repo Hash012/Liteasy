@@ -23,6 +23,7 @@ test("requests a compact layer without truncating valid returned Markdown", asyn
   expect(reading.rootSeed.evidence.readingReview).toMatchObject({ mode: "fast", status: "unverified" });
   expect(generateAnswer).toHaveBeenCalledOnce();
   const request = generateAnswer.mock.calls[0][0];
+  expect(request.capability).toBe("thin_reading");
   expect(request.prompt).toContain("350–600");
   expect(request.prompt).toContain("[[[术语或解释主题]]]");
   expect(request.prompt).toContain("同一次回答");

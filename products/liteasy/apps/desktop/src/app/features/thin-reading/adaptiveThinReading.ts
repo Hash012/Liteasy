@@ -119,6 +119,7 @@ export async function generateAdaptiveThinReading(input: {
       try {
         const previousReasoning = checkpoint.reasoning;
         return await input.gateway.generateAnswer({
+          capability: "thin_reading",
           model: checkpoint.model, provider: checkpoint.provider,
           prompt: `${attempts > 0 && (checkpoint.partial || checkpoint.reasoning)
             ? `${prompt}\n\n${resumeData()}\n请依据原文保留正确内容继续完成，${bodyOnly ? "只返回完整 Markdown 正文。" : "返回完整 JSON 对象。"}` : prompt}\n\n${generationScope(checkpoint.context)}`,

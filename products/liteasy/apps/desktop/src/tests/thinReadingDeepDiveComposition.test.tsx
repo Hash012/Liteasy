@@ -38,3 +38,17 @@ describe("thin reading deep-dive production composition", () => {
     expect(screen.queryByRole("button", { name: "选择区域" })).toBeNull();
   });
 });
+
+test("feedback waits for the receipt and permits another attempt after failure", async () => {
+  const onFeedback = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+  render(<FluentProvider theme={webLightTheme}>
+    <VisualizationArtifactHost artifact={artifactWithSelectedObject} onFeedback={onFeedback} />
+  </FluentProvider>);
+  const helpful = screen.getByRole("button", { name: "有帮助" });
+  fireEvent.click(helpful);
+  expect(await screen.findByRole("alert")).toHaveTextContent("未能提交反馈");
+  fireEvent.click(helpful);
+  expect(await screen.findByText("反馈已提交")).toBeVisible();
+  expect(onFeedback).toHaveBeenCalledWith({ artifact: artifactWithSelectedObject, action: "helpful" });
+  expect(helpful).toBeDisabled();
+});

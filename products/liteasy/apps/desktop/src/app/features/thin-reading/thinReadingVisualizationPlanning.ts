@@ -9,6 +9,7 @@ import { resolveThinReadingVisualizationIntentRequest } from "./thinReadingPromp
 import type { ThinReadingDocumentV2, ThinReadingNodeV2, VisualizationIntentV1 } from "./thinReading.types";
 
 export async function planSavedThinReadingVisualization(input: {
+  manual?: boolean;
   availableModalities: readonly GeneratedVisualizationModality[];
   document: ThinReadingDocumentV2;
   modelTransport?: ModelTransport;
@@ -33,6 +34,7 @@ export async function planSavedThinReadingVisualization(input: {
     evidence,
     generate: async ({ prompt, schema, schemaName }) => {
       const result = await gateway.generateAnswer({
+        capability: "visualization",
         model: getModelForSettings(settings),
         outputFormat: { name: schemaName, schema, strict: true },
         prompt,
@@ -49,7 +51,7 @@ export async function planSavedThinReadingVisualization(input: {
       ...(node.source.kind === "selected_text" ? [`所选文字（仅作定位）：${node.source.excerpt.slice(0, 600)}`] : []),
       `薄读正文（仅作定位）：${node.summary.slice(0, 2_400)}`
     ].join("\n"),
-    requestedBy: request ? "explicit_user_request" : "automatic",
+    requestedBy: input.manual || request ? "explicit_user_request" : "automatic",
     title: document.title
   });
   return planning.intent ? {

@@ -26,7 +26,7 @@ test("generates reading layers in the background and opens their session only fr
   });
   try {
     await page.goto("/?pdf-highlight-fixture#importable");
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
     await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "AI 与助手", exact: true }).click();
     await page.getByLabel("AI 接入方式").click();
     await page.getByRole("option", { name: /^自备 API key/ }).click();

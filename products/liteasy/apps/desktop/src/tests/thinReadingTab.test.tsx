@@ -212,7 +212,7 @@ describe("ThinReadingTab", () => {
 
   test("shows a disabled off switch without hiding source figures when unauthorized", () => {
     render(<ThinReadingTab {...unauthorizedProps} />);
-    expect(screen.getByRole("switch", { name: "多模态" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "启用图解" })).toBeDisabled();
     expect(screen.getByText("论文原图")).toBeVisible();
   });
 

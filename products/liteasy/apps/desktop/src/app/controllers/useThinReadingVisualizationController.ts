@@ -19,11 +19,8 @@ import type { VisualizationArtifactV1 } from "../features/visualization/visualiz
 import { VisualizationOrchestrationClientError } from "../features/visualization/visualizationOrchestrationClient";
 import type { PendingVisualizationRequest } from "../features/visualization/visualizationPendingRequestStore";
 
-export type ThinReadingVisualizationNodeInput = {
-  artifactId: string;
-  document: ThinReadingDocumentV2;
-  node: ThinReadingNodeV2;
-};
+import type { ThinReadingVisualizationNodeInput } from "../features/thin-reading/thinReading.types";
+export type { ThinReadingVisualizationNodeInput } from "../features/thin-reading/thinReading.types";
 
 export type ThinReadingVisualizationCancellationReason =
   | "preference_disabled"
@@ -282,6 +279,17 @@ export function useThinReadingVisualizationController({
     setNodeStatus(input.node.id, { requestId, status: "generating" });
 
     try {
+      if (!recovery && !input.manual) {
+        const latest = getThinReadingDocument(input.artifactId);
+        const latestNode = latest?.nodes[input.node.id];
+        const latestIntent = latestNode?.visualizationDecision?.status === "accepted" ? latestNode.visualizationDecision.intent : undefined;
+        if (!latestNode || !latestIntent || !samePaperEvidence(input.node, latestNode, intent.evidenceIds) || !intentsMatch(intent, latestIntent)) {
+          activeRequestsRef.current.delete(key);
+          const status = { reasonCode: "stale_request", status: "omitted" } as const;
+          setNodeStatus(input.node.id, status);
+          return status;
+        }
+      }
       const requestedArtifactCount = intent.requestedBy === "automatic" ? 1 : 2;
       if (recovery && (
         recovery.artifactId !== input.artifactId || recovery.nodeId !== input.node.id ||
@@ -303,6 +311,7 @@ export function useThinReadingVisualizationController({
             capability.availableModalities.includes(modality)
           )),
           evidenceIds: intent.evidenceIds,
+          manual: input.manual ?? intent.requestedBy === "explicit_user_request",
           nodeId: input.node.id,
           purpose: intent.purpose,
           requestId,
@@ -447,21 +456,23 @@ export function useThinReadingVisualizationController({
     const node = document?.nodes[input.node.id];
     if (!document || !node) return;
     const key = requestKey(artifactId, node.id);
-    if (node.visualizations.length > 0 || activeRequestsRef.current.has(key)) return;
-    if (node.visualizationDecision?.status === "accepted") {
+    if ((node.visualizations.length > 0 && !input.manual) || activeRequestsRef.current.has(key)) return;
+    if (node.visualizationDecision?.status === "accepted" &&
+      (node.visualizationDecision.intent.requestedBy === "explicit_user_request" || (automaticPlanningEnabled && !input.manual))) {
       const pending = pendingVisualizations?.().find((item) => item.artifactId === artifactId && item.nodeId === node.id);
       await runVisualization({ artifactId, document, node }, pending);
       return;
     }
     const explicit = resolveThinReadingVisualizationIntentRequest(node.source);
-    if (!explicit && (retry || !automaticPlanningEnabled || !node.evidence.readingReview)) return;
+    const manual = input.manual || Boolean(explicit);
+    if (!manual && (retry || !automaticPlanningEnabled || !node.evidence.readingReview)) return;
 
     const capability = currentCapability();
     const candidateModalities: VisualizationIntentV1["candidateModalities"] = explicit?.candidateModalities ?? capability.availableModalities;
-    const requestedBy = explicit ? "explicit_user_request" : "automatic";
+    const requestedBy = manual ? "explicit_user_request" : "automatic";
     const denied = omissionReason(capability, { candidateModalities, requestedBy }, locallyEnabledRef.current);
     if (denied || !planVisualization || !generateVisualization) {
-      if (explicit) omit(node.id, denied ?? "service_unavailable");
+      if (manual) omit(node.id, denied ?? "service_unavailable");
       return;
     }
 
@@ -472,12 +483,12 @@ export function useThinReadingVisualizationController({
     setNodeStatus(node.id, { status: "planning" });
     const isCurrent = () => !signal.aborted && activeRequestsRef.current.get(key) === planning;
     try {
-      const intent = await planVisualization({ artifactId, document, node }, capability.availableModalities.filter((modality) =>
+      const intent = await planVisualization({ artifactId, document, node, manual }, capability.availableModalities.filter((modality) =>
         candidateModalities.includes(modality)
       ), signal);
       if (!isCurrent()) return;
       if (!intent) {
-        if (explicit) omit(node.id, "intent_unavailable");
+        if (manual) omit(node.id, "intent_unavailable");
         else setNodeStatus(node.id, { status: "idle" });
         return;
       }

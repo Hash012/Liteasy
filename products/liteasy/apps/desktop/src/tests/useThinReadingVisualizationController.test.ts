@@ -603,7 +603,7 @@ test("requests at most two artifacts for an explicit visualization intent", asyn
       }
     }
   };
-  const { result } = renderController();
+  const { result } = renderController({}, documentWithNode(explicitNode));
 
   await act(async () => {
     await result.current.startVisualization({
@@ -673,4 +673,18 @@ test("serializes concurrent node saves without dropping either visualization", a
 
   expect(updates.at(-1)?.nodes[nodeWithIntent.id].visualizations).toHaveLength(1);
   expect(updates.at(-1)?.nodes[secondNode.id].visualizations).toHaveLength(1);
+});
+
+test("manual planning requires explicit access and auto is off by default", async () => {
+  const node = { ...nodeWithIntent, visualizationDecision: undefined };
+  const document = documentWithNode(node);
+  const planVisualization = vi.fn(async () => null);
+  const { result } = renderController({ planVisualization }, document);
+  const input = { artifactId: document.artifactId, document, node };
+  await act(async () => { await result.current.visualizeSavedNode(input); });
+  expect(planVisualization).not.toHaveBeenCalled();
+  await act(async () => { await result.current.visualizeSavedNode({ ...input, manual: true }); });
+  expect(planVisualization).toHaveBeenCalledTimes(1);
+  expect(result.current.statuses[node.id]).toMatchObject({ status: "omitted", reasonCode: "intent_unavailable" });
+  expect(generateVisualization).not.toHaveBeenCalled();
 });

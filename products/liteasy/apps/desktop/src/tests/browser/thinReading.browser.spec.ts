@@ -6,6 +6,7 @@ async function mountPageRecommendationGraphFixture(
   variant: "maximum" | "standard" = "standard"
 ) {
   await page.goto("/");
+  await page.getByRole("toolbar", { name: "工作区命令栏" }).waitFor();
   await page.evaluate(async (fixtureVariant) => {
     document.body.innerHTML = '<div id="page-recommendation-graph-fixture"></div>';
     const fixtureModuleUrl = "/src/tests/fixtures/pageRecommendationGraphBrowserFixture.tsx";
@@ -19,6 +20,7 @@ async function mountPageRecommendationGraphFixture(
 
 async function mountThinReadingMultimodalFixture(page: Page, authorized = true) {
   await page.goto("/");
+  await page.getByRole("toolbar", { name: "工作区命令栏" }).waitFor();
   await page.evaluate(async (isAuthorized) => {
     document.body.innerHTML = '<div id="thin-reading-multimodal-fixture"></div>';
     const fixtureModule = await import("/src/tests/fixtures/visualizationFixtures.ts");
@@ -31,6 +33,7 @@ async function mountThinReadingMultimodalFixture(page: Page, authorized = true) 
 
 async function mountThinReadingBrowserFixture(page: Page, options: Record<string, boolean> = {}) {
   await page.goto("/");
+  await page.getByRole("toolbar", { name: "工作区命令栏" }).waitFor();
   await page.evaluate(async (fixtureOptions) => {
     // Match the production app root so full-page layout baselines retain its viewport height.
     document.body.innerHTML = '<div id="root"></div>';
@@ -44,6 +47,7 @@ async function mountThinReadingBrowserFixture(page: Page, options: Record<string
 
 async function mountOcrBrowserFixture(page: Page) {
   await page.goto("/");
+  await page.getByRole("toolbar", { name: "工作区命令栏" }).waitFor();
   await page.evaluate(async () => {
     document.body.innerHTML = '<div id="ocr-browser-fixture-root"></div>';
     const fixtureModule = await import("/src/tests/fixtures/visualizationFixtures.ts");
@@ -53,6 +57,7 @@ async function mountOcrBrowserFixture(page: Page) {
 
 async function mountReaderEvidenceBrowserFixture(page: Page) {
   await page.goto("/");
+  await page.getByRole("toolbar", { name: "工作区命令栏" }).waitFor();
   await page.evaluate(async () => {
     document.body.innerHTML = '<div id="reader-evidence-browser-fixture-root"></div>';
     const fixtureModule = await import("/src/tests/fixtures/visualizationFixtures.ts");
@@ -62,6 +67,7 @@ async function mountReaderEvidenceBrowserFixture(page: Page) {
 
 async function mountThinReadingSupportModeFixture(page: Page) {
   await page.goto("/");
+  await page.getByRole("toolbar", { name: "工作区命令栏" }).waitFor();
   await page.evaluate(async () => {
     document.body.innerHTML = '<div id="thin-reading-support-mode-fixture"></div>';
     const fixtureModuleUrl = "/src/tests/fixtures/thinReadingSupportModeBrowserFixture.tsx";
@@ -272,7 +278,7 @@ test.describe("AI interpretation support mode", () => {
       await expect(notice).toBeVisible();
       await expect(heading).toBeVisible();
       await expect(summary).toBeVisible();
-      await expect(root).toHaveCSS("background-color", "rgb(255, 243, 241)");
+      await expect(root).toHaveCSS("background-color", "rgb(253, 243, 244)");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
       const overlapCount = await root.evaluate((element) => {
@@ -537,7 +543,7 @@ test.describe("thin-reading multimodal integration", () => {
       await expect(visuals.locator('[data-testid="visualization-artifact-stage"]')).toHaveCount(1);
       await expect(sourceFigures.locator(".thin-reading__figure-embed")).toHaveCount(2);
 
-      const toggle = page.getByRole("switch", { name: "多模态" });
+      const toggle = page.getByRole("switch", { name: "启用图解" });
       await expect(toggle).toBeChecked();
       await toggle.click();
       await expect(toggle).not.toBeChecked();
@@ -598,7 +604,7 @@ test.describe("thin-reading multimodal integration", () => {
   test("fails closed for an unauthorized multimodal capability", async ({ page }) => {
     await page.setViewportSize({ height: 844, width: 390 });
     await mountThinReadingMultimodalFixture(page, false);
-    const toggle = page.getByRole("switch", { name: "多模态" });
+    const toggle = page.getByRole("switch", { name: "启用图解" });
     await expect(toggle).toBeDisabled();
     await expect(toggle).not.toBeChecked();
     await expect(page.getByTestId("thin-reading-source-figures")).toBeVisible();
@@ -649,33 +655,29 @@ test("anchors the PDF selection menu to the real selected text", async ({ page }
     timeout: 90_000
   }).toBeGreaterThan(20);
 
-  await textLayer.evaluate((element) => {
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    let node = walker.nextNode();
-    while (node && !(node.textContent?.trim())) node = walker.nextNode();
-    if (!node?.textContent) throw new Error("PDF text layer has no selectable text node.");
-    const range = document.createRange();
-    range.setStart(node, 0);
-    range.setEnd(node, Math.min(12, node.textContent.length));
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  });
+  const line = textLayer.locator("span").filter({ hasText: "Bidirectional" }).first();
+  await line.scrollIntoViewIfNeeded();
+  const box = await line.boundingBox();
+  if (!box) throw new Error("Missing PDF title text");
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.65, y, { steps: 12 });
+  await page.mouse.up();
   const menu = page.getByLabel("选中文本批注菜单");
   await expect(menu).toBeVisible();
-  const selectionRect = await page.evaluate(() => {
-    const range = window.getSelection()?.getRangeAt(0);
-    if (!range) throw new Error("PDF selection was cleared before the menu rendered.");
-    const rect = range.getBoundingClientRect();
-    return { bottom: rect.bottom, left: rect.left, right: rect.right, top: rect.top };
+  const selectionRect = await page.locator(".pdf-overlay-mark.selection-preview").evaluateAll(marks => {
+    const bounds = marks.map(mark => mark.getBoundingClientRect());
+    if (!bounds.length) throw new Error("Missing selected glyph overlay");
+    return { left: Math.min(...bounds.map(r => r.left)), right: Math.max(...bounds.map(r => r.right)),
+      top: Math.min(...bounds.map(r => r.top)), bottom: Math.max(...bounds.map(r => r.bottom)) };
   });
   const menuRect = await menu.boundingBox();
   expect(menuRect).not.toBeNull();
   expect(Math.abs(
     (menuRect!.x + menuRect!.width / 2) - (selectionRect.left + selectionRect.right) / 2
   )).toBeLessThan(3);
-  if (await menu.evaluate((element) => element.classList.contains("is-above"))) {
+  if (menuRect!.y < selectionRect.top) {
     expect(menuRect!.y + menuRect!.height).toBeLessThanOrEqual(selectionRect.top - 6);
   } else {
     expect(menuRect!.y).toBeGreaterThanOrEqual(selectionRect.bottom + 6);
@@ -786,8 +788,9 @@ test.describe("page recommendation graph", () => {
       await expect(graph.locator(".association-layer__scrim-window")).toHaveCount(
         await sourceAnchorRectCount(page)
       );
+      await expect(graph.locator(".association-node")).toHaveCount(10);
       const geometry = await graphGeometry(page);
-        expect(geometry).toEqual({
+      expect(geometry).toEqual({
           anchorDrift: expect.any(Number),
           anchorObstructions: 0,
           wrappedAnchorObstructions: 0,
