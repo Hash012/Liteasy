@@ -12,7 +12,7 @@ test("Markdown import uses a real file chooser, lists filenames and persists edi
   await page.goto("/");
   await page
     .getByRole("navigation", { name: "左边栏导航" })
-    .getByRole("button", { name: "笔记", exact: true })
+    .getByRole("button", { name: "笔记与白板", exact: true })
     .click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();
@@ -99,10 +99,10 @@ test("a plain PDF highlight drags into Notes as a persisted entry reference", as
   const quote = await summary.locator(".pdf-annotation-excerpt").innerText();
   await page
     .getByRole("navigation", { name: "左边栏导航" })
-    .getByRole("button", { name: "笔记", exact: true })
+    .getByRole("button", { name: "笔记与白板", exact: true })
     .click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
-  const paperFolder = notes.getByRole("treeitem", { name: "Liteasy/论文笔记", exact: true });
+  const paperFolder = notes.getByRole("treeitem", { name: "笔记/论文笔记", exact: true });
   await summary.dragTo(paperFolder);
   await paperFolder.click();
   const entry = notes.getByRole("treeitem", { name: quote.trim(), exact: false });

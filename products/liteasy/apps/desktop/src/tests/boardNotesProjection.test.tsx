@@ -49,3 +49,32 @@ test.each([
 ])("derives a safe accessible title from the shared AST without rewriting %s", (body, title) => {
   expect(deriveContentTitle(body)).toMatchObject({ title, titleOrigin: "derived-body", repeatedBodyBlock: { start: 0, end: body.length } });
 });
+
+test("boards retain their nested home, identity and placements across rename and reload", async () => {
+  const scopeId = crypto.randomUUID();
+  const storage = createObjectStorage(scopeId, () => scopeId);
+  const repository = createObjectRepository(storage, scopeId);
+  const input = { scopeId, repository, visible: true, getPapers: () => [], onOpen() {}, openObject() {}, openAnnotation() {} };
+  const hook = renderHook(() => useNotesController(input));
+  const notes = createNotesRepository(storage);
+  const parent = await notes.createFolder("default/board", "项目");
+  const child = await notes.createFolder(parent.folderId, "实验");
+  await act(() => hook.result.current.refresh());
+  await act(async () => {
+    const board = await hook.result.current.createBoard("方案", child.folderId);
+    await repository.createAndPlace({ boardRef: refOf(board), operationId: crypto.randomUUID(),
+      draft: { kind: "content.note", title: "卡片", content: { schema: "liteasy.note/v1", payload: { text: "正文", origin: "user" } } } });
+    await hook.result.current.refresh();
+  });
+  const entry = hook.result.current.model.treeItems!.find(row => row.item.title === "方案")!;
+  expect(entry.folderId).toBe(child.folderId);
+  await act(() => hook.result.current.model.renameNote!(entry.item, " 新方案 "));
+  hook.unmount();
+  const reopened = renderHook(() => useNotesController(input));
+  await waitFor(() => expect(reopened.result.current.model.treeItems?.filter(row =>
+    row.item.object?.objectId === entry.item.object!.objectId)).toMatchObject([
+    { folderId: child.folderId, item: { title: "新方案" } }
+  ]));
+  expect(await repository.listPlacements(entry.item.object!.objectId)).toHaveLength(1);
+  await expect(repository.renameBoard(refOf(entry.item.object!), "过期写入")).rejects.toThrow("已变化");
+});

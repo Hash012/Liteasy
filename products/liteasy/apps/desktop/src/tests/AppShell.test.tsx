@@ -30,11 +30,13 @@ const localLibrarySnapshot = {
 
 afterEach(() => {
   window.localStorage.clear();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 async function enterLocalWorkbench(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "跳过，进入本地阅读器" }));
+  await user.click(screen.getByRole("button", { name: "文献库", exact: true }));
   await screen.findByRole("region", { name: "本地文献库" });
 }
 
@@ -140,6 +142,8 @@ test("opens login from a locked cloud region without replacing the local tree", 
   );
   await enterLocalWorkbench(user);
 
+  // Loading the library changes the pane's scope and remounts its controls.
+  await screen.findByRole("button", { name: "展开Research" });
   const organization = screen.getByRole("region", { name: "组织文献库" });
   await user.click(within(organization).getByRole("button", { name: "登录" }));
 
@@ -194,11 +198,11 @@ test("opens settings in the main workspace while retaining the library sidebar",
   const user = userEvent.setup();
   render(<AppShell initialPapers={[]} localLibraryLoader={async () => localLibrarySnapshot} />);
   await enterLocalWorkbench(user);
-  await user.click(screen.getByRole("button", { name: "设置", exact: true }));
+  await user.click(screen.getByRole("button", { name: "设置与帮助", exact: true }));
   expect(screen.getByRole("region", { name: "应用设置" }).closest('[data-region="main"]')).not.toBeNull();
   expect(screen.getByRole("region", { name: "本地文献库" }).closest('[data-region="left"]')).not.toBeNull();
   expect(screen.getByRole("textbox", { name: "搜索设置" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "设置", exact: true }));
+  await user.click(screen.getByRole("button", { name: "设置与帮助", exact: true }));
   expect(screen.getByRole("region", { name: "应用设置" })).toBeVisible();
 });
 
@@ -231,7 +235,7 @@ test("opens the assistant in the right pane and expands it into main without cle
   const user = userEvent.setup();
   render(<AppShell initialPapers={[]} localLibraryLoader={async () => localLibrarySnapshot} />);
   await enterLocalWorkbench(user);
-  await user.click(screen.getByRole("button", { name: "Agent", exact: true }));
+  await user.click(screen.getByRole("button", { name: "AI 对话", exact: true }));
   const input = await screen.findByPlaceholderText("输入你的问题或命令");
   expect(input.closest('[data-region="right"]')).not.toBeNull();
   await user.type(input, "Preserve this research question");
@@ -240,4 +244,22 @@ test("opens the assistant in the right pane and expands it into main without cle
   expect(screen.getByPlaceholderText("输入你的问题或命令")).toBe(input);
   expect(input).toHaveValue("Preserve this research question");
   expect(input.closest('[data-region="main"]')).not.toBeNull();
+});
+
+test("opens the board workspace from the combined notes navigator and routes F1 through settings", async () => {
+  const user = userEvent.setup();
+  render(<AppShell initialPapers={[]} localLibraryLoader={async () => localLibrarySnapshot} />);
+  await user.click(screen.getByRole("button", { name: "跳过，进入本地阅读器" }));
+  await user.click(screen.getByRole("button", { name: "笔记与白板", exact: true }));
+  const notes = within(await screen.findByRole("region", { name: "笔记" }));
+  await user.click(notes.getByRole("treeitem", { name: "白板", exact: true }));
+  await user.click(notes.getByRole("button", { name: "打开白板工作区" }));
+  expect((await screen.findByRole("region", { name: "研究白板" })).closest('[data-region="main"]')).not.toBeNull();
+  await user.keyboard("{F1}");
+  const settings = within(await screen.findByRole("region", { name: "应用设置" }));
+  expect(settings.getByRole("region", { name: "帮助" })).toBeVisible();
+  expect(settings.queryByRole("button", { name: "扩展", exact: true })).toBeNull();
+  await user.click(settings.getByRole("button", { name: "设置", exact: true }));
+  await user.click(settings.getByRole("button", { name: "扩展", exact: true }));
+  expect(await settings.findByRole("region", { name: "扩展" })).toBeVisible();
 });

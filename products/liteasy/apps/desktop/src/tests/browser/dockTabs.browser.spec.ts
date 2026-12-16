@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 for (const theme of ["light", "dark"]) test(`rounded panels and readable tabs handle overflow in ${theme}`, async ({ page }, info) => {
-  await page.setViewportSize({ width: 1200, height: 650 });
+  await page.setViewportSize({ width: 1550, height: 650 });
   await page.goto(`/src/tests/browser/fixtures/dock-tabs.html?${theme}`);
   const left = page.getByRole("region", { name: "左栏 Dock 区域", exact: true });
   const main = page.getByRole("region", { name: "主内容区 Dock 区域", exact: true });
@@ -8,11 +8,12 @@ for (const theme of ["light", "dark"]) test(`rounded panels and readable tabs ha
   const leftBox = (await left.boundingBox())!;
   const mainBox = (await main.boundingBox())!;
   expect(mainBox.x - leftBox.x - leftBox.width).toBeCloseTo(4, 0);
-  for (const label of ["文献库", "笔记", "个人中心"]) {
+  for (const label of ["文献库", "笔记与白板", "个人中心"]) {
     const tab = left.getByRole("tab", { name: label, exact: true });
     await expect(tab.locator(".dock-tab-title")).toBeVisible();
     expect((await tab.boundingBox())!.width).toBeGreaterThan(100);
   }
+  await page.setViewportSize({ width: 840, height: 650 });
   const allTabs = main.getByRole("button", { name: "主内容区所有标签页" });
   await expect(allTabs).toBeVisible();
   await allTabs.click();
@@ -28,10 +29,11 @@ for (const theme of ["light", "dark"]) test(`rounded panels and readable tabs ha
   await expect.poll(inViewport).toBe(true);
   await last.focus();
   await page.keyboard.press("Home");
-  const settings = main.getByRole("tab", { name: "设置", exact: true });
+  const settings = main.getByRole("tab", { name: "设置与帮助", exact: true });
   await expect(settings).toBeFocused();
   await expect(settings).toHaveAttribute("aria-selected", "true");
   await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBe(0);
+  await page.setViewportSize({ width: 1550, height: 650 });
   const close = left.getByRole("button", { name: "关闭 文献库", exact: true });
   await page.mouse.move(0, 0);
   await expect(close).toHaveCSS("opacity", "0");

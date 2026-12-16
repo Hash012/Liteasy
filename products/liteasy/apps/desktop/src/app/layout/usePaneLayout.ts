@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { loadPaneLayoutPreference, savePaneLayoutPreference } from "./paneLayout.storage";
 import { defaultPaneCollapseState, defaultPaneLayout, type PaneCollapseState, type PaneLayout } from "./paneLayout.types";
 
 type PaneSide = keyof PaneCollapseState;
@@ -31,13 +30,12 @@ function normalizeLayout(next: PaneLayout): PaneLayout {
 }
 
 export function usePaneLayout() {
-  const [preference, setPreference] = useState(loadPaneLayoutPreference);
+  const [preference, setPreference] = useState({ collapsed: defaultPaneCollapseState, layout: defaultPaneLayout });
   const preferenceRef = useRef(preference);
 
   function syncPreference(next: { collapsed: PaneCollapseState; layout: PaneLayout }) {
     preferenceRef.current = next;
     setPreference(next);
-    savePaneLayoutPreference(next);
   }
 
   function setLayout(layout: PaneLayout) {

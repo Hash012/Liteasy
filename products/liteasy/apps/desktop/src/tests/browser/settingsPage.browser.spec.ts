@@ -4,7 +4,7 @@ test("centrally saves a generation prompt and restores it after reload with the 
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.goto("/");
   async function openPromptSettings() {
-    await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true }).click();
     const settings = page.getByRole("region", { name: "应用设置" });
     await settings.getByRole("button", { name: "AI 与助手" }).click();
     return settings.getByRole("region", { name: "AI 生成提示词", exact: true });
@@ -34,7 +34,7 @@ test("settings opens centrally, searches globally and retains drafts across cate
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true }).click();
   const settings = page.getByRole("region", { name: "应用设置" });
   await expect(page.locator('[data-region="main"] .settings-page')).toBeVisible();
   await expect(page.locator('[data-region="left"]').getByRole("region", { name: "本地文献库" })).toBeVisible();

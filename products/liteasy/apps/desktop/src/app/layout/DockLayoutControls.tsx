@@ -1,12 +1,9 @@
 import { dockItemMimeType, dockDynamicTabMimeType } from "../features/dock/DockRegion";
 import type { PaneCollapseState } from "./paneLayout.types";
 
-function getToggleLabel(target: "bottom" | "left" | "right", collapsed: boolean) {
+function getToggleLabel(target: "left" | "right", collapsed: boolean) {
   const action = collapsed ? "展开" : "折叠";
 
-  if (target === "bottom") {
-    return `${action}下栏`;
-  }
   if (target === "left") {
     return `${action}左侧栏`;
   }
@@ -20,9 +17,9 @@ function LayoutToggleButton({
   target
 }: {
   collapsed: boolean;
-  icon: "bottom" | "left" | "right";
+  icon: "left" | "right";
   onToggle?: () => void;
-  target: "bottom" | "left" | "right";
+  target: "left" | "right";
 }) {
   const label = getToggleLabel(target, collapsed);
 
@@ -46,12 +43,10 @@ function LayoutToggleButton({
 
 export function DockLayoutControls({
   collapsed,
-  onToggleBottom,
   onToggleLeft,
   onToggleRight
 }: {
   collapsed: PaneCollapseState;
-  onToggleBottom?: () => void;
   onToggleLeft?: () => void;
   onToggleRight?: () => void;
 }) {
@@ -62,12 +57,6 @@ export function DockLayoutControls({
         icon="left"
         onToggle={onToggleLeft}
         target="left"
-      />
-      <LayoutToggleButton
-        collapsed={collapsed.bottom}
-        icon="bottom"
-        onToggle={onToggleBottom}
-        target="bottom"
       />
       <LayoutToggleButton
         collapsed={collapsed.right}

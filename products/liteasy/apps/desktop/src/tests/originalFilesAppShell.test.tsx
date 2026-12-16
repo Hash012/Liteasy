@@ -64,6 +64,7 @@ async function startWorkbench() {
   const user = userEvent.setup();
   render(<AppShell initialPapers={[]} localLibraryLoader={loadLibrary} />);
   await user.click(screen.getByRole("button", { name: "跳过，进入本地阅读器" }));
+  await user.click(screen.getByRole("button", { name: "文献库", exact: true }));
   const library = await screen.findByRole("region", { name: "本地文献库" });
   // This fails on the pre-integration AppShell: no controller subscribes or drains.
   await waitFor(() => expect(native.subscribe).toHaveBeenCalledTimes(1));
@@ -79,7 +80,7 @@ async function deliver(...files: OriginalFileDescriptor[]) {
 
 test("opens a queued original over another center view, retains its non-library tab, and releases it on single close", async () => {
   const { user, library } = await startWorkbench();
-  await user.click(screen.getByRole("button", { name: "设置", exact: true }));
+  await user.click(screen.getByRole("button", { name: "设置与帮助", exact: true }));
   expect(screen.getByRole("region", { name: "应用设置" })).toBeVisible();
   const file = original("Outside manual");
 
@@ -149,6 +150,7 @@ test("retains a cold queued PDF while a saved local workbench and its library fi
   const tab = await screen.findByRole("tab", { name: "Cold original", exact: true });
   expect(tab).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByRole("region", { name: "原文件 PDF 阅读器替身" })).toHaveAttribute("data-source-path", file.path);
+  await userEvent.click(screen.getByRole("button", { name: "文献库", exact: true }));
   expect(screen.getByRole("region", { name: "本地文献库" })).toHaveTextContent("本地文献库为空");
   expect(native.drain).toHaveBeenCalledTimes(1);
   expect(native.read).toHaveBeenCalledTimes(1);
@@ -193,6 +195,8 @@ test("does not let an earlier empty cleanup erase an original that finishes betw
       }
     }}><AppShell initialPapers={[]} localLibraryLoader={() => library} /></Profiler></StrictMode>);
     await vi.waitFor(() => expect(finishDigest).toBeTypeOf("function"));
+    screen.getByRole("button", { name: "文献库", exact: true }).click();
+    await vi.waitFor(() => expect(screen.getByRole("region", { name: "本地文献库" })).toBeVisible());
     restoring = true;
     finishLibrary({ ...emptyLibrary, entries: [{ id: "library-marker", title: "Library marker", path: "/synthetic/library/marker.pdf", relativePath: "marker.pdf", contentHash: "a".repeat(64) }] });
     await vi.waitFor(() => expect(releasedAtLibraryCommit).toBe(true));

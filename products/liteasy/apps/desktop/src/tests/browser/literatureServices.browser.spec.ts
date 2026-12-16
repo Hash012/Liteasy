@@ -114,7 +114,7 @@ test("library selects before opening, keeps attachments compact and persists sea
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "文献库", exact: true }).dblclick();
   await page.getByRole("dialog", { name: "文献库", exact: true }).screenshot({ path: testInfo.outputPath("library-tags-light.png") });
   await page.getByRole("button", { name: "关闭文献库浮窗", exact: true }).click();
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("textbox", { name: "搜索设置" }).fill("主题");
   await page.getByRole("radio", { name: "深色", exact: true }).check();
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "文献库", exact: true }).dblclick();

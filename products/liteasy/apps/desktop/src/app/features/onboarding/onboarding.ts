@@ -32,6 +32,9 @@ export const onboardingSteps: readonly OnboardingStep[] = [
   { id: "context", title: "明确告诉 AI 看什么", target: '[data-tour="add-context"]',
     description: "点击添加上下文，选择文件、论文或笔记片段；也可以从文献库直接拖进输入框，或输入 @ 搜索。正文中会插入资料名称。",
     tip: "先加资料，再问“请解释这段内容”。需要薄读、提纲或 PPT 时，使用顶栏 AI 工作台。" },
+  { id: "ai-workbench", title: "用 AI 工作台处理资料", target: '[data-tour="ai-workbench"]',
+    description: "点击右上角 AI，选择论文和所需任务，即可生成薄读、提纲或演示文稿，帮助你更快理解和整理资料。",
+    tip: "先导入论文，再选择任务并确认使用的模型。" },
   { id: "runs", title: "查看工作进度与结果", page: "workflow-runs", target: '[data-tour-page="workflow-runs"]',
     description: "下方运行记录集中展示工作流的步骤、状态和结果。左侧产物库用于查找已经生成的内容，方便回到相关论文继续整理。",
     tip: "面板右上角的收起按钮只隐藏面板。需要时，从活动栏重新打开。" },
@@ -41,7 +44,7 @@ export const onboardingSteps: readonly OnboardingStep[] = [
 ];
 
 const tourPages: Partial<Record<DockRegionId, DockItemId[]>> = {
-  left: ["library", "notes", "artifact-library"], main: ["help", "settings", "inbox"], right: ["assistant"], bottom: ["workflow-runs"],
+  left: ["library", "notes", "artifact-library"], main: ["help", "settings", "inbox", "workflow-runs"], right: ["assistant"],
 };
 
 /** A complete, predictable teaching layout; retain existing tabs and split regions. */
@@ -53,7 +56,7 @@ export function createOnboardingLayout(current: DockLayout): DockLayout {
   })) as DockLayout["regions"];
   return { ...current, regions,
     horizontalOrder: ["left", "main", "right", ...current.horizontalOrder.filter(id => !["left", "main", "right"].includes(id))],
-    bottomOrder: ["bottom", ...current.bottomOrder.filter(id => id !== "bottom")], regionWidths: {},
+    bottomOrder: [], regionWidths: {},
   };
 }
 

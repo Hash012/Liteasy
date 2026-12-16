@@ -30,7 +30,7 @@ export function WorkbenchWelcome({ compact = false }: { compact?: boolean }) {
         <OnboardingInvitation />
         <h1>{message("welcome.heading")}</h1>
         <div className="workbench-task-presets" role="group" aria-label={message("welcome.layouts")}>
-          {workbenchCommands.filter(command => command.id.startsWith("preset-")).map(command => <button key={command.id} type="button" title={command.description} disabled={!execute} onClick={() => execute?.(command.id)}><WorkbenchCommandIcon id={command.id} />{command.title}</button>)}
+          {workbenchCommands.filter(command => command.id.startsWith("preset-")).map(command => <button key={command.id} type="button" title={availability[command.id] ?? command.description} disabled={!execute || Boolean(availability[command.id])} onClick={() => execute?.(command.id)}><WorkbenchCommandIcon id={command.id} />{command.title}</button>)}
         </div>
         <div className="workbench-welcome-actions">
           {workbenchCommands.filter((command) => !["commands", "active-pages", "research-workbench"].includes(command.id) && !command.id.startsWith("preset-")).map((command) =>

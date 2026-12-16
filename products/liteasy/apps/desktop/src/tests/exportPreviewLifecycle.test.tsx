@@ -5,7 +5,7 @@ import type { ArtifactExportPayload } from "../app/features/artifacts/artifactEx
 import { compileDocument } from "../app/features/document-export/documentCompiler";
 
 const pdf = vi.hoisted(() => ({ getDocument: vi.fn() }));
-vi.mock("pdfjs-dist", () => ({ GlobalWorkerOptions: {}, getDocument: pdf.getDocument, TextLayer: class { container: HTMLElement; text: { items: Array<{ str: string }> }; constructor({ container, textContentSource }: any) { this.container = container; this.text = textContentSource; } async render() { this.container.textContent = this.text.items.map(item => item.str).join(" "); } cancel() {} } }));
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({ GlobalWorkerOptions: {}, getDocument: pdf.getDocument, TextLayer: class { container: HTMLElement; text: { items: Array<{ str: string }> }; constructor({ container, textContentSource }: any) { this.container = container; this.text = textContentSource; } async render() { this.container.textContent = this.text.items.map(item => item.str).join(" "); } cancel() {} } }));
 import { ExportPdfPreview } from "../app/features/document-export/ExportPdfPreview";
 import { DocumentExportDialog } from "../app/features/document-export/DocumentExportDialog";
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }

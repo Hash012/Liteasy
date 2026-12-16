@@ -16,7 +16,7 @@ test("wiki authoring shares the AI picker, persists source syntax, previews frag
     } });
   });
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();
   await page.getByRole("menuitem", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();

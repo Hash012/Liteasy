@@ -39,6 +39,7 @@ async function start() {
     folders: [], trashEntries: [], rootPath: "/library", libraryId: "reading-open-shell", revision: 1 };
   render(<AppShell initialPapers={[]} localLibraryLoader={async () => snapshot} />);
   await user.click(screen.getByRole("button", { name: "跳过，进入本地阅读器" }));
+  await user.click(within(screen.getByRole("navigation", { name: "左边栏导航" })).getByRole("button", { name: "文献库" }));
   await screen.findByRole("region", { name: "阅读动作列表" });
   return user;
 }

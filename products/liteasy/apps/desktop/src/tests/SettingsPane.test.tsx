@@ -296,3 +296,16 @@ test("recommendation settings navigation clears a previous search and focuses it
   expect(screen.getByRole("region", { name: "论文推荐设置" })).toBeVisible();
   expect(screen.getByRole("button", { name: "论文与推荐", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("opens the combined help page and retains the extensions category", async () => {
+  const user = userEvent.setup();
+  render(<SettingsPane documentMetadataSyncResult={null} documentMetadataSyncStatus="idle"
+    help={<p>帮助中心内容</p>} helpRequest={1} />);
+  expect(screen.getByText("帮助中心内容")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "扩展", exact: true })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "设置", exact: true }));
+  await user.click(screen.getByRole("button", { name: "扩展" }));
+  expect(screen.getByText("正在加载扩展…")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "帮助" }));
+  expect(screen.getByText("帮助中心内容")).toBeVisible();
+});

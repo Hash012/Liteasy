@@ -10,6 +10,7 @@ export type CoreDockItemId =
   | "metadata-editor"
   | "document-reader"
   | "recommendation-reader"
+  | "recommendation-discovery"
   | "note-editor"
   | "note-file-reader"
   | "paper-note"

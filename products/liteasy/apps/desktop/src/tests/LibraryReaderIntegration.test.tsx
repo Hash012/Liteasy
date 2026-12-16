@@ -42,6 +42,7 @@ test("opens local PDFs as independent tabs while the selected set remains editab
   );
 
   await user.click(screen.getByRole("button", { name: "跳过，进入本地阅读器" }));
+  await user.click(within(screen.getByRole("navigation", { name: "左边栏导航" })).getByRole("button", { name: "文献库" }));
   const library = await screen.findByRole("region", { name: "本地文献库" });
   await user.click(within(library).getByRole("button", { name: "展开Research" }));
   await user.click(within(library).getByRole("checkbox", { name: `选择 ${firstTitle}` }));

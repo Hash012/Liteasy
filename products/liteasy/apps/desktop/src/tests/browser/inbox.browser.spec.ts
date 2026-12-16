@@ -89,7 +89,7 @@ test("opens the inbox from the activity bar and sends account-bound feedback", a
   await feedbackToggle.press("Space");
   await expect(feedbackToggle).toHaveAttribute("aria-expanded", "false");
   await expect(feedbackBody).toBeHidden();
-  await rail.getByRole("button", { name: "设置", exact: true }).click();
+  await rail.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await expect(inbox).toHaveAttribute("aria-pressed", "false");
   await expect(selectedActivity).toHaveCount(1);
   await page.reload();

@@ -103,7 +103,7 @@ export function buildImportJobsByDocumentId(workspaceStore: WorkspaceStore, impo
 }
 
 export function useWorkspaceActions({
-  processingPolicy = () => "on-open", processingReady, processingRecipe = () => "local-pdfjs/v1", processingStorage, processingScope = "local", processingActive = () => true,
+  processingPolicy = () => "on-open", processingReady, processingRecipe = () => "local-pdfjs/v2", processingStorage, processingScope = "local", processingActive = () => true,
   extractPaperChunks,
   extractPaperIndex,
   extractPaperResources,
@@ -460,7 +460,7 @@ export function useWorkspaceActions({
     const recipe = processingRecipe();
     const source = { ...workspaceStore.getState().workspaceSource };
     const taskKey = (paper: Paper) => JSON.stringify([processingScope, source, paper.contentHash ?? [paper.id, paper.sourcePath], "structured-fulltext", recipe, ocrLanguage]);
-    const matches = (paper: Paper, job?: ImportJob) => job?.sourcePath === (paper.sourcePath ?? "") && (!job.taskKey || job.taskKey === taskKey(paper));
+    const matches = (paper: Paper, job?: ImportJob) => job?.sourcePath === (paper.sourcePath ?? "") && job.taskKey === taskKey(paper);
     const valid = (paper: Paper) => {
       const current = workspaceStore.getState();
       const live = current.papers.find(item => item.id === paper.id);

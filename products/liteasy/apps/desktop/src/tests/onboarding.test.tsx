@@ -16,10 +16,10 @@ test("the tour restores useful pages without dropping existing tabs or custom re
   const result = createOnboardingLayout(layout);
   expect(JSON.stringify(layout)).toBe(before);
   expect(result.regions.left.itemIds).toEqual(["library", "notes", "artifact-library"]);
-  expect(result.regions.main.itemIds).toEqual(["help", "settings", "inbox"]);
+  expect(result.regions.main.itemIds).toEqual(["help", "settings", "inbox", "workflow-runs"]);
   expect(result.regions.right.itemIds).toEqual(["assistant"]);
   expect(result.regions.right.activeItemId).toBe("assistant");
-  expect(result.regions.bottom.itemIds).toEqual(["workflow-runs"]);
+  expect(result.regions.bottom.itemIds).toEqual([]);
   expect(result.regions["bar-research"].itemIds).toEqual(["paper-note"]);
   const all = Object.values(result.regions).flatMap(region => region.itemIds);
   expect(new Set(all).size).toBe(all.length);
@@ -46,7 +46,7 @@ test("first-run invitation is dismissible and manual replay resets layout and pr
   act(() => result.current.tour.start());
   expect(ports.leaveFocus).toHaveBeenCalledTimes(1);
   expect(ports.resetPaneSizes).toHaveBeenCalledTimes(1);
-  expect(ports.restoreVisibility).toHaveBeenCalledWith({ collapsed: { left: false, right: false, bottom: false }, hiddenRegions: [] });
+  expect(ports.restoreVisibility).toHaveBeenCalledWith({ collapsed: { left: false, right: false, bottom: true }, hiddenRegions: [] });
   expect(result.current.dock.layout.regions.left.activeItemId).toBe("library");
   expect(result.current.dock.dynamicItemRegions["unsaved-note"]).toBe("right");
   const inboxStep = onboardingSteps.findIndex((step) => step.id === "inbox");

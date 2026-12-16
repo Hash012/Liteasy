@@ -50,7 +50,7 @@ export function useWorkbenchStartController(input: {
     if (preset === "reading") {
       input.restoreVisibility({ collapsed: { left: true, right: true, bottom: true }, hiddenRegions: input.regionIds.filter(region => region !== "main") });
     } else {
-      input.restoreVisibility({ collapsed: { left: false, right: false, bottom: preset === "research" }, hiddenRegions: custom.current.hiddenRegions.filter(region => !["main", "left", "right", "bottom"].includes(region)) });
+      input.restoreVisibility({ collapsed: { left: false, right: false, bottom: true }, hiddenRegions: custom.current.hiddenRegions.filter(region => !["main", "left", "right", "bottom"].includes(region)) });
       input.open("library");
       input.open("assistant");
       if (preset === "processing") input.open("workflow-runs");
@@ -60,5 +60,6 @@ export function useWorkbenchStartController(input: {
     : busy ? "正在选择文件，请先完成当前选择。"
     : !input.files && !isTauri() ? "请在 Liteasy 桌面端使用系统文件选择器。" : undefined;
   const availability: WorkbenchCommandAvailability = unavailable ? { "open-note": unavailable, "open-folder": unavailable } : {};
+  if (!custom.current) availability["preset-custom"] = "本次运行尚无可恢复的自定义布局。";
   return { availability, notice, busy, reportError: setNotice, dismissNotice: () => setNotice(""), applyPreset, openNote: () => select("file"), openFolder: () => select("folder") };
 }

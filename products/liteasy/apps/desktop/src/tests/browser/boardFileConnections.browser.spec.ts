@@ -1,3 +1,4 @@
+import { openBoardWorkspace } from "./openBoardWorkspace";
 import { expect, test } from "@playwright/test";
 
 test("card midpoint drag creates persistent connections without moving or opening the cards", async ({
@@ -6,7 +7,7 @@ test("card midpoint drag creates persistent connections without moving or openin
   test.setTimeout(60000);
   await page.setViewportSize({ width: 1920, height: 1100 });
   await page.goto("/");
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const board = page.locator("section.object-workbench");
   await board.getByRole("button", { name: "添加笔记", exact: true }).click();
   for (const text of ["研究问题：量化误差", "论证与 AI review"]) {
@@ -93,7 +94,7 @@ test("a chosen Canvas file keeps real browser filesystem data and continues auto
   });
   await page.setViewportSize({ width: 1920, height: 1100 });
   await page.goto("/");
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const board = page.locator("section.object-workbench");
   await board.getByRole("button", { name: "添加笔记", exact: true }).click();
   await board.getByLabel("笔记内容", { exact: true }).fill("文件中的研究笔记");
@@ -142,7 +143,7 @@ test("a chosen Canvas file keeps real browser filesystem data and continues auto
 test("managed board storage uses its logical title across reload and reveals paths only on request", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const board = page.locator("section.object-workbench");
   await board.getByRole("button", { name: "切换或新建白板", exact: true }).click();
   await expect(board.getByRole("combobox", { name: "选择白板" })).toHaveText("研究白板");

@@ -63,7 +63,7 @@ test("AI guide uses real PDF geometry, persists, and shares clickable dashed exp
   await page.route("https://guide-parser.example.test/v1/pdf/mineru-extract", (route) => route.fulfill({ json: {
     pages: [{ page: 1, text }], markdown: `# 阅读测试\n\n${text}`, figures: []
   } }));
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "论文与推荐" }).click();
   await page.getByRole("combobox", { name: "论文内容解析" }).click();
   await page.getByRole("option", { name: "MinerU 兼容服务", exact: true }).click();

@@ -51,6 +51,7 @@ type ReaderPaneProps = {
   onGenerateGuide?: import("../features/paper-reading/literatureGuide").GuideGenerator;
   annotationStyle?: import("../features/paper-reading/useAnnotationStyle").AnnotationStyleController;
   onDocumentInfo?: (info: import("../features/pdf/pdfDocumentInfo").PdfDocumentInfo) => void;
+  variableAnalysis?: import("../features/paper-variables/PaperVariablesPanel").VariableAnalysisPort;
   onQuickAsk?: (request: PdfQuickAskRequest) => Promise<string>;
   onQuickAskTransfer?: (input: QuickAskTransferInput) => Promise<QuickAskTransferResult>;
   readingContent?: ReactNode | ((annotations: PdfReadingAnnotations) => ReactNode);
@@ -135,6 +136,7 @@ const defaultLayoutCollapsed: PaneCollapseState = {
 export function ReaderPane({
   selectionLookup,
   onDocumentInfo,
+  variableAnalysis,
   onQuickAsk,
   onQuickAskTransfer,
   onGenerateGuide,
@@ -244,6 +246,7 @@ export function ReaderPane({
                 : <><div className="reader-reading-actions">{readingModeControls}</div>{readingContent}</>}
             </section> : undefined}
             onDocumentInfo={onDocumentInfo}
+            variableAnalysis={variableAnalysis}
             onQuickAsk={onQuickAsk}
             onQuickAskTransfer={onQuickAskTransfer}
             readingControls={<>{thinReadingButton}{readingContent

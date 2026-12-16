@@ -47,7 +47,7 @@ test("long PDFs release distant pages while a Vault lists metadata and opens onl
   await expect(page.locator('.pdf-page-shell[data-page="170"] .pdf-text-layer')).toContainText("readable");
   await expect.poll(() => pageOne.locator("canvas").evaluate((canvas: HTMLCanvasElement) => canvas.width)).toBe(0);
   expect(await liveCanvases()).toBeLessThanOrEqual(6);
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
   await expect(notes.getByRole("button", { name: "查看笔记 note-000.md", exact: true })).toBeVisible({ timeout: 45_000 });

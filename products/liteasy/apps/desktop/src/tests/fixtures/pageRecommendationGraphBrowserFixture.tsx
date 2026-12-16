@@ -39,7 +39,9 @@ export async function mountPageRecommendationGraphFixture(
   if (!container) throw new Error("Page recommendation graph fixture mount point is missing.");
   document.documentElement.style.overflowX = "hidden";
   document.body.style.margin = "0";
+  document.documentElement.style.width = "100%";
   container.style.minHeight = "100vh";
+  container.style.width = "100%";
   createRoot(container).render(<PageRecommendationGraphFixture variant={variant} />);
   await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 }

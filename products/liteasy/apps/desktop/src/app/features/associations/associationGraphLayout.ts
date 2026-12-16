@@ -257,7 +257,7 @@ export function layoutAssociationPageGraph({
   multiAnchorPaperKeys,
   paperKeyBySource,
   sourcesByAnchor
-}: PageGraphInput): PageGraph {
+}: PageGraphInput, step = relaxationStep): PageGraph {
   const hiddenCountByAnchor: Record<string, number> = {};
   type Placement = {
     anchorId: string;
@@ -389,7 +389,7 @@ export function layoutAssociationPageGraph({
     for (let round = 1; round <= relaxationRounds; round += 1) {
       if (!occupied.some((box) => overlaps(nodeBox(entry.isDot, left, top), box))) break;
       const spin = entry.angle + round * 0.55;
-      const distance = round * relaxationStep;
+      const distance = round * step;
       left = clampLeft(entry.left + Math.cos(spin) * distance);
       top = clampTop(entry.top + Math.sin(spin) * distance);
     }
@@ -1436,7 +1436,7 @@ function candidateIsAccepted(candidate: AssociationLayoutQuality, baseline: Asso
     candidate.weightedStress <= baseline.weightedStress + 1e-9;
 }
 
-function layoutConstrainedAssociationPageGraphAttempt(input: PageGraphInput): ConstrainedPageGraph {
+function layoutConstrainedAssociationPageGraphAttempt(input: PageGraphInput, step = relaxationStep): ConstrainedPageGraph {
   const searchDiagnostics: AssociationLayoutSearchDiagnostics = {
     initialSlotCandidateEvaluations: 0,
     repairCandidateEvaluations: 0,
@@ -1445,7 +1445,7 @@ function layoutConstrainedAssociationPageGraphAttempt(input: PageGraphInput): Co
     sideVariantsEvaluated: 0,
     softVariantsEvaluated: 0
   };
-  const baseline = layoutAssociationPageGraph(input);
+  const baseline = layoutAssociationPageGraph(input, step);
   const baselineQuality = evaluateAssociationLayout(input, baseline);
   const preferredSides = sideAssignments(input, baseline);
   const anchorValueById = new Map([...preferredSides.keys()].map((anchorId) => [
@@ -1670,6 +1670,11 @@ export function layoutConstrainedAssociationPageGraph(input: PageGraphInput): Co
   const full = layoutConstrainedAssociationPageGraphAttempt(input);
   if (hardViolationCount(full.quality) === 0) return full;
 
+  // Try finer radial spacing before hiding sources on narrow multi-column canvases.
+  if (input.frameWidth >= 520 && input.frameWidth < 900) {
+    const compact = layoutConstrainedAssociationPageGraphAttempt(input, pageGraphNodeHeight / 5);
+    if (hardViolationCount(compact.quality) === 0) return compact;
+  }
   const coverageInput = coveragePageGraphInput(input);
   const fullSourceCount = Object.values(input.sourcesByAnchor)
     .reduce((count, sources) => count + sources.length, 0);

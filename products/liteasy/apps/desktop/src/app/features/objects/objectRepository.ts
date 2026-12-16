@@ -1708,6 +1708,18 @@ export function createObjectRepository(
     restoreBoardLayout,
     listPlacements,
     commitOperation,
+    async renameBoard(ref: ObjectRef, title: string) {
+      const head = await storage.get(headKey(ref.objectId));
+      const current = readObject(head);
+      if (current.kind !== "workspace.board" || current.lifecycle !== "active")
+        throw new ObjectStoreError("capability_denied", "白板不可编辑。");
+      if (current.revision !== ref.revision)
+        throw new ObjectStoreError("revision_conflict", "白板已变化，请刷新后重试。");
+      if (current.title === title) return current;
+      const next = make({ ...current, ...current.provenance, title }, current);
+      await storage.commit(objectChanges(next, head));
+      return next;
+    },
     editNote,
     editPlacement,
     copy,

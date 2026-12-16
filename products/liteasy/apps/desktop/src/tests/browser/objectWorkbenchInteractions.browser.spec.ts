@@ -1,3 +1,4 @@
+import { openBoardWorkspace } from "./openBoardWorkspace";
 import { expect, test, type Locator } from "@playwright/test";
 
 const geometry = (card: Locator) => card.evaluate((element) => {
@@ -12,7 +13,7 @@ test.beforeEach(async ({ page }) => {
 test("blank double click edits a new note, Escape saves, and selected cards move together", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1100 });
   await page.goto("/");
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const board = page.locator("section.object-workbench");
   const viewport = board.getByLabel("白板卡片区域", { exact: true });
   await viewport.dblclick({ position: { x: 120, y: 100 } });
@@ -58,7 +59,7 @@ test("resting cards drag by their content, resize from visible edges and keep th
 }) => {
   await page.setViewportSize({ width: 1920, height: 1100 });
   await page.goto("/");
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const board = page.locator("section.object-workbench");
   await board.getByRole("button", { name: "添加笔记", exact: true }).click();
   await board
@@ -121,7 +122,7 @@ test("board closes from details, notes edit in place, every resize handle works,
 }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 1100 });
   await page.goto("/");
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   await page.getByRole("button", { name: "添加笔记", exact: true }).click();
   await page.getByLabel("笔记内容", { exact: true }).fill("单击编辑的研究笔记");
   await page.getByRole("button", { name: "新建笔记", exact: true }).click();
@@ -190,7 +191,7 @@ test("board closes from details, notes edit in place, every resize handle works,
   await expect(board.getByLabel("内容详情", { exact: true })).toBeVisible();
   await board.getByRole("button", { name: "关闭白板", exact: true }).click();
   await expect(board).not.toBeVisible();
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   await expect(board.getByLabel("内容详情", { exact: true })).not.toBeVisible();
   await page.reload();
   await expect(board).toBeVisible();
@@ -259,12 +260,12 @@ for (const mode of ["live", "manual"] as const) {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto("/");
     if (mode === "manual") {
-      await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置", exact: true }).click();
+      await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true }).click();
       const settings = page.getByRole("region", { name: "应用设置" });
       await settings.getByRole("button", { name: "外观与阅读" }).click();
       await settings.getByRole("radio", { name: "手动切换 · 编辑、保存、阅读" }).check();
     }
-    await page.getByRole("button", { name: "研究白板", exact: true }).click();
+    await openBoardWorkspace(page);
     const board = page.locator("section.object-workbench");
     const viewport = board.getByLabel("白板卡片区域", { exact: true });
     await expect(viewport).toBeVisible();

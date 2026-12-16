@@ -20,7 +20,7 @@ describe("ActivityBar", () => {
     const { rerender } = render(<ActivityBar activeView="library" onSelectView={onSelectView} />);
     const nav = screen.getByRole("navigation", { name: "左边栏导航" });
     expect(within(nav).getByRole("button", { name: "文献库", pressed: true })).toHaveClass("active");
-    for (const [view, name] of [["settings", "设置"], ["assistant", "Agent"], ["notes", "笔记"], ["help", "帮助"], ["extension-library", "扩展"], ["board", "研究白板"]]) {
+    for (const [view, name] of [["settings", "设置与帮助"], ["assistant", "AI 对话"], ["notes", "笔记与白板"], ["help", "设置与帮助"], ["extension-library", "设置与帮助"], ["board", "笔记与白板"]]) {
       rerender(<ActivityBar activeView={view} onSelectView={onSelectView} />);
       expect(within(nav).getByRole("button", { pressed: true })).toHaveAccessibleName(name);
       expect(within(nav).getByRole("button", { pressed: true })).toHaveClass("active");
@@ -28,16 +28,16 @@ describe("ActivityBar", () => {
     rerender(<ActivityBar activeView="pdf-paper" onSelectView={onSelectView} />);
     expect(within(nav).queryByRole("button", { pressed: true })).not.toBeInTheDocument();
   });
-  test("offers independent Agent and help entries after their dock tabs are closed", async () => {
+  test("offers AI chat and combined settings entries after their dock tabs are closed", async () => {
     const user = userEvent.setup();
     const onSelectView = vi.fn();
     render(<ActivityBar activeView="library" onSelectView={onSelectView} />);
     const nav = screen.getByRole("navigation", { name: "左边栏导航" });
-    await user.click(within(nav).getByRole("button", { name: "Agent", exact: true }));
+    await user.click(within(nav).getByRole("button", { name: "AI 对话", exact: true }));
     expect(onSelectView).toHaveBeenNthCalledWith(1, "assistant");
-    await user.click(within(nav).getByRole("button", { name: "帮助", exact: true }));
-    expect(onSelectView).toHaveBeenNthCalledWith(2, "help");
-    expect(within(nav).getByRole("button", { name: "Agent", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await user.click(within(nav).getByRole("button", { name: "设置与帮助", exact: true }));
+    expect(onSelectView).toHaveBeenNthCalledWith(2, "settings");
+    expect(within(nav).getByRole("button", { name: "AI 对话", exact: true })).toHaveAttribute("aria-pressed", "false");
   });
   test("keeps organization under the profile and omits unfinished research navigation", async () => {
     const onSelectView = vi.fn();
@@ -60,9 +60,9 @@ describe("ActivityBar", () => {
     expect(profileButton).toBeInTheDocument();
     expect(profileButton).toHaveAccessibleName("个人中心 · 未登录");
     expect(profileButton.querySelector(".activity-login-badge")).toBeNull();
-    expect(within(activityBar).getByRole("button", { name: "设置" })).toBeInTheDocument();
+    expect(within(activityBar).getByRole("button", { name: "设置与帮助" })).toBeInTheDocument();
 
-    await user.click(within(activityBar).getByRole("button", { name: "设置" }));
+    await user.click(within(activityBar).getByRole("button", { name: "设置与帮助" }));
     expect(onSelectView).toHaveBeenCalledWith("settings");
 
     await user.click(within(activityBar).getByRole("button", { name: "产物库" }));
@@ -103,10 +103,17 @@ describe("ActivityBar", () => {
 });
 
 
-test("double clicking the library opens the expanded window once", async () => {
+test("double clicking the library keeps the normal dock layout", async () => {
   const expand = vi.fn(); const select = vi.fn();
   render(<ActivityBar activeView="library" onSelectView={select} onExpandLibrary={expand} />);
   await userEvent.dblClick(screen.getByRole("button", { name: "文献库" }));
-  expect(expand).toHaveBeenCalledOnce();
+  expect(expand).not.toHaveBeenCalled();
   expect(select).toHaveBeenCalledExactlyOnceWith("library");
+});
+
+test("keeps the seven activities in workspace order", () => {
+  render(<ActivityBar activeView={undefined} onSelectView={vi.fn()} />);
+  expect(screen.getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual([
+    "文献库", "产物库", "笔记与白板", "AI 对话", "站内信", "个人中心 · 已登录", "设置与帮助"
+  ]);
 });

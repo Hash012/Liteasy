@@ -95,14 +95,15 @@ export const NOTES_ROOT = "root";
 export const NOTES_EXTERN = "extern";
 export const NOTES_EXTERN_LABEL = "外部笔记";
 export const DEFAULT_NOTES_FOLDERS: NotesFolder[] = [
-  { folderId: "default", parentId: NOTES_ROOT, name: "Liteasy", system: true },
-  ...[["note", "个人笔记"], ["paper", "论文笔记"], ["artifact", "产物笔记"], ["board", "白板"]].map(([id, name]) => ({
+  { folderId: "default", parentId: NOTES_ROOT, name: "笔记", system: true },
+  ...[["note", "个人笔记"], ["paper", "论文笔记"], ["artifact", "产物笔记"]].map(([id, name]) => ({
     folderId: `default/${id}`,
     parentId: "default",
     name,
     system: true,
   })),
   { folderId: NOTES_EXTERN, parentId: NOTES_ROOT, name: NOTES_EXTERN_LABEL, system: true },
+  { folderId: "default/board", parentId: NOTES_ROOT, name: "白板", system: true },
 ];
 export function noteIconKey(item: NotesItem): string {
   return item.object ? `object:${item.object.objectId}` : item.key;

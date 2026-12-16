@@ -67,7 +67,7 @@ test("shared Markdown stays readable in light, dark and narrow readers and respe
     } });
   }, document);
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
   await notes.getByRole("treeitem", { name: "外部笔记/Typography", exact: true }).click();

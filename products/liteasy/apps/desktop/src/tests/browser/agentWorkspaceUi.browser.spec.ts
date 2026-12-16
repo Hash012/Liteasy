@@ -31,7 +31,7 @@ test("finds a note by a partial name, saves through real Agent tools, and presen
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
   const rail = page.getByRole("navigation", { name: "左边栏导航" });
-  await rail.getByRole("button", { name: "笔记", exact: true }).click();
+  await rail.getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   for (const [name, text] of [["CicN.md", "# CicN"], ["Cicada资料.md", "# Cicada 资料\nCicada 使用乐观并发控制与多版本数据管理，降低事务竞争成本。"]]) {
     const chooser = page.waitForEvent("filechooser");
@@ -39,7 +39,7 @@ test("finds a note by a partial name, saves through real Agent tools, and presen
     await (await chooser).setFiles({ name, mimeType: "text/markdown", buffer: Buffer.from(text) });
     await expect(notes.getByRole("button", { name: `查看笔记 ${name}`, exact: true })).toBeVisible();
   }
-  await rail.getByRole("button", { name: "设置", exact: true }).click();
+  await rail.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByLabel("AI 接入方式").selectOption("direct");
   await page.getByLabel("模型 ID", { exact: true }).fill("browser-agent-workspace");
   await page.getByLabel("API key", { exact: true }).fill("browser-fixture-key");

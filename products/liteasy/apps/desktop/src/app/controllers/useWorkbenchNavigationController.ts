@@ -53,12 +53,9 @@ export function useWorkbenchNavigationController(input: {
     },
     open(item: DockItemId, settingsSection?: SettingsSectionId) {
       if (item === "settings" && settingsSection) setSettingsRequest(current => ({ section: settingsSection, nonce: (current?.nonce ?? 0) + 1 }));
-      // Settings is a workspace page, including for users with an old sidebar layout.
-      const fixedRegion = item === "metadata-editor" ? "right" : item === "settings" || item === "recommendation-reader" ? "main" : undefined;
       const currentRegion = input.dock.findItemRegion(item);
-      const region = fixedRegion ?? currentRegion ?? dockItemRegistry[item].preferredRegion;
-      if (fixedRegion && currentRegion !== fixedRegion) input.dock.moveItem(item, fixedRegion);
-      else if (!currentRegion) input.dock.openItem(item);
+      const region = currentRegion ?? dockItemRegistry[item].preferredRegion;
+      if (!currentRegion) input.dock.openItem(item);
       reveal(region);
       input.activate(region, item);
     },

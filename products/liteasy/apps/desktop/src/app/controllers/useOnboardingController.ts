@@ -9,6 +9,7 @@ export function useOnboardingController(input: {
   restoreVisibility(value: { collapsed: { left: boolean; right: boolean; bottom: boolean }; hiddenRegions: DockRegionId[] }): void;
   activate(region: DockRegionId, item: DockItemId): void;
   open(item: DockItemId): void;
+  openSettings(): void;
   openManual(article: string): void;
   leaveFocus(): void;
   closeBoard(): void;
@@ -29,6 +30,7 @@ export function useOnboardingController(input: {
     const step = onboardingSteps[next];
     if (!step) return;
     if (step.article) latest.current.openManual(step.article);
+    else if (step.page === "settings") latest.current.openSettings();
     else if (step.page) latest.current.open(step.page);
     setIndex(next);
   }
@@ -54,7 +56,7 @@ export function useOnboardingController(input: {
       current.leaveFocus(); current.closeBoard();
       current.dock.replaceLayout(createOnboardingLayout(current.dock.layout));
       current.resetPaneSizes();
-      current.restoreVisibility({ collapsed: { left: false, right: false, bottom: false },
+      current.restoreVisibility({ collapsed: { left: false, right: false, bottom: true },
         hiddenRegions: Object.keys(current.dock.layout.regions).filter(id => !["left", "main", "right", "bottom"].includes(id)) as DockRegionId[] });
       for (const [region, item] of [["left", "library"], ["right", "assistant"], ["main", "help"]] as const) current.activate(region, item);
       current.openManual("getting-started.basics");

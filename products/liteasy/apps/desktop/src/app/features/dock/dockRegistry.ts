@@ -15,8 +15,9 @@ const coreDockItems: Record<CoreDockItemId, DockItemDescriptor> = {
   "extension-library": { allowedRegions: sideToolRegions, id: "extension-library", preferredRegion: "main", title: "扩展" },
   "workflow-studio": { allowedRegions: sideToolRegions, id: "workflow-studio", preferredRegion: "main", title: "制作工作台" },
   "recommendation-reader": { allowedRegions: sideToolRegions, id: "recommendation-reader", preferredRegion: "main", title: "论文详情" },
+  "recommendation-discovery": { allowedRegions: sideToolRegions, id: "recommendation-discovery", preferredRegion: "main", title: "关联推荐" },
   "paper-note": { allowedRegions: sideToolRegions, id: "paper-note", preferredRegion: "main", title: "论文笔记" },
-  "note-editor": { allowedRegions: ["main"], id: "note-editor", preferredRegion: "main", title: "笔记编辑" },
+  "note-editor": { allowedRegions: sideToolRegions, id: "note-editor", preferredRegion: "main", title: "笔记编辑" },
   "note-file-reader": { allowedRegions: sideToolRegions, id: "note-file-reader", preferredRegion: "main", title: "Markdown" },
   "document-reader": {
     allowedRegions: sideToolRegions,
@@ -53,7 +54,7 @@ const coreDockItems: Record<CoreDockItemId, DockItemDescriptor> = {
     allowedRegions: sideToolRegions,
     id: "settings",
     preferredRegion: "main",
-    title: "设置",
+    title: "设置与帮助",
   },
   assistant: {
     allowedRegions: sideToolRegions,
@@ -71,12 +72,12 @@ const coreDockItems: Record<CoreDockItemId, DockItemDescriptor> = {
     allowedRegions: sideToolRegions,
     id: "notes",
     preferredRegion: "left",
-    title: "笔记",
+    title: "笔记与白板",
   },
   board: {
     allowedRegions: sideToolRegions,
     id: "board",
-    preferredRegion: "right",
+    preferredRegion: "main",
     title: "研究白板",
   },
   artifacts: {
@@ -95,8 +96,12 @@ export function registerExtensionDockItem(descriptor: DockItemDescriptor) {
   if (!isExtensionDockItemId(descriptor.id)) throw new Error("扩展页面标识无效。");
   const key = descriptor.id;
   if (extensionItems.has(key)) throw new Error("页面已注册。");
-  extensionItems.set(key, descriptor);
-  return () => { if (extensionItems.get(key) === descriptor) extensionItems.delete(key); };
+  const registered = { ...descriptor,
+    preferredRegion: descriptor.preferredRegion === "bottom" ? "main" as const : descriptor.preferredRegion,
+    allowedRegions: descriptor.allowedRegions.map(region => region === "bottom" ? "main" : region),
+  };
+  extensionItems.set(key, registered);
+  return () => { if (extensionItems.get(key) === registered) extensionItems.delete(key); };
 }
 // Valid missing extensions get a placeholder descriptor so layouts/history remain intact.
 export const dockItemRegistry = new Proxy(coreDockItems as Record<DockItemId, DockItemDescriptor>, {

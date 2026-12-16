@@ -114,7 +114,7 @@ test("posts only model input and a request id to the cloud endpoint", async () =
     }
   });
   expect(requests).toHaveLength(1);
-  expect(JSON.parse(requests[0].body)).toEqual({ prompt: "Explain BERT" });
+  expect(JSON.parse(requests[0].body)).toEqual({ capability: "other", prompt: "Explain BERT" });
   expect(requests[0].headers["X-Idempotency-Key"]).toMatch(/^[a-f0-9-]{36}$/);
   expect(requests[0].url).toBe("https://liteasy.example.com/model-proxy/v1/model/generate");
 });
@@ -135,6 +135,7 @@ test("forwards an artifact's structured output contract to the backend", async (
   });
 
   await client({
+    capability: "thin_reading",
     model: "gpt-6.1-terra",
     outputFormat: {
       name: "liteasy_thin_reading",
@@ -146,6 +147,7 @@ test("forwards an artifact's structured output contract to the backend", async (
   });
 
   expect(JSON.parse(requestBody)).toMatchObject({
+    capability: "thin_reading",
     outputFormat: {
       name: "liteasy_thin_reading",
       schema: { type: "object" },

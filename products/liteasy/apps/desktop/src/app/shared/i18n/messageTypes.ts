@@ -229,6 +229,7 @@ export interface MessageParameters {
   "settings.page.aria": undefined;
   "settings.page.description": undefined;
   "settings.page.title": undefined;
+  "settings.primary.settings": undefined;
   "settings.prompts.label": { "task": string | number };
   "settings.recommendations.aria": undefined;
   "settings.search.clear": undefined;
@@ -276,6 +277,7 @@ export interface MessageParameters {
   "settings.section.webdav.description": undefined;
   "settings.section.webdav.title": undefined;
   "shell.artifacts": undefined;
+  "shell.assistant": undefined;
   "shell.assistant.tooltip": { "shortcut": string | number };
   "shell.help": undefined;
   "shell.helpTooltip": undefined;

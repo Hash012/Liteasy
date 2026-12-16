@@ -1,3 +1,4 @@
+import { openBoardWorkspace } from "./openBoardWorkspace";
 import { expect, test } from "@playwright/test";
 
 test("Obsidian Canvas retains groups and media references while moving contained cards and saving edits", async ({ page }, info) => {
@@ -18,7 +19,7 @@ test("Obsidian Canvas retains groups and media references while moving contained
   });
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const board = page.locator("section.object-workbench");
   await board.getByRole("button", { name: "打开白板文件", exact: true }).click();
   const group = board.locator('.object-placement[data-placement-id="group"]');
@@ -77,7 +78,7 @@ test("Notes preserves a nested Vault tree and customized icons across reload", a
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();
   await page.getByRole("menuitem", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();

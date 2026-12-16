@@ -9,7 +9,7 @@ test("dragging settings across chat clears previews on leave, cancellation and d
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.goto("/");
   await page.getByRole("tab", { name: "Liteasy Chat", exact: true }).press("Alt+Shift+ArrowDown");
-  const source = page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置", exact: true });
+  const source = page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true });
   const bottom = page.locator('[data-region="bottom"]');
   const chat = bottom.locator(".assistant-pane");
   const draft = bottom.getByPlaceholder("输入你的问题或命令");
@@ -36,11 +36,11 @@ test("dragging settings across chat clears previews on leave, cancellation and d
   await source.dragTo(chat);
   const settings = bottom.getByRole("region", { name: "应用设置" });
   await expect(settings.getByRole("textbox", { name: "搜索设置" })).toBeVisible();
-  await expect(bottom.getByRole("tab", { name: "设置", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(bottom.getByRole("tab", { name: "设置与帮助", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".dock-drop-overlay")).toHaveCount(0);
   await bottom.getByRole("tab", { name: "Liteasy Chat", exact: true }).click();
   await expect(draft).toHaveValue("拖拽取消后保留草稿");
-  await bottom.getByRole("tab", { name: "设置", exact: true }).click();
+  await bottom.getByRole("tab", { name: "设置与帮助", exact: true }).click();
   await page.reload();
   await expect(settings.getByRole("textbox", { name: "搜索设置" })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".dock-drop-overlay")).toHaveCount(0);

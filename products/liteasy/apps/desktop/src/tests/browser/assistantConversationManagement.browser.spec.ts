@@ -24,7 +24,7 @@ test("compact conversation rows manage real titles, export and delete across res
   await page.setViewportSize({ width: 1800, height: 1000 });
   await page.goto("/");
   await expect(page.getByText("需要区分采样偏差与测量误差。", { exact: true })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "AI 与助手", exact: true }).click();
   await page.getByRole("combobox", { name: "AI 接入方式" }).click();
   await page.getByRole("option", { name: /自备 API key/ }).click();

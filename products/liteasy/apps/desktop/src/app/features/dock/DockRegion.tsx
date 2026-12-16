@@ -64,6 +64,7 @@ function getDockItemIcon(itemId: DockItemId) {
     case "metadata-editor":
     case "document-reader":
     case "recommendation-reader":
+    case "recommendation-discovery":
       return <BookRegular />;
     case "organization":
       return <PeopleRegular />;
@@ -371,7 +372,7 @@ export function DockRegion({
       return;
     }
     const targetByKey: Partial<Record<string, DockRegionId>> = {
-      ArrowDown: "bottom",
+      ArrowDown: "main",
       ArrowLeft: "left",
       ArrowRight: "right",
       ArrowUp: "main",
@@ -390,7 +391,7 @@ export function DockRegion({
   ) {
     if (event.altKey && event.shiftKey) {
       const targetByKey: Partial<Record<string, DockRegionId>> = {
-        ArrowDown: "bottom",
+        ArrowDown: "main",
         ArrowLeft: "left",
         ArrowRight: "right",
         ArrowUp: "main",
@@ -606,9 +607,9 @@ export function DockRegion({
                 </MenuPopover>
               </Menu>
             ) : null}
-            {onCollapseRegion ? <Tooltip content={`收起${regionLabel}面板，保留已打开页面`} relationship="description">
-              <Button appearance="subtle" size="small" aria-label={`收起${regionLabel}面板`}
-                icon={<DismissRegular />} onClick={onCollapseRegion} />
+            {onCloseRegion ? <Tooltip content={`关闭${regionLabel}面板中的所有页面`} relationship="description">
+              <Button appearance="subtle" size="small" aria-label={`关闭${regionLabel}面板中的所有页面`}
+                icon={<DismissRegular />} onClick={onCloseRegion} />
             </Tooltip> : null}
           </div>
         </div>

@@ -116,7 +116,7 @@ test("finds centralized settings and restores automatic lookup preferences after
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.goto("/");
   async function openSettings() {
-    await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true }).click();
     const settings = page.getByRole("region", { name: "应用设置" });
     await settings.getByRole("textbox", { name: "搜索设置" }).fill("查词");
     return settings;
@@ -144,7 +144,7 @@ test("automatically queries a reading-mode word with its sentence and shares the
     pages: [{ page: 1, text: sentence }], markdown: `# Methods\n\n${sentence}`, figures: [],
   } }));
   await openReader(page, "importable");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "论文与推荐" }).click();
   await page.getByLabel("论文内容解析").click();
   await page.getByRole("option", { name: "MinerU 兼容服务", exact: true }).click();

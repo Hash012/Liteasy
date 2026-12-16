@@ -21,7 +21,7 @@ test("keeps a failed thin-reading draft across reload and resumes with the origi
       `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n` + (recover ? "data: [DONE]\n\n" : "") });
   });
   await page.goto("/?pdf-highlight-fixture#importable");
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByLabel("AI 接入方式").selectOption("direct");
   await page.getByLabel("模型 ID", { exact: true }).fill("original-model");
   await page.getByLabel("API key", { exact: true }).fill("browser-only-key");
@@ -41,7 +41,7 @@ test("keeps a failed thin-reading draft across reload and resumes with the origi
   await page.getByRole("button", { name: "查看 Agent 执行过程", exact: true }).click();
   await page.getByRole("button", { name: "正文草稿", exact: true }).click();
   await expect(page.getByText("已经解释了外部记忆的方法，", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByLabel("模型 ID", { exact: true }).fill("new-setting-model");
   await page.getByLabel("API key", { exact: true }).fill("browser-only-key");
   await page.getByRole("button", { name: "保存并测试", exact: true }).click();
@@ -75,7 +75,7 @@ test("configures MinerU, switches to reading mode, and restores the extracted ma
   await page.getByRole("textbox", { name: "资产分类" }).fill("已解析");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "编辑资产分类与标签" })).toHaveCount(0);
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByLabel("论文内容解析").selectOption("custom");
   await page.getByLabel("MinerU API 地址").fill("https://mineru.example.test");
   await page.getByLabel("mineru API key", { exact: true }).fill("browser-mineru-key");
@@ -117,7 +117,7 @@ test("repairs a reasoning response with an empty summary into readable thin-read
       `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n` });
   });
   await page.goto("/?pdf-highlight-fixture#importable");
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByLabel("AI 接入方式").selectOption("direct");
   await page.getByLabel("模型 ID", { exact: true }).fill("recovery-model");
   await page.getByLabel("API key", { exact: true }).fill("browser-only-key");
@@ -157,7 +157,7 @@ test("generates compact Markdown layers and deepens a triple-bracket term with o
       `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n` });
   });
   await page.goto("/?pdf-highlight-fixture#importable");
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByLabel("AI 接入方式").selectOption("direct");
   await page.getByLabel("模型 ID", { exact: true }).fill("compact-reading-model");
   await page.getByLabel("API key", { exact: true }).fill("browser-only-key");

@@ -12,14 +12,14 @@ const boundary: DockBoundaryResize = {
   defaultWeights: { left: 24, main: 52, right: 24 },
 };
 
-test("accumulates all pointer moves even before React renders, persisting both widths", () => {
+test("accumulates all pointer moves even before React renders, keeping both widths in memory", () => {
   const { result } = renderHook(useDockLayout);
   const resize = result.current.resizeBoundary;
   act(() => { for (let i = 0; i < 30; i++) resize(boundary); });
   expect(result.current.layout.regionWidths.left).toBeCloseTo(36);
   expect(result.current.layout.regionWidths.main).toBeCloseTo(40);
   expect(result.current.layout.regionWidths.right).toBeUndefined();
-  expect(loadDockLayout().regionWidths).toEqual(result.current.layout.regionWidths);
+  expect(loadDockLayout().regionWidths).toEqual({});
 });
 
 test("clamps the pair together at a limit and immediately responds when dragging back", () => {

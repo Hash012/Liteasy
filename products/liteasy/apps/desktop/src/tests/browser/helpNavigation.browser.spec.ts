@@ -1,3 +1,4 @@
+import { openBoardWorkspace } from "./openBoardWorkspace";
 import { expect, test } from "@playwright/test";
 
 test("Agent and help remain reachable after closing, moving and reopening the workbench", async ({
@@ -6,7 +7,8 @@ test("Agent and help remain reachable after closing, moving and reopening the wo
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
   const nav = page.getByRole("navigation", { name: "左边栏导航" });
-  const agent = nav.getByRole("button", { name: "Agent", exact: true });
+  const agent = nav.getByRole("button", { name: "AI 对话", exact: true });
+  await agent.click();
   await page
     .getByRole("button", { name: "关闭 Liteasy Chat", exact: true })
     .click();
@@ -15,7 +17,7 @@ test("Agent and help remain reachable after closing, moving and reopening the wo
   ).toHaveCount(0);
   await page.reload();
   await expect(agent).toHaveAttribute("aria-pressed", "false");
-  await nav.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   await expect(
     page.getByRole("region", { name: "研究白板", exact: true }),
   ).toBeVisible();
@@ -30,16 +32,16 @@ test("Agent and help remain reachable after closing, moving and reopening the wo
   await page
     .getByRole("tab", { name: "Liteasy Chat", exact: true })
     .press("Alt+Shift+ArrowDown");
-  await agent.click();
+  await expect(page.locator(".dock-region-bottom")).toHaveCount(0);
   await expect(
     page
-      .locator(".dock-region-bottom")
+      .locator('[data-region="right"]')
       .getByRole("tab", { name: "Liteasy Chat", exact: true }),
   ).toBeVisible();
   await page
     .getByRole("tab", { name: "Liteasy Chat", exact: true })
     .press("Alt+Shift+ArrowRight");
-  await nav.getByRole("button", { name: "帮助", exact: true }).click();
+  await page.keyboard.press("F1");
   const help = page.getByRole("region", { name: "帮助", exact: true });
   await expect(
     help.getByRole("navigation", { name: "帮助目录" }),
@@ -48,7 +50,7 @@ test("Agent and help remain reachable after closing, moving and reopening the wo
   await expect(help.locator(".help-results li")).toHaveCount(2);
   await help.getByRole("textbox", { name: "搜索帮助" }).fill("no-such-manual-topic-123");
   await expect(help).toContainText("没有匹配的帮助条目");
-  await page.getByRole("button", { name: "关闭 帮助", exact: true }).click();
+  await page.getByRole("button", { name: "关闭 设置与帮助", exact: true }).click();
   await expect(help).toHaveCount(0);
   await page.keyboard.press("F1");
   await expect(help).toBeVisible();
@@ -68,6 +70,8 @@ test("Agent and help remain reachable after closing, moving and reopening the wo
     animations: "disabled",
   });
   await page.reload();
+  await expect(help).not.toBeVisible();
+  await page.keyboard.press("F1");
   await expect(help).toBeVisible();
   await expect(agent).toBeVisible();
 });

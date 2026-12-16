@@ -1,3 +1,4 @@
+import { openBoardWorkspace } from "./openBoardWorkspace";
 import { expect, test } from "@playwright/test";
 
 test("application zoom and font settings persist while the frame stays inside the viewport", async ({
@@ -24,7 +25,7 @@ test("application zoom and font settings persist while the frame stays inside th
   await expectViewportFit();
   await page.keyboard.press("Control+-");
   await expect(root).toHaveCSS("zoom", "1");
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   const settings = page.getByLabel("View 显示设置", { exact: true });
   await settings
     .getByRole("combobox", { name: "显示比例", exact: true })
@@ -106,7 +107,7 @@ test("the PDF reader and research board retain reachable edges at 200 percent", 
     expect(stage!.y + stage!.height).toBeLessThanOrEqual(1000);
   };
   await assertReaderBounds();
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const workbench = page.locator(".object-workbench");
   await expect(workbench).toBeVisible();
   const panel = await workbench.boundingBox();

@@ -86,12 +86,12 @@ test("replay preserves an unsaved note while normalizing a moved help page", asy
   await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
   const source = page.locator(".note-editor-workspace").getByRole("textbox", { name: "Markdown 源码", exact: true });
   await source.fill("不要丢掉的草稿\n\nThis is my own research.");
-  await nav.getByRole("button", { name: "帮助", exact: true }).click();
+  await page.keyboard.press("F1");
   await page.getByRole("button", { name: "播放新手导览", exact: true }).click({ timeout: 10000 });
   await expect(page.locator('[data-tour-target="library"]')).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-region="main"] [data-tour-page="help"]')).toBeVisible();
-  await nav.getByRole("button", { name: "笔记", exact: true }).click();
+  await nav.getByRole("button", { name: "笔记与白板", exact: true }).click();
   await notes.getByRole("button", { name: "新建", exact: true }).click({ timeout: 10000 });
   await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
   await expect(source).toContainText("不要丢掉的草稿");

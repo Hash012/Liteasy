@@ -7,7 +7,7 @@ test("an imported note exposes its location and visual preview before becoming r
   page.on("pageerror", (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   const chooser = page.waitForEvent("filechooser");
   await notes.getByRole("button", { name: "导入 Markdown 文件", exact: true }).click();

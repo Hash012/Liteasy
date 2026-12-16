@@ -1,3 +1,4 @@
+import { openBoardWorkspace } from "./openBoardWorkspace";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
@@ -77,7 +78,7 @@ test("a stored PDF review remains editable after reload and follows its entry on
   await expect(pdfPage.locator(".pdf-text-layer")).not.toBeEmpty({ timeout: 30_000 });
   await page.screenshot({ path: testInfo.outputPath("pdf-entry-review.png"), fullPage: true, animations: "disabled" });
 
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   await summary.dragTo(page.getByLabel("白板卡片区域", { exact: true }));
   const card = page.locator(".object-placement");
   await expect(card).toHaveCount(1);

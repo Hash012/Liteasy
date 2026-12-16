@@ -9,7 +9,7 @@ test("help reviews and downloads an environment-only package locally; reload ret
   });
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "帮助", exact: true }).click();
+  await page.keyboard.press("F1");
   const help = page.getByRole("region", { name: "帮助", exact: true });
   await help.getByText("本地诊断", { exact: true }).click();
   const enabled = help.getByRole("switch", { name: "记录本次窗口的诊断" });

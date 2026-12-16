@@ -215,3 +215,20 @@ test("each paper restores its own zoom and layout together with its saved page",
   await expect(page.getByLabel("PDF 显示比例 85%")).toBeVisible();
   await expect(page.locator(".pdf-page-list")).toHaveClass(/layout-spread/);
 });
+
+test("rotates only the focused PDF page and restores it", async ({ page }, testInfo) => {
+  test.setTimeout(65000);
+  await open(page, 3);
+  const layer = page.locator('[data-page="1"].pdf-page-shell .pdf-text-layer');
+  const rotate = page.getByRole("button", { name: "当前页向右旋转 90°" });
+  await rotate.click();
+  await expect(layer).toHaveAttribute("data-main-rotation", "90");
+  await expect(layer).toContainText("PAGE 1");
+  await settled(page);
+  await expect(page.getByLabel("当前页码")).toHaveValue("1");
+  await page.screenshot({ path: testInfo.outputPath("rotated.png") });
+  await page.reload();
+  await expect(layer).toHaveAttribute("data-main-rotation", "90", { timeout: 15000 });
+  await go(page, 2);
+  await expect(page.locator('[data-page="2"].pdf-page-shell .pdf-text-layer')).toHaveAttribute("data-main-rotation", "0");
+});

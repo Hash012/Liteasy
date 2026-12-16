@@ -1,3 +1,4 @@
+import { openBoardWorkspace } from "./openBoardWorkspace";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -48,7 +49,7 @@ test("PDF highlights, annotation rows and resting text boxes drag directly to a 
   await summary.click();
   await row.getByLabel("补充批注笔记").fill("这是我的批注，原文必须随附。");
   await row.getByRole("button", { name: "保存笔记", exact: true }).click();
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const board = page.getByLabel("白板卡片区域", { exact: true });
   const cards = page.locator(".object-placement");
   await summary.dragTo(board);
@@ -259,7 +260,7 @@ test("PDF drawing groups, resizable notes and annotation transfers survive reope
   const savedWidth = await box.evaluate(
     (element) => (element as HTMLElement).style.width,
   );
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const board = page.getByLabel("白板卡片区域", { exact: true });
   await page
     .locator(".pdf-annotation-item.text")
@@ -291,7 +292,7 @@ test("PDF drawing groups, resizable notes and annotation transfers survive reope
     )
     .toBe(savedWidth);
   await expect(box).toContainText("可拖动的研究笔记");
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   await expect(page.locator(".object-placement")).toHaveCount(2);
   await expect(paper.locator(".pdf-text-layer")).not.toBeEmpty();
   const drawing = page.locator(".object-placement img");

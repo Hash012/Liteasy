@@ -5,7 +5,7 @@ test("history and active page switchers support wrapped arrow navigation, dismis
   await page.goto("/?pdf-highlight-fixture#importable");
   await expect(page.getByRole("button", { name: "页面历史", exact: true })).toBeVisible({ timeout: 20_000 });
   await page.keyboard.press("F1");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   await page.keyboard.press("Control+,");
   await expect(page.getByRole("textbox", { name: "搜索设置" })).toBeVisible();
   await page.keyboard.press("Control+h");

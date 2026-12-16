@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 async function openStudio(page: import("@playwright/test").Page) {
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.goto("/");
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("button", { name: "扩展", exact: true }).click();
   await page.getByRole("button", { name: "制作扩展", exact: true }).click();
 }
@@ -73,6 +74,7 @@ test("offline Studio edits canonical content, preserves invalid source and resto
   await expect(studio.locator(".studio-properties")).toBeVisible();
   expect(modelRequests).toEqual([]);
   await page.reload();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("button", { name: "扩展", exact: true }).click();
   await page.getByRole("button", { name: "制作扩展", exact: true }).click();
   await page.getByRole("combobox", { name: "选择扩展草稿" }).click();

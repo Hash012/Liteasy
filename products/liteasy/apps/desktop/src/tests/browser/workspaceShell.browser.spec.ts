@@ -38,13 +38,13 @@ test("shell stays fixed across Library, Settings and Notes; history and contextu
   await toolbar(page).getByRole("button", { name: "搜索", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "搜索文献资源" })).toBeFocused();
   const columns = await page.locator(".dock-workspace-columns").evaluate((element) => getComputedStyle(element).gridTemplateColumns);
-  await nav(page).getByRole("button", { name: "设置", exact: true }).click();
+  await nav(page).getByRole("button", { name: "设置与帮助", exact: true }).click();
   await expect(toolbar(page)).toContainText("设置");
   await expectGeometry(page);
   await expect(status(page)).toHaveText("Liteasy · 就绪");
   await expect(toolbar(page).getByRole("button", { name: "搜索", exact: true })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("after-settings.png"), animations: "disabled" });
-  await nav(page).getByRole("button", { name: "笔记", exact: true }).click();
+  await nav(page).getByRole("button", { name: "笔记与白板", exact: true }).click();
   await expect(toolbar(page)).toContainText("笔记");
   await expectGeometry(page);
   expect(await page.locator(".dock-workspace-columns").evaluate((element) => getComputedStyle(element).gridTemplateColumns)).toBe(columns);
@@ -106,7 +106,7 @@ test("active PDF metadata follows focus and closing the document clears it", asy
   await page.screenshot({ path: testInfo.outputPath("after-pdf.png"), animations: "disabled" });
   await toolbar(page).getByRole("button", { name: "搜索", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "搜索文档内容" })).toBeVisible();
-  await nav(page).getByRole("button", { name: "设置", exact: true }).click();
+  await nav(page).getByRole("button", { name: "设置与帮助", exact: true }).click();
   await expect(status(page)).toHaveText("Liteasy · 就绪");
   await page.getByRole("tab", { name: "das24a.pdf", exact: true }).click();
   await expect(status(page)).toContainText("PDF · 1 页");
@@ -142,7 +142,7 @@ test("shell inherits live Fluent light/dark tokens and truncates a long title", 
 test("an imported note supplies document metadata and a long title without shifting commands", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 900, height: 740 });
   await page.goto("/");
-  await nav(page).getByRole("button", { name: "笔记", exact: true }).click();
+  await nav(page).getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   const name = "Lairmar - Large Language Models with Episodic Memory Control and an extended research notebook title.md";
   await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();

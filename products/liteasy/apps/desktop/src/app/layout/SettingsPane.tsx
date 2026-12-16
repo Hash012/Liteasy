@@ -6,11 +6,12 @@ import { WorkbenchPageHeader } from "../features/workbench/WorkbenchPage";
 import { ProfileRecoveryPanel } from "../features/local-recovery/ProfileRecoveryPanel";
 import { LocalArchivePanel } from "../features/local-archive/LocalArchivePanel";
 import { LocalFileOperationsTool } from "../controllers/LocalFileOperationsTool";
+import { ExtensionLibrary } from "../features/extensions/ExtensionViews";
 import { ExtensionSettings, extensionSettingsMatch } from "../features/extensions/ExtensionSettings";
 import { useExtensionWorkbench } from "../features/extensions/extensionWorkbenchContext";
 import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Button, Input, Tooltip } from "@fluentui/react-components";
-import { AppsListRegular, BotRegular, CloudSyncRegular, DismissRegular, DocumentSearchRegular, FolderRegular, PaintBrushRegular, SearchRegular } from "@fluentui/react-icons";
+import { QuestionCircleRegular, AppsListRegular, BotRegular, CloudSyncRegular, DismissRegular, DocumentSearchRegular, FolderRegular, PaintBrushRegular, SearchRegular, SettingsRegular } from "@fluentui/react-icons";
 import { PaperServicesSettingsPanel } from "../features/paper-services/PaperServicesSettingsPanel";
 import { WebDavSettingsPanel } from "../features/webdav/WebDavSettingsPanel";
 import { DeviceControlPanel } from "../features/device-control/DeviceControlPanel";
@@ -33,7 +34,13 @@ import "../features/settings/settingsPage.css";
 import { LocalMcpSettingsPanel } from "../features/local-mcp/LocalMcpSettingsPanel";
 import { SelectionLookupSettingsPanel } from "../features/selection-lookup/SelectionLookupSettingsPanel";
 
-type SettingsPaneProps = {
+export type SettingsExtras = {
+  help?: ReactNode;
+  helpRequest?: number;
+  settingsRequest?: number;
+  initialCategory?: "extensions" | "help";
+};
+type SettingsPaneProps = SettingsExtras & {
   accountSession?: AccountSession | null;
   navigationRequest?: SettingsNavigationRequest;
   localScope?: string;
@@ -65,7 +72,7 @@ export function SettingsPane(props: SettingsPaneProps) {
   const extensions = useExtensionWorkbench();
   const scope = props.localScope ?? "local";
   const currentScope = useRef(scope); currentScope.current = scope;
-  const [category, setCategory] = useState<SettingsCategory>("appearance");
+  const [category, setCategory] = useState<SettingsCategory | "help">(props.initialCategory ?? (props.helpRequest ? "help" : "all"));
   const [query, setQuery] = useState("");
   useEffect(() => {
     const detail = extensions?.settingsRequest;
@@ -88,6 +95,12 @@ export function SettingsPane(props: SettingsPaneProps) {
     });
     return () => cancelAnimationFrame(frame);
   }, [props.navigationRequest, id]);
+  useEffect(() => {
+    if (props.helpRequest) { setCategory("help"); setQuery(""); }
+  }, [props.helpRequest]);
+  useEffect(() => {
+    if (props.settingsRequest) { setCategory("all"); setQuery(""); }
+  }, [props.settingsRequest]);
   const searching = query.trim().length > 0;
   const visibleSections = settingsSections.filter((section) => searching
     ? matchesSettingsSearch(section, query)
@@ -129,7 +142,7 @@ export function SettingsPane(props: SettingsPaneProps) {
     searchRef.current?.focus();
   }
   return <section aria-label={message("settings.page.aria")} className="settings-page">
-    <WorkbenchPageHeader descriptionMode="details" title={message("settings.page.title")} description={message("settings.page.description")} actions={
+    <WorkbenchPageHeader title={message("settings.page.title")} actions={
       <Input ref={searchRef} className="settings-search" aria-label={message("settings.search.label")}
         placeholder={message("settings.search.placeholder")} value={query}
         contentBefore={<SearchRegular aria-hidden="true" />}
@@ -139,14 +152,16 @@ export function SettingsPane(props: SettingsPaneProps) {
         onChange={(_, data) => { setQuery(data.value); resetScroll(); }}
         onKeyDown={(event) => { if (event.key === "Escape" && query) { event.stopPropagation(); clearSearch(); } }} />
     } />
-    <div className="settings-page-body">
-      <nav aria-label={message("settings.categories.aria")} className="settings-categories">
-        {settingsCategories.map((item) => <Button key={item.id} appearance="subtle"
+    <div className="settings-page-body" data-help={!searching && category === "help"}>
+      {<nav aria-label={message("settings.categories.aria")} className="settings-categories">
+        <Button appearance="subtle" icon={<SettingsRegular />} aria-pressed={!searching && category !== "help"} onClick={() => { setCategory("all"); setQuery(""); resetScroll(); }}><span className="settings-category-label">{message("settings.primary.settings")}</span></Button>
+        {settingsCategories.filter((item) => item.id !== "all").map((item) => <Button key={item.id} className="settings-subcategory" appearance="subtle"
           aria-pressed={!searching && category === item.id} icon={categoryIcons[item.id]}
           onClick={() => { setCategory(item.id); setQuery(""); resetScroll(); }}>
           <span className="settings-category-label">{item.label}</span>
         </Button>)}
-      </nav>
+        {props.help && <Button appearance="subtle" aria-pressed={!searching && category === "help"} icon={<QuestionCircleRegular />} onClick={() => { setCategory("help"); setQuery(""); resetScroll(); }}><span className="settings-category-label">{message("shell.help")}</span></Button>}
+      </nav>}
       <div className="settings-content" ref={contentRef}>
         {searching ? <p className="settings-search-summary" role="status">{message("settings.search.results", { count: visibleSections.length + visibleExtensionCount })}</p> : null}
         {searching && visibleSections.length + visibleExtensionCount === 0 ? <div className="settings-empty">
@@ -154,7 +169,9 @@ export function SettingsPane(props: SettingsPaneProps) {
           <p>{message("settings.search.hint")}</p>
           <Button onClick={clearSearch}>{message("settings.search.clear")}</Button>
         </div> : null}
-        <ExtensionSettings query={query} category={category} />
+        {!searching && category === "help" && props.help}
+        {!searching && category === "extensions" && <ExtensionLibrary />}
+        {(searching || category !== "help") && <ExtensionSettings query={query} category={category === "help" ? "all" : category} />}
         {/* Keep forms mounted so switching categories or searching never discards unsaved input. */}
         {settingsSections.map((section) => <section key={section.id}
           aria-label={section.id === "recommendations" ? message("settings.recommendations.aria") : section.title}

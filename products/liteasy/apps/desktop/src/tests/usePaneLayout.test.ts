@@ -2,19 +2,19 @@ import { act, renderHook } from "@testing-library/react";
 import { vi } from "vitest";
 import { usePaneLayout } from "../app/layout/usePaneLayout";
 
-test("starts with the confirmed default layout and persists user changes", () => {
+test("starts with the confirmed default layout and keeps user changes in memory", () => {
   const { result } = renderHook(() => usePaneLayout());
 
   expect(result.current.layout).toEqual({
     bottom: 32,
-    center: 52,
-    left: 24,
-    right: 24
+    center: 50,
+    left: 25,
+    right: 25
   });
   expect(result.current.collapsed).toEqual({
-    bottom: false,
-    left: false,
-    right: false
+    bottom: true,
+    left: true,
+    right: true
   });
 
   act(() => {
@@ -35,8 +35,8 @@ test("starts with the confirmed default layout and persists user changes", () =>
   expect(result.current.collapsed.bottom).toBe(true);
 
   act(() => result.current.resetLayout());
-  expect(result.current.layout).toEqual({ bottom: 32, center: 52, left: 24, right: 24 });
-  expect(result.current.collapsed).toEqual({ bottom: false, left: false, right: false });
+  expect(result.current.layout).toEqual({ bottom: 32, center: 50, left: 25, right: 25 });
+  expect(result.current.collapsed).toEqual({ bottom: true, left: true, right: true });
 });
 
 test("revealing an already expanded pane does not persist an unchanged layout", () => {
@@ -49,7 +49,7 @@ test("revealing an already expanded pane does not persist an unchanged layout", 
     expect(persist).not.toHaveBeenCalled();
     act(() => result.current.setCollapsed(side, !collapsed));
     expect(result.current.collapsed[side]).toBe(!collapsed);
-    expect(persist).toHaveBeenCalledOnce();
+    expect(persist).not.toHaveBeenCalled();
   } finally {
     persist.mockRestore();
   }

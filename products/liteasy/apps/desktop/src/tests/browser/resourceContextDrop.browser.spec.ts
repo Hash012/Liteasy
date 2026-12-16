@@ -1,3 +1,4 @@
+import { openBoardWorkspace } from "./openBoardWorkspace";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
@@ -35,7 +36,7 @@ test("annotations, PDF text boxes, paper tabs, board cards and entire boards bec
   await expect(context).toHaveCount(2);
   await page.getByRole("tab", { name: "das24a.pdf", exact: true }).dragTo(chat);
   await expect(context).toHaveCount(3);
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const board = page.locator("section.object-workbench");
   await board.getByRole("button", { name: "添加笔记", exact: true }).click();
   await board.getByLabel("笔记内容", { exact: true }).fill("白板上的用户观点");

@@ -283,7 +283,7 @@ describe("LeftPane", () => {
     rerender(<LeftPane {...createProps({ leftRailView: "profile" })} />);
     expect(screen.getByText("个人中心", { selector: ".pane-header" })).toBeInTheDocument();
     rerender(<LeftPane {...createProps({ leftRailView: "settings" })} />);
-    expect(screen.getByRole("heading", { name: "设置", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "设置与帮助", level: 1 })).toBeInTheDocument();
     rerender(<LeftPane {...createProps({ leftRailView: "artifact-library" })} />);
     expect(screen.getByText("产物库", { selector: ".pane-header" })).toBeInTheDocument();
   });

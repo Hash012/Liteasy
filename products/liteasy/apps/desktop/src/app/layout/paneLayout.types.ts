@@ -13,13 +13,13 @@ export type PaneCollapseState = {
 
 export const defaultPaneLayout: PaneLayout = {
   bottom: 32,
-  center: 52,
-  left: 24,
-  right: 24
+  center: 50,
+  left: 25,
+  right: 25
 };
 
 export const defaultPaneCollapseState: PaneCollapseState = {
-  bottom: false,
-  left: false,
-  right: false
+  bottom: true,
+  left: true,
+  right: true
 };

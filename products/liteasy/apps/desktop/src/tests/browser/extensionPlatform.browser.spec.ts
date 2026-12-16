@@ -5,6 +5,7 @@ test("a personal extension can be authored, actually trialled, published and reo
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.goto("/");
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("button", { name: "扩展", exact: true }).click();
   await page.getByRole("button", { name: "制作扩展", exact: true }).click();
   await page.getByRole("button", { name: "更多制作操作" }).click();
@@ -17,6 +18,7 @@ test("a personal extension can be authored, actually trialled, published and reo
   await page.getByRole("button", { name: "更多制作操作" }).click();
   await page.getByRole("menuitem", { name: "发布本地版本", exact: true }).click();
   await expect(page.getByText(/已发布 1.0.0/)).toBeVisible();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("button", { name: "扩展", exact: true }).click();
   await page.getByRole("button", { name: "启用", exact: true }).click();
   await page.getByRole("button", { name: "论文比较台", exact: true }).click();

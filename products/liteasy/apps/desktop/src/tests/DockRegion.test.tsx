@@ -70,14 +70,14 @@ describe("DockRegion", () => {
     expect(screen.getByRole("region", { name: "下栏 Dock 区域" })).not.toHaveClass("drop-active");
   });
 
-  test("collapses the panel with its own visible button without closing any page", async () => {
+  test("closes the whole panel with its visible button", async () => {
     const onCollapseRegion = vi.fn(), onCloseRegion = vi.fn(), onCloseItem = vi.fn();
     render(<DockRegion regionId="right" layout={{ activeItemId: "assistant", itemIds: ["assistant"] }}
       onActivateItem={vi.fn()} onCloseItem={onCloseItem} onCloseRegion={onCloseRegion} onCollapseRegion={onCollapseRegion}
       onMoveItem={vi.fn()} renderItem={() => <div>assistant</div>} />);
-    await userEvent.click(screen.getByRole("button", { name: "收起右栏面板" }));
-    expect(onCollapseRegion).toHaveBeenCalledOnce();
-    expect(onCloseItem).not.toHaveBeenCalled(); expect(onCloseRegion).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "关闭右栏面板中的所有页面" }));
+    expect(onCollapseRegion).not.toHaveBeenCalled();
+    expect(onCloseItem).not.toHaveBeenCalled(); expect(onCloseRegion).toHaveBeenCalledOnce();
   });
 
   test("renders accessible tabs and activates them by click and keyboard", async () => {
@@ -127,7 +127,7 @@ describe("DockRegion", () => {
       shiftKey: true
     });
 
-    expect(onMoveItem).toHaveBeenCalledWith("assistant", "bottom");
+    expect(onMoveItem).toHaveBeenCalledWith("assistant", "main");
   });
 
   test("renders document tabs with a file icon and a truncatable title", () => {
@@ -283,9 +283,9 @@ test("keyboard navigation crosses tool and document tabs and moves focus to the 
     onActivateItem={onActivateItem} onCloseItem={vi.fn()} onMoveItem={vi.fn()} renderItem={() => <div>Settings</div>}
     dynamicTabs={[{ id: "document", title: "Cicada.pdf", kind: "document", selected: false,
       onActivate: onActivateDocument, render: () => <div>PDF</div> }]} />);
-  const settings = screen.getByRole("tab", { name: "设置" });
+  const settings = screen.getByRole("tab", { name: "设置与帮助" });
   const document = screen.getByRole("tab", { name: "Cicada.pdf" });
-  expect(within(settings).getByText("设置")).toBeVisible();
+  expect(within(settings).getByText("设置与帮助")).toBeVisible();
   settings.focus();
   await user.keyboard("{ArrowRight}");
   expect(onActivateDocument).toHaveBeenCalledOnce();

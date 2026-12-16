@@ -1,3 +1,4 @@
+import { openBoardWorkspace } from "./openBoardWorkspace";
 import { expect, test } from "@playwright/test";
 
 test("offline board persists references, relations, keyboard movement and context after reopening", async ({
@@ -10,7 +11,7 @@ test("offline board persists references, relations, keyboard movement and contex
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   await page
     .getByRole("button", { name: "切换或新建白板", exact: true })
     .click();
@@ -74,7 +75,7 @@ test("the whiteboard context menu opens and closes the shared trash", async ({ p
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const board = page.getByRole("region", { name: "研究白板", exact: true });
   await board.locator(".object-workbench-title").click({ button: "right" });
   const trashItem = page.getByRole("menuitem", { name: "回收站", exact: true });
@@ -106,7 +107,7 @@ test("PDF drag captures a real document fragment and preserves its source after 
   await expect(
     page.locator('.pdf-page-shell[data-page="1"] .pdf-text-layer'),
   ).not.toBeEmpty({ timeout: 30000 });
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   const span = page
     .locator('.pdf-page-shell[data-page="1"] .pdf-text-layer span')
     .filter({ hasText: /\S{4}/ })
@@ -188,7 +189,7 @@ test("a saved answer can be dragged into the board without a new model call", as
   await page.getByRole("menuitem", { name: "加入白板", exact: true }).click();
   await expect(page.locator(".object-placement")).toHaveCount(1);
   await page.getByRole("button", { name: "关闭白板", exact: true }).click();
-  await page.getByRole("button", { name: "研究白板", exact: true }).click();
+  await openBoardWorkspace(page);
   await answer.hover();
   const drag = answer.getByRole("button", { name: "保存到…", exact: true });
   // Opening the board retains the chat; dragging chooses the destination explicitly.

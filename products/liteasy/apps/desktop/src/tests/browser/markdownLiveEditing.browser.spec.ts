@@ -15,7 +15,7 @@ test("live Markdown renders in place, autosaves, preserves concurrent writes and
   });
   await page.goto("/");
   const nav = page.getByRole("navigation", { name: "左边栏导航" });
-  await nav.getByRole("button", { name: "笔记", exact: true }).click();
+  await nav.getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();
   await page.getByRole("menuitem", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
@@ -53,7 +53,7 @@ test("live Markdown renders in place, autosaves, preserves concurrent writes and
   await expect(workspace.getByRole("alert")).toContainText("其他应用");
   expect(await read()).toBe("External editor changed this file");
   await expect(editor).toContainText("local draft");
-  await nav.getByRole("button", { name: "设置", exact: true }).click();
+  await nav.getByRole("button", { name: "设置与帮助", exact: true }).click();
   const settings = page.getByRole("region", { name: "应用设置" });
   await settings.getByRole("button", { name: "外观与阅读", exact: true }).click();
   await settings.getByRole("radio", { name: "手动切换 · 编辑、保存、阅读" }).check();
@@ -74,7 +74,7 @@ test("long notes resolve link definitions and keep Markdown full-document select
     } });
   });
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "更多笔记操作", exact: true }).click();
   await page.getByRole("menuitem", { name: "连接文件夹 / Obsidian Vault", exact: true }).click();
@@ -98,7 +98,7 @@ test("notes open their own workspace, render rich formatting, scroll and use the
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "新建", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
@@ -221,7 +221,7 @@ test("rich note toolbar emits Markdown for every format and keeps the rendered s
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   await page.getByRole("region", { name: "笔记", exact: true }).getByRole("button", { name: "新建", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
   const editor = page.locator(".note-editor-workspace");

@@ -15,7 +15,7 @@ test("dropping a note into a connected Vault writes Markdown and protects subseq
   });
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "新建", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
@@ -45,7 +45,7 @@ test("dropping a note into a connected Vault writes Markdown and protects subseq
   await expect(file).toBeVisible();
   await file.dblclick();
   const workspace = page.getByRole("region", { name: "Markdown 文件阅读与编辑" });
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true }).click();
   const settings = page.getByRole("region", { name: "应用设置" });
   await settings.getByRole("button", { name: "外观与阅读", exact: true }).click();
   const readerFont = settings.getByRole("combobox", { name: "阅读英文字体", exact: true });

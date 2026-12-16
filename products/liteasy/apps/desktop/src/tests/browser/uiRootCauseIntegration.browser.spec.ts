@@ -15,7 +15,7 @@ test("isolated AppShell keeps paper, note, Studio draft, assistant view and brow
   await page.screenshot({ path: info.outputPath("01-synthetic-paper.png") });
 
   const nav = page.getByRole("navigation", { name: "左边栏导航" });
-  await nav.getByRole("button", { name: "笔记", exact: true }).click();
+  await nav.getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "新建", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
@@ -29,6 +29,7 @@ test("isolated AppShell keeps paper, note, Studio draft, assistant view and brow
   await notes.getByRole("button", { name: "展开 个人笔记", exact: true }).click();
   await expect(note).toBeVisible();
 
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("button", { name: "扩展", exact: true }).click();
   await page.getByRole("button", { name: "制作扩展", exact: true }).click();
   await page.getByRole("button", { name: "开始离线演示", exact: true }).click();
@@ -56,7 +57,7 @@ test("isolated AppShell keeps paper, note, Studio draft, assistant view and brow
   await assistant.getByPlaceholder("输入你的问题或命令").fill("PR07_SYNTHETIC_DRAFT：仅保存草稿，不发送。");
   await expect(assistant.getByText("已保存到此浏览器", { exact: true })).toBeVisible();
 
-  await nav.getByRole("button", { name: "笔记", exact: true }).click();
+  await nav.getByRole("button", { name: "笔记与白板", exact: true }).click();
   await note.dblclick();
   await expect(source).toContainText("PR07_SYNTHETIC_NOTE");
   await note.click({ button: "right" });
@@ -78,6 +79,7 @@ test("isolated AppShell keeps paper, note, Studio draft, assistant view and brow
   await notes.getByRole("button", { name: "展开 个人笔记", exact: true }).click();
   await note.dblclick();
   await expect(source).toContainText("PR07_SYNTHETIC_NOTE");
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("button", { name: "扩展", exact: true }).click();
   await page.getByRole("button", { name: "制作扩展", exact: true }).click();
   await page.getByRole("combobox", { name: "选择扩展草稿" }).click();

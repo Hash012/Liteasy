@@ -168,10 +168,7 @@ body {
   position: relative;
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
-  grid-template-rows:
-    var(--top-pane-size, minmax(0, 68fr))
-    var(--bottom-pane-utility-size, 4px)
-    var(--bottom-pane-size, minmax(180px, 32fr));
+  grid-template-rows: minmax(0, 1fr);
   gap: 0;
   min-height: 0;
   height: 100%;
@@ -179,7 +176,7 @@ body {
 
 .activity-bar {
   grid-column: 1;
-  grid-row: 1 / 4;
+  grid-row: 1;
 }
 
 .pane.left,
@@ -216,14 +213,6 @@ body {
 
 .pane-utility-column.right {
   flex-direction: column-reverse;
-}
-
-.pane-utility-row.bottom {
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  grid-column: 2;
-  grid-row: 2;
 }
 
 .pane-resizer {
@@ -269,11 +258,6 @@ body {
   grid-row: 1;
 }
 
-
-.dock-region-bottom {
-  grid-column: 2;
-  grid-row: 3;
-}
 
 .dock-region-tab-row {
   z-index: 3;
@@ -6078,8 +6062,7 @@ button.pdf-overlay-mark:focus-visible {
 }
 
 /* Every column owns an independent tab container; side tools share the same layout. */
-.dock-workspace-columns,
-.dock-bottom-columns {
+.dock-workspace-columns {
   display: grid;
   grid-column: 2;
   grid-row: 1;
@@ -6087,13 +6070,11 @@ button.pdf-overlay-mark:focus-visible {
   min-width: 0;
   overflow: hidden;
 }
-.dock-workspace-columns > .dock-region,
-.dock-bottom-columns > .dock-region {
+.dock-workspace-columns > .dock-region {
   grid-column: auto;
   grid-row: 1;
 }
-.dock-workspace-columns > .pane-resizer,
-.dock-bottom-columns > .pane-resizer {
+.dock-workspace-columns > .pane-resizer {
   width: 4px;
   grid-row: 1;
 }
@@ -6107,18 +6088,10 @@ button.pdf-overlay-mark:focus-visible {
 }
 .dock-region-actions { margin-left: auto; }
 
-.dock-bottom-columns { grid-row: 3; }
+
 
 .dock-surface-slot,
 .dock-persistent-surface { min-width: 0; min-height: 0; height: 100%; width: 100%; }
-
-/* The bottom bar keeps the composer reachable at its default height. */
-.dock-bottom-columns .assistant-only-pane > .pane-header { display: none; }
-.dock-bottom-columns .assistant-only-pane .pane-body { padding: 8px; }
-.dock-bottom-columns .assistant-pane { gap: 8px; }
-.dock-bottom-columns .assistant-session-toolbar { display: flex; align-items: center; justify-content: space-between; }
-.dock-bottom-columns .assistant-active-session { flex: 1; }
-.dock-bottom-columns .assistant-input { height: 52px; min-height: 52px; }
 
 .assistant-suggestion-menu {
   max-height: min(280px, 35vh);

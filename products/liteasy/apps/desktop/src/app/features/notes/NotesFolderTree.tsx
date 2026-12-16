@@ -15,11 +15,12 @@ function openKeyboardMenu(event: KeyboardEvent<HTMLElement>) {
   return true;
 }
 
-export function NotesFolderTree({ model, onDragOver, entries, openItem, itemActions, createNote, createFolder, deleteFolder, openTrash }: {
+export function NotesFolderTree({ model, onDragOver, entries, openItem, itemActions, createNote, createBoard, createFolder, deleteFolder, openTrash }: {
   model: NotesViewModel;
   entries?: NotesViewModel["treeItems"];
   openItem?(item: NotesItem): void;
   itemActions?(item: NotesItem): React.ReactNode;
+  createBoard?(folderId: string): void;
   createNote?(folderId: string): void;
   createFolder?(parentId: string): void;
   deleteFolder?(folder: NotesFolder): void;
@@ -47,7 +48,13 @@ export function NotesFolderTree({ model, onDragOver, entries, openItem, itemActi
     void model.updateFolder(folder.folderId, destination, folder.name).catch(() => undefined);
   }
   const actions = (folder: NotesFolder) => <>
-    {createNote ? <MenuItem icon={<AddRegular />} onClick={() => {
+    {createBoard && notesAncestors(folder.folderId, index.byId).some(parent => parent.folderId === "default/board")
+      ? <MenuItem icon={<AddRegular />} onClick={() => {
+        model.selectFolder(folder.folderId);
+        toggle(folder.folderId, true);
+        createBoard(folder.folderId);
+      }}>新建白板</MenuItem>
+      : createNote ? <MenuItem icon={<AddRegular />} onClick={() => {
       model.selectFolder(folder.folderId);
       toggle(folder.folderId, true);
       createNote(folder.folderId);

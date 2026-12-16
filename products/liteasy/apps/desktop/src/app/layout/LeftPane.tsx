@@ -97,6 +97,7 @@ export type LeftPaneProps = {
   onClearProfile: () => void;
   onClearRecommendations: () => void;
   onConfigureRecommendations?: () => void;
+  settingsExtras?: import("./SettingsPane").SettingsExtras;
   settingsNavigationRequest?: SettingsNavigationRequest;
   onCurateRecommendations?: (item?: RecommendationItem) => Promise<void>;
   onRestoreRecommendations?: () => Promise<void>;
@@ -105,6 +106,7 @@ export type LeftPaneProps = {
   onAdoptRecommendationBrief?: (item: RecommendationItem) => Promise<unknown>;
   onRefreshRecommendations?: () => void;
   onExploreSelectedRecommendations?: () => void;
+  onOpenRecommendationDiscovery?: () => void;
   onShowOrdinaryRecommendations?: () => void;
   onAcceptPendingRecommendations?: () => void;
   recommendationPendingSnapshot?: boolean;
@@ -257,12 +259,12 @@ export function LeftPane({
   onAddDroppedPdfFiles,
   onClearProfile,
   onClearRecommendations,
-  onConfigureRecommendations, settingsNavigationRequest,
+  onConfigureRecommendations, settingsNavigationRequest, settingsExtras,
   onCurateRecommendations, onRestoreRecommendations, onApplyRecommendationPreferences,
   onRecommendationFeedback,
   onAdoptRecommendationBrief,
   onRefreshRecommendations,
-  onExploreSelectedRecommendations, onShowOrdinaryRecommendations, onAcceptPendingRecommendations,
+  onExploreSelectedRecommendations, onOpenRecommendationDiscovery, onShowOrdinaryRecommendations, onAcceptPendingRecommendations,
   recommendationPendingSnapshot, recommendationExploringSelection,
   onDeleteArtifact,
   onDismissRecommendation,
@@ -429,6 +431,7 @@ export function LeftPane({
             />
         ) : leftRailView === "settings" ? (
           <SettingsPane
+            {...settingsExtras}
             accountSession={accountSession}
             artifactBackupPanel={artifactBackupPanel}
             navigationRequest={settingsNavigationRequest}
@@ -476,6 +479,7 @@ export function LeftPane({
             onAdoptRecommendationBrief={onAdoptRecommendationBrief}
             onRefreshRecommendations={onRefreshRecommendations}
             onExploreSelectedRecommendations={onExploreSelectedRecommendations}
+            onOpenRecommendationDiscovery={onOpenRecommendationDiscovery}
             onShowOrdinaryRecommendations={onShowOrdinaryRecommendations}
             onAcceptPendingRecommendations={onAcceptPendingRecommendations}
             recommendationPendingSnapshot={recommendationPendingSnapshot}

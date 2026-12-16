@@ -20,7 +20,7 @@ test("discovers a paper project, creates a note and combines source and derived 
     await route.fulfill({ json: { pages: [{ page: 1, text: extractedText }], markdown: extractedText,
       figures: [{ id: "preview-figure", page: 1, alt: "论文页面图片", dataUrl: figureDataUrl, sourcePath: "page-1.png" }] } });
   });
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByLabel("论文内容解析").selectOption("custom");
   await page.getByLabel("MinerU API 地址").fill("https://project-parser.example.test");
   await page.getByLabel("mineru API key", { exact: true }).fill("browser-project-key");

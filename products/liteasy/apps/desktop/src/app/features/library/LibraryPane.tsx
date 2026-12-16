@@ -182,6 +182,7 @@ type LibraryPaneProps = {
   onAdoptRecommendationBrief?: (item: RecommendationItem) => Promise<unknown>;
   onRefreshRecommendations?: () => void;
   onExploreSelectedRecommendations?: () => void;
+  onOpenRecommendationDiscovery?: () => void;
   onShowOrdinaryRecommendations?: () => void;
   onAcceptPendingRecommendations?: () => void;
   recommendationPendingSnapshot?: boolean;
@@ -499,7 +500,7 @@ function LibraryPaneContent({
   onRecommendationFeedback,
   onAdoptRecommendationBrief,
   onRefreshRecommendations,
-  onExploreSelectedRecommendations, onShowOrdinaryRecommendations, onAcceptPendingRecommendations,
+  onExploreSelectedRecommendations, onOpenRecommendationDiscovery, onShowOrdinaryRecommendations, onAcceptPendingRecommendations,
   recommendationPendingSnapshot, recommendationExploringSelection,
   onDismissRecommendation,
   onImportZoteroDirectory,
@@ -1870,7 +1871,7 @@ function LibraryPaneContent({
             {!(accountSessionAvailable || localRecommendations) ? (
               <button className="library-inline-button" onClick={onLoginRequired} type="button">登录</button>
             ) : (
-              <RecommendationList onCurate={onCurateRecommendations} onRestore={onRestoreRecommendations} onApplyPreferences={onApplyRecommendationPreferences} busy={recommendationPending} onFeedback={onRecommendationFeedback} onAdoptBrief={onAdoptRecommendationBrief} service={recommendationService} items={recommendationItems} selectedId={selectedRecommendationId}
+              <RecommendationList onViewAll={onOpenRecommendationDiscovery} onCurate={onCurateRecommendations} onRestore={onRestoreRecommendations} onApplyPreferences={onApplyRecommendationPreferences} busy={recommendationPending} onFeedback={onRecommendationFeedback} onAdoptBrief={onAdoptRecommendationBrief} service={recommendationService} items={recommendationItems} selectedId={selectedRecommendationId}
                 onRefresh={onRefreshRecommendations}
                 emptyMessage={recommendationMessage || "暂无关联推荐"}
                 filterOptions={<RecommendationStyleControl compact onChange={onRecommendationStyleChange} value={recommendationStyle} />}

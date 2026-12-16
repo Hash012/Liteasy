@@ -85,6 +85,8 @@ function IconButton({
   );
 }
 type NoteWorkspace = {
+  openBoard?(): void;
+  createBoard?(title: string, folderId: string): Promise<void>;
   host: HTMLDivElement | null;
   openedItem?: NotesItem;
   setOpenedItem(item?: NotesItem): void;
@@ -112,6 +114,16 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
   const exportPort = useDocumentExportPort();
   const [exportMessage, setExportMessage] = useState("");
   const [exportItem, setExportItem] = useState<NotesItem>();
+  const [boardTitle, setBoardTitle] = useState<string>();
+  const [boardBusy, setBoardBusy] = useState(false);
+  const [boardError, setBoardError] = useState("");
+  const boards = notesAncestors(model.folderId, model.folders).some(folder => folder.folderId === "default/board");
+  const [boardDestination, setBoardDestination] = useState("default/board");
+  function startBoard(destination: string) {
+    setBoardDestination(destination);
+    setBoardTitle("");
+    setBoardError("");
+  }
   const [filter, setFilter] = useState(emptyNoteFilter);
   const labeledItems = useMemo(() => model.items.map((item) => ({ ...item, labels: item.labels ?? resolvedNoteLabels(item) })), [model.items]);
   const [sort, setSort] = useState<NotesSort>("updated");
@@ -325,7 +337,7 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
           <DialogTitle>删除目录「{folderTrashTarget?.name}」</DialogTitle>
           <DialogContent>
             <p>是否确认删除该目录下所有文件，确认后将移入回收站，保存期限为30天</p>
-            <p>同时删除子目录。目录中的引用会移除，原件仍保存在来源位置。</p>
+            <p>同时删除子目录。白板会保留在白板根目录。目录中的引用会移除，原件仍保存在来源位置。</p>
             {trashError ? <p role="alert">{trashError}</p> : null}
           </DialogContent>
           <DialogActions>
@@ -372,8 +384,8 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
         <DialogSurface><form onSubmit={(event) => {
           event.preventDefault();
           if (rename && model.renameNote) void model.renameNote(rename.item, rename.title).then(() => setRename(undefined)).catch(() => undefined);
-        }}><DialogBody><DialogTitle>重命名笔记</DialogTitle>
-          <DialogContent><Input aria-label="笔记标题" required maxLength={100} value={rename?.title ?? ""}
+        }}><DialogBody><DialogTitle>{rename?.item.object?.kind === "workspace.board" ? "重命名白板" : "重命名笔记"}</DialogTitle>
+          <DialogContent><Input aria-label={rename?.item.object?.kind === "workspace.board" ? "白板名称" : "笔记标题"} required maxLength={100} value={rename?.title ?? ""}
             onChange={(_, data) => setRename((current) => current && { ...current, title: data.value })} />
             {model.error ? <p role="alert">{model.error}</p> : null}</DialogContent>
           <DialogActions><Button onClick={() => setRename(undefined)}>取消</Button><Button type="submit" appearance="primary">确认</Button></DialogActions>
@@ -381,18 +393,21 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
       </Dialog>
       <header className="notes-toolbar">
         <NoteRegular aria-hidden="true" />
-        <strong>笔记</strong>
+        <strong>{workspace ? "笔记与白板" : "笔记"}</strong>
         <Menu positioning="below-end">
           <MenuTrigger disableButtonEnhancement>
             <IconAction density="compact" label="新建" icon={<AddRegular />} appearance="subtle" />
           </MenuTrigger>
           <MenuPopover><MenuList>
+            {workspace?.createBoard && <MenuItem icon={<AddRegular />} onClick={() => startBoard(boards ? model.folderId : "default/board")}>新建白板</MenuItem>}
             <MenuItem icon={<AddRegular />} onClick={() => beginDraft("")}>新建笔记</MenuItem>
             <MenuItem icon={<FolderAddRegular />} onClick={() => startFolder()}>新建目录</MenuItem>
           </MenuList></MenuPopover>
         </Menu>
         <Menu open={toolbarMenu} positioning={toolbarTarget && { target: toolbarTarget }} onOpenChange={(_, data) => { setToolbarMenu(data.open); if (!data.open) setToolbarTarget(undefined); }}><MenuTrigger disableButtonEnhancement><IconAction density="compact" label="更多笔记操作" icon={<MoreHorizontalRegular />} /></MenuTrigger><MenuPopover><MenuList>
-          <MenuItem icon={<AddRegular />} onClick={() => beginDraft("")}>新建笔记</MenuItem>
+          {boards && workspace?.createBoard
+            ? <MenuItem icon={<AddRegular />} onClick={() => startBoard(model.folderId)}>新建白板</MenuItem>
+            : <MenuItem icon={<AddRegular />} onClick={() => beginDraft("")}>新建笔记</MenuItem>}
           {model.pasteNote ? <MenuItem icon={<ClipboardPasteRegular />} disabled={!copiedNote} onClick={() => {
             if (copiedNote) run(model.pasteNote!(copiedNote));
           }}>粘贴笔记</MenuItem> : null}
@@ -408,10 +423,29 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
           }}>删除目录</MenuItem> : null}
         </MenuList></MenuPopover></Menu>
       </header>
+      {boards && workspace?.openBoard && <Button size="small" appearance="subtle" onClick={workspace.openBoard}>打开白板工作区</Button>}
+      {boardTitle !== undefined && <Dialog open onOpenChange={(_, data) => { if (!data.open && !boardBusy) setBoardTitle(undefined); }}>
+        <DialogSurface><form onSubmit={async event => {
+          event.preventDefault();
+          if (!boardTitle.trim() || boardBusy || !workspace?.createBoard) return;
+          setBoardBusy(true);
+          try {
+            await workspace.createBoard(boardTitle.trim(), boardDestination);
+            setBoardTitle(undefined);
+          } catch (error) { setBoardError(String(error)); }
+          finally { setBoardBusy(false); }
+        }}><DialogBody>
+          <DialogTitle>新建白板</DialogTitle>
+          <DialogContent><Input aria-label="白板名称" maxLength={100} required placeholder="白板名称" value={boardTitle}
+            onChange={(_, data) => setBoardTitle(data.value)} />{boardError && <p role="alert">{boardError}</p>}</DialogContent>
+          <DialogActions><Button disabled={boardBusy} onClick={() => setBoardTitle(undefined)}>取消</Button>
+            <Button appearance="primary" type="submit" disabled={boardBusy || !boardTitle.trim()}>创建白板</Button></DialogActions>
+        </DialogBody></form></DialogSurface>
+      </Dialog>}
       <ControlToolbar className="notes-filter-toolbar" label="笔记筛选与排序"><Input size="small"
         className="notes-search"
-        aria-label="搜索笔记"
-        placeholder="搜索笔记"
+        aria-label={boards ? "搜索白板" : "搜索笔记"}
+        placeholder={boards ? "搜索白板" : "搜索笔记"}
         contentBefore={<SearchRegular />}
         value={model.query}
         onChange={(_, data) => model.search(data.value)}
@@ -469,8 +503,10 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
         setToolbarTarget({ getBoundingClientRect: () => point });
         setToolbarMenu(true);
       }}>
-        <NotesFolderTree model={model} onDragOver={onDragOver} entries={workspace ? model.treeItems?.filter(({ item }) => matchesNoteFilter(item.labels ?? resolvedNoteLabels(item), filter))
+        <NotesFolderTree model={model} onDragOver={onDragOver} entries={workspace ? model.treeItems?.filter(({ item }) =>
+            matchesNoteFilter(item.labels ?? resolvedNoteLabels(item), filter))
             .sort((a, b) => sort === "title" ? a.item.title.localeCompare(b.item.title) : b.item.updatedAt.localeCompare(a.item.updatedAt)) : undefined}
+          createBoard={workspace?.createBoard ? startBoard : undefined}
           createFolder={startFolder}
           createNote={(id) => beginDraft("", undefined, id)}
           deleteFolder={model.trashFolder ? setFolderTrashTarget : undefined}
@@ -478,7 +514,7 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
           openItem={(item) => item.editable && item.target.kind === "object" ? startEditing(item) : model.openSource(item)}
           itemActions={(item) => <>
             <MenuItem disabled={item.unavailable} onClick={() => item.editable && item.target.kind === "object" ? startEditing(item) : model.openSource(item)}>打开</MenuItem>
-            {item.editable && (item.object?.kind === "content.note" || item.target.kind === "external-file" && model.fileTrash) && model.renameNote ? <MenuItem onClick={() => setRename({ item, title: item.title })}>重命名</MenuItem> : null}
+            {(item.object?.kind === "workspace.board" || item.editable && (item.object?.kind === "content.note" || item.target.kind === "external-file" && model.fileTrash)) && model.renameNote ? <MenuItem onClick={() => setRename({ item, title: item.title })}>重命名</MenuItem> : null}
             {item.editable && (item.object?.kind === "content.note" || item.target.kind === "external-file" && model.fileTrash) && model.setTrashed ? <MenuItem onClick={() => setTrashTarget(item)}>{item.entryId ? "删除原笔记…" : "移入回收站"}</MenuItem> : null}
             {model.boardTrash && (item.object?.kind === "workspace.board" || item.target.kind === "external-file" && /\.canvas$/i.test(item.target.path)) ?
               <MenuItem onClick={() => {

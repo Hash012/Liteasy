@@ -5,26 +5,23 @@ import {
   findDockItemRegion,
   moveDockItem,
   openDockItem,
-  splitDockRegion,
-  removeDockRegion,
+  createDefaultDockLayout,
   resizeDockBoundary,
   normalizeDockLayout,
   type DockBoundaryResize,
 } from "./dockLayout";
-import {
-  loadDockLayout,
-  loadDynamicDockPlacements,
-  saveDockLayout,
-  saveDynamicDockPlacements,
-} from "./dockLayout.storage";
 import type { DockItemId, DockLayout, DockRegionId } from "./dock.types";
 
 export function useDockLayout() {
-  const [layout, setLayoutState] = useState<DockLayout>(loadDockLayout);
+  const [layout, setLayoutState] = useState<DockLayout>(() => {
+    const initial = createDefaultDockLayout();
+    initial.bottomOrder = [];
+    initial.regions.left = { itemIds: [], activeItemId: null };
+    initial.regions.right = { itemIds: [], activeItemId: null };
+    return initial;
+  });
   const layoutRef = useRef(layout);
-  const [dynamicItemRegions, setDynamicItemRegions] = useState(
-    loadDynamicDockPlacements,
-  );
+  const [dynamicItemRegions, setDynamicItemRegions] = useState<Record<string, DockRegionId>>({});
   const dynamicItemRegionsRef = useRef(dynamicItemRegions);
 
   function updateLayout(updater: (current: DockLayout) => DockLayout) {
@@ -32,14 +29,19 @@ export function useDockLayout() {
     const next = updater(current);
     if (next !== current) {
       layoutRef.current = next;
-      saveDockLayout(next);
       setLayoutState(next);
     }
   }
 
   return {
     replaceLayout(next: DockLayout) {
-      updateLayout(() => normalizeDockLayout(next));
+      const normalized = normalizeDockLayout(next);
+      updateLayout(() => ({
+        ...createDefaultDockLayout(),
+        bottomOrder: [],
+        regions: { left: normalized.regions.left, main: normalized.regions.main, right: normalized.regions.right,
+          bottom: { itemIds: [], activeItemId: null } }
+      }));
     },
     activateItem(regionId: DockRegionId, itemId: DockItemId) {
       updateLayout((current) => activateDockItem(current, regionId, itemId));
@@ -57,36 +59,24 @@ export function useDockLayout() {
     dynamicItemRegions,
     layout,
     moveItem(itemId: DockItemId, targetRegionId: DockRegionId) {
-      updateLayout((current) => moveDockItem(current, itemId, targetRegionId));
+      updateLayout((current) => moveDockItem(current, itemId, targetRegionId === "bottom" ? "main" : targetRegionId));
     },
     moveDynamicItem(itemId: string, targetRegionId: DockRegionId) {
       const next = {
         ...dynamicItemRegionsRef.current,
-        [itemId]: targetRegionId,
+        [itemId]: targetRegionId === "bottom" ? "main" as const : targetRegionId,
       };
       dynamicItemRegionsRef.current = next;
-      saveDynamicDockPlacements(next);
       setDynamicItemRegions(next);
     },
-    splitRegion(
-      anchor: DockRegionId,
-      side: "left" | "right",
-      id: DockRegionId = `bar-${crypto.randomUUID()}`,
-    ) {
-      updateLayout((current) => splitDockRegion(current, anchor, side, id));
-      return id;
-    },
-    removeRegion(id: DockRegionId) {
-      updateLayout((current) => removeDockRegion(current, id));
-      const next = Object.fromEntries(
-        Object.entries(dynamicItemRegionsRef.current).map(([key, region]) => [
-          key,
-          region === id ? "main" : region,
-        ]),
-      ) as typeof dynamicItemRegions;
+    forgetDynamicItems(ids: string[]) {
+      const next = { ...dynamicItemRegionsRef.current };
+      for (const id of ids) delete next[id];
       dynamicItemRegionsRef.current = next;
-      saveDynamicDockPlacements(next);
       setDynamicItemRegions(next);
+    },
+    resetWidths() {
+      updateLayout(current => Object.keys(current.regionWidths).length ? { ...current, regionWidths: {} } : current);
     },
     resizeBoundary(input: DockBoundaryResize) {
       updateLayout((current) => resizeDockBoundary(current, input));

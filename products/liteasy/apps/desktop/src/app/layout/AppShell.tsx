@@ -1,3 +1,5 @@
+import { Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions, Button as CloseButton } from "@fluentui/react-components";
+import { useAutomaticVisualizations } from "../controllers/useAutomaticVisualizations";
 import { useArtifactStorageController } from "../controllers/useArtifactStorageController";
 import { persistRasterAssets } from "../features/visualization/rasterAssetClient";
 import { prepareVisualizationSource } from "../features/visualization/prepareVisualizationSource";
@@ -35,12 +37,13 @@ import { useExtensionWorkflowController } from "../controllers/useExtensionWorkf
 import { WorkflowInvocation, WorkflowRuns } from "../features/workflows/WorkflowViews";
 import { useExtensionWorkbenchController } from "../controllers/useExtensionWorkbenchController";
 import { ExtensionWorkbenchContext } from "../features/extensions/extensionWorkbenchContext";
-import { ExtensionLibrary, ExtensionViewHost } from "../features/extensions/ExtensionViews";
+import { ExtensionViewHost } from "../features/extensions/ExtensionViews";
 import { createWorkspacePageRestorer } from "../controllers/createWorkspacePageRestorer";
 import { WorkspacePageSwitcher } from "../features/workspace/WorkspacePageSwitcher";
 import type { WorkspacePageTarget } from "../features/workspace/pageHistory";
 import { liteasyPath } from "../features/resource-filesystem/liteasyPath";
 import { RecommendationDetails } from "../features/recommendations/RecommendationDetails";
+import { RecommendationDiscoveryPage, type RecommendationMode } from "../features/recommendations/RecommendationDiscoveryPage";
 import { createProfileMemoryGenerator } from "../features/profile/profileMemoryModel";
 import { createAgentAssetNavigator } from "../controllers/agent/createAgentAssetNavigator";
 import { createNoteFileService } from "../features/note-files/noteFileService";
@@ -177,6 +180,7 @@ import { AssistantSidebar } from "./AssistantSidebar";
 import { useAppShellStores } from "./useAppShellStores";
 import { useConnectivity } from "../features/network/useConnectivity";
 import { PaneResizer } from "./PaneResizer";
+import { defaultPaneLayout } from "./paneLayout.types";
 import { usePaneLayout } from "./usePaneLayout";
 import { useLocalLibrary } from "../features/library/useLocalLibrary";
 import type { LibraryPaperChildItem } from "../features/library/LibraryPane";
@@ -474,7 +478,7 @@ export function AppShell({
     workbenchNavigation.reveal(regionId);
   }
 
-  function toggleDockPane(pane: "left" | "right" | "bottom") {
+  function toggleDockPane(pane: "left" | "right") {
     if (dockPaneCollapsed[pane]) revealDockRegion(pane);
     else paneLayout.setCollapsed(pane, true);
   }
@@ -539,9 +543,10 @@ export function AppShell({
     throw new Error("visualization_account_session_required");
   });
 
+  const autoVisuals = useAutomaticVisualizations(artifactScopeKey);
   const artifactWorkflow = useArtifactWorkflowController({
     artifactStore,
-    automaticThinReadingVisualization: import.meta.env.VITE_LITEASY_AUTOMATIC_THIN_READING_VISUALIZATION === "1",
+    automaticThinReadingVisualization: autoVisuals?.enabled,
     modelTransport: effectiveModelTransport,
     artifactResultClient: artifactResultClientRef.current,
     loadLocalArtifactResults: () => artifactResultClientRef.current!.list(),
@@ -802,7 +807,7 @@ export function AppShell({
       return;
     }
     latestArtifactTaskIdRef.current = latestTask.id;
-    if (latestTask.type === "thin_reading") return;
+    if (latestTask.type === "thin_reading" || latestTask.type === "paper_variables" || latestTask.recoveredAfterRestart || latestTask.status === "failed" || latestTask.status === "cancelled") return;
     const assistantRegionId = dock.findItemRegion("assistant") ?? dockItemRegistry.assistant.preferredRegion;
     dock.openItem("assistant");
     if (assistantRegionId !== "main") {
@@ -1059,7 +1064,12 @@ export function AppShell({
     return message;
   };
   const applyRuntimePanelAction: ActionContext["applyPanelAction"] = (input) => {
-    const setPaneOpen = (pane: "bottom" | "left" | "right") => {
+    if (input.panel === "bottom") {
+      if (input.operation === "close") dock.closeItem("workflow-runs");
+      else workbenchNavigation.open("workflow-runs");
+      return "运行记录已迁移到主内容区。";
+    }
+    const setPaneOpen = (pane: "left" | "right") => {
       if (input.operation === "toggle") {
         toggleDockPane(pane);
         return;
@@ -1069,9 +1079,9 @@ export function AppShell({
       else revealDockRegion(pane);
     };
 
-    if (input.panel === "left" || input.panel === "right" || input.panel === "bottom") {
+    if (input.panel === "left" || input.panel === "right") {
       setPaneOpen(input.panel);
-      const paneLabel = input.panel === "left" ? "左栏" : input.panel === "right" ? "右栏" : "下栏";
+      const paneLabel = input.panel === "left" ? "左栏" : "右栏";
       const actionLabel =
         input.operation === "close" ? "关闭" : input.operation === "toggle" ? "切换" : "打开";
       const message = `已${actionLabel}${paneLabel}。`;
@@ -1132,12 +1142,12 @@ export function AppShell({
     settings: "设置"
   };
   const dockMoveRegionLabels: Record<DockMoveTargetRegion, string> = {
-    bottom: "下栏",
+    bottom: "主内容区",
     left: "左栏",
     right: "右栏"
   };
   const moveRuntimeDockItem: ActionContext["moveDockItem"] = (input) => {
-    moveDockItem(input.itemId, input.targetRegion);
+    moveDockItem(input.itemId, input.targetRegion === "bottom" ? "main" : input.targetRegion);
     const message = `已将 ${dockMoveItemLabels[input.itemId]} 移到${dockMoveRegionLabels[input.targetRegion]}。`;
     setWorkbenchOverlay(
       generateWorkbenchOverlayUIDslDocument({
@@ -1221,15 +1231,21 @@ export function AppShell({
       main: activeCenterArtifactId ?? activeReaderPaperId ?? activeVisualizationId ?? activePaperResourceId
     }
   });
+  const [helpRequest, setHelpRequest] = useState(0);
+  const [tourSettingsRequest, setTourSettingsRequest] = useState(0);
+  useEffect(() => {
+    if (!dock.findItemRegion("settings")) setHelpRequest(0);
+  }, [dock.layout]);
   const help = useHelpController({
     providers: helpProviders,
-    visible: workbenchNavigation.isVisible("help"),
+    visible: workbenchNavigation.isVisible("settings") || workbenchNavigation.isVisible("help"),
     keyboardShortcutEnabled: false,
-    onOpen: () => workbenchNavigation.open("help")
+    onOpen: () => { setTourSettingsRequest(0); setHelpRequest(value => value + 1); workbenchNavigation.open("settings"); }
   });
   const onboarding = useOnboardingController({
     dock, resetPaneSizes: paneLayout.resetLayout, restoreVisibility: workbenchNavigation.restoreVisibility,
     activate: activateDockItem, open: workbenchNavigation.open,
+    openSettings: () => { setTourSettingsRequest(value => value + 1); workbenchNavigation.open("settings"); },
     openManual: (articleId) => help.port.open({ providerId: "liteasy", articleId }),
     leaveFocus: immersive.exit, closeBoard: () => objectWorkbench.setVisible(false),
   });
@@ -1255,6 +1271,7 @@ export function AppShell({
     visible: workbenchNavigation.isVisible("notes"),
     getPapers: () => workspaceState.papers,
     onOpen: () => workbenchNavigation.open("notes"),
+    boardRenamed: objectWorkbench.refresh,
     openObject: (ref) => objectWorkbench.openLink(objectLink(ref)),
     openAnnotation: (paper, annotation) => openEvidenceInReader({ evidenceId: annotation.id, paperId: paper.id, page: annotation.page, quote: annotation.excerpt }),
     dragAnnotation: (paper, annotation, data) => objectWorkbench.port.dragAnnotation?.({ paper, annotation }, data),
@@ -1414,9 +1431,7 @@ export function AppShell({
       return;
     }
     if (objectWorkbench.visible && !existing) {
-      const region = dock.layout.regions["bar-board"] ? "bar-board" : dock.splitRegion("main", "right", "bar-board");
-      dock.moveItem("board", region);
-      activateDockItem(region, "board");
+      workbenchNavigation.open("board");
     } else if (!objectWorkbench.visible && previousBoardVisibility.current) {
       dock.closeItem("board");
     }
@@ -1441,7 +1456,7 @@ export function AppShell({
     responsePreferences: profileActions.responsePreferences,
     onConversationCompleted: (turn) => { void profileActions.memory.observeTurn(turn); },
     getAllPapers: () => workspaceStoreRef.current.getState().papers,
-    getArtifactTasks: () => artifactTasks,
+    getArtifactTasks: () => artifactStore.getTasks(),
     getImportedChunksByPaperId: workspaceActions.getImportedChunksByPaperId,
     getImportedChunksForPaperId: (paperId) =>
       importStoreRef.current.getParsedChunksByDocumentId(paperId),
@@ -1512,6 +1527,8 @@ export function AppShell({
   }
   const recommendationProfile = profileActions.recommendationProfile;
   const knowledgeSync = useKnowledgeSyncController({
+    activePaper: activeReaderPaper ?? openReaderPapers.find(paper => Object.values(activeSideArtifactIds).includes(`pdf-${paper.id}`)),
+    openPapers: openReaderPapers,
     recommendationModelSettings: settingsState,
     localMode: localLiteratureMode,
     localService: settingsState["papers.metadata_provider"] === "cloud" ? undefined : {
@@ -1552,6 +1569,12 @@ export function AppShell({
     recommendationPending,
     recommendationStatus
   } = knowledgeSync.model;
+  const openRecommendationDiscovery = () => workbenchNavigation.open("recommendation-discovery");
+  const changeRecommendationMode = (mode: RecommendationMode) => {
+    if (mode === "daily") knowledgeSync.actions.showOrdinaryRecommendations();
+    if (mode === "selection" && selectedPapers.length) knowledgeSync.actions.exploreSelectedPapers();
+    if (mode === "paper") knowledgeSync.actions.exploreCurrentPaper();
+  };
   const spaceOperations = useSpaceOperationsController({
     session: accountSession, endpoint: externalKnowledgeEndpoint, getActorBinding: getPublicationActorBinding,
     getPapers: () => workspaceStoreRef.current.getState().papers,
@@ -1586,6 +1609,7 @@ export function AppShell({
     },
     metadataClient: paperServices.literatureClient,
     scopeKey: recommendationScopeKey,
+    collection: { root: localLibrarySnapshot?.rootPath, userId: accountSession?.userId, local: knowledgeSync.model.localRecommendations, transfer: transferLibraryResource },
     endpoint: externalKnowledgeEndpoint,
     transport: modelTransport,
     refreshLocalLibrary,
@@ -1681,33 +1705,46 @@ export function AppShell({
     enabled: settingsState["view.close_empty_panels"] !== false,
     close: closeDockRegion,
   });
-  const visibleHorizontalRegions = dock.layout.horizontalOrder.filter((region) => immersive.active ||
-    (!workbenchNavigation.hiddenRegions.includes(region) && !emptyDockRegions.hidden.includes(region) && (!isBaseDockRegionId(region) || region === "main" || !paneLayout.collapsed[region])));
-  // The last workspace surface becomes the welcome page instead of leaving an unusable window.
-  if (!visibleHorizontalRegions.length) visibleHorizontalRegions.push("main");
-  const visibleBottomRegions = dock.layout.bottomOrder.filter((region) => immersive.active || (!workbenchNavigation.hiddenRegions.includes(region) && !emptyDockRegions.hidden.includes(region)));
+  const visibleHorizontalRegions = dock.layout.horizontalOrder.filter((region) => region === "main" ||
+    (isBaseDockRegionId(region) && !workbenchNavigation.hiddenRegions.includes(region) &&
+      !emptyDockRegions.hidden.includes(region) && !paneLayout.collapsed[region]));
   const dockPaneCollapsed = {
     left: !visibleHorizontalRegions.includes("left"),
     right: !visibleHorizontalRegions.includes("right"),
-    bottom: paneLayout.collapsed.bottom || visibleBottomRegions.length === 0,
+    bottom: true,
   };
+  const freeSides = (["left", "right"] as const).filter(side =>
+    dockPaneCollapsed[side] && !dock.layout.regions[side].itemIds.length && !getDockRegionTabs(side).length);
+  const visibleKey = visibleHorizontalRegions.join(",");
+  useEffect(() => { dock.resetWidths(); }, [visibleKey]);
+  const columnsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = columnsRef.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      if (width && [...element.querySelectorAll<HTMLElement>(":scope > [data-region]")].some(child =>
+        child.clientWidth < (child.dataset.region === "main" ? 360 : 220))) dock.resetWidths();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [visibleKey]);
   const leftPaneSize = dockPaneCollapsed.left ? "0px" : `minmax(220px, ${paneLayout.layout.left}fr)`;
   const leftPaneUtilitySize = dockPaneCollapsed.left ? "0px" : "4px";
   const rightPaneSize = dockPaneCollapsed.right ? "0px" : `minmax(0, ${paneLayout.layout.right}fr)`;
   const rightPaneUtilitySize = dockPaneCollapsed.right ? "0px" : "4px";
-  const bottomPaneVisible = immersive.active || !dockPaneCollapsed.bottom;
-  const defaultRegionWeights = { main: paneLayout.layout.center, left: paneLayout.layout.left, right: paneLayout.layout.right };
+  // The main pane inherits each hidden side pane's share.
+  const defaultRegionWeights = {
+    left: defaultPaneLayout.left,
+    right: defaultPaneLayout.right,
+    main: defaultPaneLayout.center
+      + (visibleHorizontalRegions.includes("left") ? 0 : defaultPaneLayout.left)
+      + (visibleHorizontalRegions.includes("right") ? 0 : defaultPaneLayout.right)
+  };
   function regionWeight(region: DockRegionId) {
     return dock.layout.regionWidths[region] ?? defaultRegionWeights[region as keyof typeof defaultRegionWeights] ?? 32;
   }
   const readerArtifactRowSize = "0px";
-  const bottomPaneSize = bottomPaneVisible
-    ? `minmax(180px, ${paneLayout.layout.bottom}fr)`
-    : "0px";
-  const bottomPaneUtilitySize = bottomPaneVisible ? "4px" : "0px";
-  const topPaneSize = bottomPaneVisible
-    ? `minmax(0, ${100 - paneLayout.layout.bottom}fr)`
-    : "minmax(0, 1fr)";
 
   function openPaperInReader(paperId: string) {
     setLibraryExpanded(false);
@@ -1720,6 +1757,14 @@ export function AppShell({
       return;
     }
 
+    const existingRegion = dock.findDynamicItemRegion(`pdf-${paperId}`) ?? "main";
+    const existingTab = getDockRegionTabs(existingRegion).find(tab => tab.id === `pdf-${paperId}`);
+    if (existingTab) {
+      revealDockRegion(existingRegion);
+      workspaceShell.focusRegion(existingRegion);
+      existingTab.onActivate();
+      return;
+    }
     const organizationSource = paper.sourcePath?.match(/^org:\/\/([^/]+)\//);
     if (organizationSource) {
       void externalPapers.openCloudDocumentInReader({
@@ -1779,6 +1824,7 @@ export function AppShell({
     }
     const resource = { kind, paperId } as const;
     const resourceId = paperResourceTabId(resource);
+    if (activateMovedPage(resourceId)) return;
     setOpenPaperResources((current) => current.some((item) => paperResourceTabId(item) === resourceId)
       ? current
       : [...current, resource]);
@@ -1788,7 +1834,19 @@ export function AppShell({
     setActiveVisualizationId(null);
   }
 
+  function activateMovedPage(id: string) {
+    const region = dock.findDynamicItemRegion(id);
+    if (!region || region === "main") return false;
+    const tab = getDockRegionTabs(region).find(tab => tab.id === id);
+    if (!tab) return false;
+    revealDockRegion(region);
+    workspaceShell.focusRegion(region);
+    tab.onActivate();
+    return true;
+  }
+
   function openVisualization(data: VisualizationTabData) {
+    if (activateMovedPage(data.id)) return;
     setOpenVisualizations((current) => current.some((item) => item.id === data.id) ? current : [...current, data]);
     setActiveVisualizationId(data.id);
     setActiveReaderPaperId(null);
@@ -1880,7 +1938,6 @@ export function AppShell({
       });
       return next;
     });
-    setActiveCenterArtifactId(null);
   }
 
   function openEvidenceInReader(request: Omit<PdfEvidenceTarget, "requestId">) {
@@ -2064,8 +2121,9 @@ export function AppShell({
     onRecommendationFeedback: knowledgeSync.actions.recordRecommendationSignal,
     onAdoptRecommendationBrief: knowledgeSync.actions.adoptRecommendationBrief,
     onRefreshRecommendations: knowledgeSync.actions.refreshRecommendations,
-    onExploreSelectedRecommendations: knowledgeSync.actions.exploreSelectedPapers,
-    onShowOrdinaryRecommendations: knowledgeSync.actions.showOrdinaryRecommendations,
+    onExploreSelectedRecommendations: selectedPapers.length ? () => changeRecommendationMode("selection") : undefined,
+    onOpenRecommendationDiscovery: openRecommendationDiscovery,
+    onShowOrdinaryRecommendations: () => changeRecommendationMode("daily"),
     onAcceptPendingRecommendations: knowledgeSync.actions.acceptPendingRecommendations,
     recommendationPendingSnapshot: knowledgeSync.model.recommendationPendingSnapshot,
     recommendationExploringSelection: knowledgeSync.model.recommendationExploringSelection,
@@ -2212,7 +2270,7 @@ export function AppShell({
   }
 
   function activateDockItem(regionId: DockRegionId, itemId: DockItemId) {
-    if (workbenchNavigation.hiddenRegions.includes(regionId)) revealDockRegion(regionId);
+    revealDockRegion(regionId);
     workspaceShell.focusRegion(regionId);
     if (regionId === "main") {
       setActiveCenterArtifactId(null);
@@ -2297,6 +2355,8 @@ export function AppShell({
           onRetryInterruptedThinReadingBranch={artifactWorkflow.actions.retryInterruptedThinReadingBranch}
           onSyncThinReadingAnnotations={artifactWorkflow.actions.syncThinReadingAnnotations}
           onToggleThinReadingVisualization={artifactWorkflow.actions.setThinReadingVisualizationEnabled}
+          autoVisuals={autoVisuals}
+          onPlanThinReadingVisualization={artifactWorkflow.actions.planThinReadingVisualization}
           onStartAnalysis={(artifactType) => {
             void registeredWorkspaceActions.handleDirectAnalysis(artifactType);
           }}
@@ -2323,12 +2383,38 @@ export function AppShell({
   }
 
   function renderDockItem(itemId: DockItemId, regionId: DockRegionId) {
+    if (itemId === "recommendation-discovery") return <RecommendationDiscoveryPage
+      key={knowledgeSync.model.recommendationMode}
+      mode={knowledgeSync.model.recommendationMode}
+      onModeChange={changeRecommendationMode}
+      modeAvailable={{ daily: true, paper: knowledgeSync.model.currentPaperAvailable, selection: selectedPapers.length > 0 }}
+      items={knowledgeSync.model.discoveryItems}
+      message={recommendationLibrary.saveError || recommendationMessage}
+      pending={recommendationPending}
+      service={settingsState["papers.metadata_provider"] === "cloud" ? undefined : { provider: settingsState["papers.metadata_provider"], endpoint: settingsState["papers.metadata_endpoint"] }}
+      style={settingsState["network.recommendation.style"]}
+      onStyleChange={style => { settingsStoreRef.current.apply({ intent: "update_setting", target: "network.recommendation.style", value: style }); setSettingsState(cloneSettingsState(settingsStoreRef.current.getState())); }}
+      onRefresh={knowledgeSync.actions.refreshRecommendations}
+      onExploreSelection={() => changeRecommendationMode("selection")}
+      onDaily={() => changeRecommendationMode("daily")}
+      onInspect={recommendationLibrary.select}
+      onOpen={item => { if (item.resourcePath) { void openAgentAsset(item.resourcePath); return; } void recommendationLibrary.open(item); workbenchNavigation.open("recommendation-reader"); }}
+      onSave={item => void recommendationLibrary.save(item)}
+      onDismiss={item => void knowledgeSync.actions.dismissRecommendation(item)}
+      onFeedback={knowledgeSync.actions.recordRecommendationSignal}
+      onCurate={knowledgeSync.actions.curateRecommendations}
+      onRestore={knowledgeSync.model.hasPreviousRecommendations ? knowledgeSync.actions.restoreRecommendations : undefined}
+      onApplyPreferences={knowledgeSync.actions.applyRecommendationPreferences}
+      onAdoptBrief={knowledgeSync.actions.adoptRecommendationBrief}
+      selectedId={recommendationLibrary.selected?.id}
+      pendingIds={recommendationLibrary.savingIds}
+      canSave={recommendationLibrary.canSave}
+    />;
     if (itemId === "inbox") return <InboxPanel key={inbox.key} client={inbox.client}
       visible={workbenchNavigation.isVisible("inbox")} showNoticesRequest={inbox.showNoticesRequest} onLogin={cloudAccount.actions.openLoginDialog} onRead={inbox.refreshBadge} />;
     if (itemId === "metadata-editor") return <BibliographicMetadataEditor model={metadataEditor} />;
     if (itemId === "workflow-runs") return <WorkflowRuns />;
     if (itemId === "workflow-studio") return <WorkflowStudio />;
-    if (itemId === "extension-library") return <ExtensionLibrary />;
     if (isExtensionDockItemId(itemId)) return <ExtensionViewHost dockId={itemId} />;
     if (itemId === "recommendation-reader") return recommendationLibrary.preview ? <RecommendationDetails
       key={`${objectWorkbench.repository.scopeId}:${recommendationLibrary.preview.item.id}`} page
@@ -2346,18 +2432,32 @@ export function AppShell({
       onCloseReader={() => { readingLibrary.closeReader(); openDockedLeftRailView("library"); dock.closeItem("document-reader"); }}
       onMetadataChange={readingLibrary.updateMetadata} onExport={readingLibrary.exportFile} onRemove={readingLibrary.remove}
       renderLocation={(entry) => <ResourceLocationButton target={readingLibrary.target(entry)} />} />;
-    if (itemId === "help") return <HelpPanel model={help.model} onStartTour={onboarding.start} tourError={onboarding.error} />;
+    if (itemId === "settings" || itemId === "help" || itemId === "extension-library") {
+      return <LeftPane {...leftPaneProps} leftRailView="settings" settingsExtras={{
+        help: <HelpPanel model={help.model} onStartTour={onboarding.start} tourError={onboarding.error} />,
+        helpRequest: itemId === "settings" ? helpRequest : undefined,
+        settingsRequest: itemId === "settings" ? tourSettingsRequest : undefined,
+        initialCategory: itemId === "extension-library" ? "extensions" : itemId === "help" ? "help" : undefined
+      }} />;
+    }
     if (itemId === "organization") return <LeftPane {...leftPaneProps} leftRailView="profile" organizationOpenRequest={organizationOpenRequest + 1} />;
     if (isLeftRailDockItem(itemId)) {
       return <LeftPane {...leftPaneProps} leftRailView={itemId} />;
     }
 
     if (itemId === "notes") return <NotesPanel key={notes.model.scopeId} model={notes.model} workspace={{
+      openBoard: () => { objectWorkbench.setVisible(true); workbenchNavigation.open("board"); },
+      createBoard: async (title, folderId) => {
+        const board = await notes.createBoard(title, folderId);
+        await objectWorkbench.selectBoard(board);
+        objectWorkbench.setVisible(true);
+        workbenchNavigation.open("board");
+      },
       host: noteEditorHost,
       openedItem: openedNoteItem,
       setOpenedItem: (item) => setOpenedNote(item ? { scopeId: objectWorkbench.repository.scopeId, key: item.key } : undefined),
       openTrash: () => workspaceTrash.setOpen(true),
-      open: () => { workbenchNavigation.open("note-editor"); workspaceShell.focusRegion("main"); }
+      open: () => { workbenchNavigation.open("note-editor"); }
     }} />;
     if (itemId === "research") return <ResearchWorkbench model={researchWorkbench} />;
     if (itemId === "board") return <ObjectWorkbench key={objectWorkbench.repository.scopeId} model={objectWorkbench} openTrash={() => workspaceTrash.setOpen(true)} />;
@@ -2479,6 +2579,13 @@ export function AppShell({
         }}
         selectionLookup={selectionLookup}
         onDocumentInfo={onPdfDocumentInfo}
+        variableAnalysis={{
+          paper, chunks: importedChunksByPaperId[paper.id] ?? [], window: settingsState["assistant.context_window"],
+          tasks: artifactTasks, catalog: artifactCatalog,
+          start: (previous) => artifactWorkflow.actions.startAnalysisWithReceipt("paper_variables", [paper], { regeneratedFromArtifactId: previous }),
+          resume: id => artifactWorkflow.actions.resumeArtifactTask(id),
+          graph: (context) => artifactWorkflow.actions.startAnalysisWithReceipt("layered_graph", [paper], { supplementalContext: context })
+        }}
         onQuickAsk={askPdfQuestion}
         onQuickAskTransfer={transferQuickAskToConversation}
         onGenerateGuide={generateLiteratureGuide}
@@ -2536,7 +2643,6 @@ export function AppShell({
         thinReadingVisualizationCapability={cloudAccount.model.multimodalVisualization}
         thinReadingVisualizationReadyArtifacts={thinReadingVisualizationReadyArtifacts}
         thinReadingVisualizationStatuses={thinReadingVisualizationStatuses}
-        onToggleBottomPane={() => toggleDockPane("bottom")}
         onToggleLeftPane={() => toggleDockPane("left")}
         onToggleRightPane={() => toggleDockPane("right")}
         selectedPapers={paperSelection}
@@ -2548,26 +2654,63 @@ export function AppShell({
     );
   }
 
-  function closeDockRegion(regionId: DockRegionId) {
-    if (!isBaseDockRegionId(regionId)) {
-      const activeItem = dock.layout.regions[regionId].activeItemId;
-      const activeTab = activeSideArtifactIds[regionId];
-      dock.removeRegion(regionId);
-      if (activeTab) moveDynamicTab(activeTab, "main");
-      else if (activeItem) activateDockItem("main", activeItem);
-      setActiveSideArtifactIds((current) => { const next = { ...current }; delete next[regionId]; return next; });
-    } else if (regionId !== "main") {
-      paneLayout.setCollapsed(regionId, true);
-    } else {
-      for (const item of dock.layout.regions.main.itemIds) { dock.closeItem(item); if (item === "board") objectWorkbench.setVisible(false); }
-      for (const id of openReaderPaperIds) {
-        if ((dock.findDynamicItemRegion(`pdf-${id}`) ?? "main") === "main") externalPapers.closeOriginalPdfFile(id);
+  const [closeRequest, setCloseRequest] = useState<{ region: DockRegionId; item?: DockItemId }>();
+  const [closeError, setCloseError] = useState("");
+  const [savingClose, setSavingClose] = useState(false);
+  function closeDockRegion(region: DockRegionId, item?: DockItemId, decision?: "save" | "discard") {
+    const items = item ? [item] : dock.layout.regions[region].itemIds;
+    const external = items.includes("note-file-reader") && externalNote.session;
+    const attached = items.includes("paper-note") && paperAttachments.session;
+    const dirtyBoard = items.includes("board") && objectWorkbench.board && objectWorkbench.boardFile &&
+      objectWorkbench.boardFile.savedRevision !== objectWorkbench.board.revision;
+    const dirtyExternal = external && external.draft !== external.snapshot.text;
+    const dirtyAttached = attached && attached.draft !== attached.saved;
+    if ((dirtyExternal || dirtyAttached || dirtyBoard) && !decision) {
+      setCloseError("");
+      setCloseRequest({ region, item });
+      return;
+    }
+    function finish() {
+      if (items.includes("note-editor")) setOpenedNote(undefined);
+      if (items.includes("document-reader")) readingLibrary.closeReader();
+      if (external) externalNote.close();
+      if (attached) paperAttachments.close();
+      for (const id of items) {
+        dock.closeItem(id);
+        if (id === "board") objectWorkbench.setVisible(false);
       }
-      setOpenReaderPaperIds((current) => current.filter((id) => (dock.findDynamicItemRegion(`pdf-${id}`) ?? "main") !== "main")); setActiveReaderPaperId(null);
-      setOpenPaperResources((current) => current.filter((resource) => (dock.findDynamicItemRegion(paperResourceTabId(resource)) ?? "main") !== "main")); setActivePaperResourceId(null);
-      setOpenVisualizations((current) => current.filter((item) => (dock.findDynamicItemRegion(item.id) ?? "main") !== "main")); setActiveVisualizationId(null);
-      for (const tab of artifactTabs.filter((tab) => getArtifactRegion(tab.artifactId) === "main")) artifactWorkflow.actions.closeArtifactTab(tab.artifactId);
-      setActiveCenterArtifactId(null);
+      if (item) return;
+      const ids = new Set(getDockRegionTabs(region).map(tab => tab.id));
+      for (const id of openReaderPaperIds) if (ids.has(`pdf-${id}`)) externalPapers.closeOriginalPdfFile(id);
+      setOpenReaderPaperIds(current => current.filter(id => !ids.has(`pdf-${id}`)));
+      setOpenPaperResources(current => current.filter(resource => !ids.has(paperResourceTabId(resource))));
+      setOpenVisualizations(current => current.filter(view => !ids.has(view.id)));
+      for (const tab of artifactTabs) if (ids.has(tab.artifactId)) artifactWorkflow.actions.closeArtifactTab(tab.artifactId);
+      setReaderEvidenceTarget(current => current && ids.has(`pdf-${current.paperId}`) ? null : current);
+      if (ids.size) dock.forgetDynamicItems([...ids]);
+      if (region === "main") {
+        setActiveReaderPaperId(null);
+        setActivePaperResourceId(null);
+        setActiveVisualizationId(null);
+        setActiveCenterArtifactId(null);
+      } else {
+        setActiveSideArtifactIds(current => { const next = { ...current }; delete next[region]; return next; });
+        if (isBaseDockRegionId(region)) paneLayout.setCollapsed(region, true);
+        workspaceShell.focusRegion("main");
+      }
+    }
+    if (decision === "save") {
+      setSavingClose(true);
+      void (async () => {
+        if (dirtyBoard) await objectWorkbench.saveBoardFile();
+        if (dirtyExternal && !await externalNote.saveForClose()) throw new Error("无法保存 Markdown 文件。");
+        if (dirtyAttached && !await paperAttachments.saveForClose()) throw new Error("无法保存论文笔记。");
+        finish();
+        setCloseRequest(undefined);
+      })().catch(error => setCloseError(String(error))).finally(() => setSavingClose(false));
+    } else {
+      finish();
+      if (decision) setCloseRequest(undefined);
     }
   }
 
@@ -2603,6 +2746,7 @@ export function AppShell({
           onActivate: () => {
             if (regionId !== "main") { setActiveSideArtifactIds((current) => ({ ...current, [regionId]: `pdf-${paper.id}` })); return; }
             setActiveReaderPaperId(paper.id);
+            setActivePaperResourceId(null);
             setActiveCenterArtifactId(null);
             setActiveVisualizationId(null);
           },
@@ -2672,14 +2816,26 @@ export function AppShell({
           title: tab.title
         };
       });
-    return [...dynamicReaderTabs, ...dynamicPaperResourceTabs, ...dynamicVisualizationTabs, ...dynamicArtifactTabs];
+    const tabs = [...dynamicReaderTabs, ...dynamicPaperResourceTabs, ...dynamicVisualizationTabs, ...dynamicArtifactTabs];
+    // When the active tab moves or closes, a document-only column must still have a visible page.
+    if (tabs.length && !dock.layout.regions[regionId].activeItemId && !tabs.some(tab => tab.selected)) {
+      tabs[0].selected = true;
+    }
+    return tabs;
   }
 
   function renderDockRegion(regionId: DockRegionId) {
     const dynamicTabs = getDockRegionTabs(regionId);
     return (
       <DockRegion
-        dynamicTabs={dynamicTabs}
+        dynamicTabs={dynamicTabs.map(tab => ({ ...tab, onClose: () => {
+          tab.onClose();
+          dock.forgetDynamicItems([tab.id]);
+          setActiveSideArtifactIds(current => {
+            if (current[regionId] !== tab.id) return current;
+            return { ...current, [regionId]: dynamicTabs.find(other => other.id !== tab.id)?.id };
+          });
+        } }))}
         readingFocusTarget={immersive.active && immersive.regionId === regionId}
         itemTitles={{ "note-file-reader": externalNote.session ? `${externalNote.session.snapshot.name} · 笔记` : undefined,
           "paper-note": paperAttachments.session ? `${paperAttachments.session.object.title} · 笔记` : undefined,
@@ -2687,13 +2843,9 @@ export function AppShell({
           "metadata-editor": metadataEditor.entry ? `${metadataEditor.entry.title} · 信息` : undefined }}
         layout={dock.layout.regions[regionId]}
         onActivateItem={(itemId) => activateDockItem(regionId, itemId)}
-        onCloseItem={(item) => { dock.closeItem(item); if (item === "board") objectWorkbench.setVisible(false); }}
+        onCloseItem={item => closeDockRegion(regionId, item)}
         onCloseRegion={() => closeDockRegion(regionId)}
-        onCollapseRegion={regionId === "main" && visibleHorizontalRegions.length === 1 ? undefined : () => {
-          workbenchNavigation.collapse(regionId);
-          if (regionId !== "main" && visibleHorizontalRegions.length === 1 && visibleHorizontalRegions.includes(regionId)) revealDockRegion("main");
-        }}
-        onSplitRegion={(side) => dock.splitRegion(regionId, side)}
+        onSplitRegion={freeSides.length ? side => revealDockRegion(freeSides.includes(side) ? side : freeSides[0]) : undefined}
         onItemDragStart={(item, event) => {
           if (item === "board" && objectWorkbench.board) {
             event.dataTransfer.effectAllowed = "copyMove";
@@ -2731,10 +2883,8 @@ export function AppShell({
       const resources = getPaperMineruResources(paperId);
       return Boolean(resources && (kind === "figures" ? resources.figures.length : kind === "extracted_text" ? resources.textChunks.length : resources.figures.length + resources.textChunks.length));
     },
-    openPaper: (paperId) => { dock.moveDynamicItem(`pdf-${paperId}`, "main"); openPaperInReader(paperId); },
-    openPaperResource: (paperId, kind) => {
-      dock.moveDynamicItem(paperResourceTabId({ paperId, kind }), "main"); openPaperResource(paperId, kind);
-    },
+    openPaper: openPaperInReader,
+    openPaperResource,
     openDock: (item) => {
       dock.openItem(item);
       const region = dock.findItemRegion(item) ?? dockItemRegistry[item].preferredRegion;
@@ -2745,7 +2895,7 @@ export function AppShell({
   const shellSurfaces = Object.keys(dock.layout.regions).flatMap((id): WorkspaceSurface[] => {
     const region = id as DockRegionId;
     const tabs = getDockRegionTabs(region);
-    const visible = visibleHorizontalRegions.includes(region) || (bottomPaneVisible && visibleBottomRegions.includes(region));
+    const visible = visibleHorizontalRegions.includes(region);
     const selected = tabs.find((tab) => tab.selected);
     return [
       ...tabs.map((tab): WorkspaceSurface => {
@@ -2790,7 +2940,7 @@ export function AppShell({
     surfaces: shellSurfaces,
     scopeId: objectWorkbench.repository.scopeId,
     restorePage: restoreWorkspacePage,
-    layoutActions: [...(["left", "right", "bottom"] as const).map((region) => ({
+    layoutActions: [...(["left", "right"] as const).map((region) => ({
       id: region,
       label: { left: "左侧栏", right: "右侧栏", bottom: "下栏" }[region],
       checked: !dockPaneCollapsed[region],
@@ -2803,6 +2953,10 @@ export function AppShell({
   });
 
   function selectActivityView(view: ActivityView) {
+    if (["library", "artifact-library", "notes", "assistant"].includes(view) && workbenchNavigation.isVisible(view)) {
+      const region = dock.findItemRegion(view);
+      if (region === "left" || region === "right") { paneLayout.setCollapsed(region, true); return; }
+    }
     if (view === "assistant") { workbenchCommands.execute("assistant"); return; }
     if (view === "notes") { notes.port.open(); return; }
     if (view === "help") { help.port.open(); return; }
@@ -2810,11 +2964,6 @@ export function AppShell({
       const active = workspaceShell.activeSurfaceId === view;
       objectWorkbench.setVisible(!active);
       if (!active && dock.findItemRegion(view)) workbenchNavigation.open(view);
-      return;
-    }
-    if (view !== "settings" && isLeftRailDockItem(view) && workspaceShell.activeSurfaceId === view) {
-      const region = dock.findItemRegion(view);
-      if (region && region !== "main" && isBaseDockRegionId(region)) paneLayout.setCollapsed(region, true);
       return;
     }
     workbenchNavigation.open(view);
@@ -2827,7 +2976,7 @@ export function AppShell({
     papers: workspaceState.papers,
     openedPapers: openReaderPapers,
     activePaperId: openReaderPapers.find((paper) => `pdf-${paper.id}` === workspaceShell.activeSurfaceId)?.id ?? activeReaderPaper?.id,
-    startAnalysis: artifactWorkflow.actions.startAnalysisForPapers
+    startAnalysis: artifactWorkflow.actions.startAnalysisWithReceipt
   });
 
   const typography = resolveTypography(settingsState);
@@ -2874,6 +3023,19 @@ export function AppShell({
         onClose={workspaceShell.pageSwitcher.close} pending={workspaceShell.pageSwitcher.pending} error={workspaceShell.pageSwitcher.error} /> : null}
       <WorkspaceCommandBar state={workspaceShell.toolbar} windowControls={windowControls} onOpenAi={aiWorkbench.show} onOpenSearch={globalSearch.show} />
       {workbenchStart.notice ? <div role="status" className="workbench-command-notice"><span>{workbenchStart.notice}</span><button type="button" onClick={workbenchStart.dismissNotice}>关闭提示</button></div> : null}
+      {closeRequest && <Dialog open onOpenChange={(_, data) => { if (!data.open && !savingClose) setCloseRequest(undefined); }}>
+        <DialogSurface><DialogBody>
+          <DialogTitle>保存未保存的修改？</DialogTitle>
+          <DialogContent>可以在关闭前保存笔记或同步白板文件。放弃后，未保存的笔记修改将丢失，白板仍保留本地记录。
+            {closeError && <p role="alert">{closeError}</p>}
+          </DialogContent>
+          <DialogActions>
+            <CloseButton disabled={savingClose} onClick={() => setCloseRequest(undefined)}>取消</CloseButton>
+            <CloseButton disabled={savingClose} onClick={() => closeDockRegion(closeRequest.region, closeRequest.item, "discard")}>放弃</CloseButton>
+            <CloseButton disabled={savingClose} appearance="primary" onClick={() => closeDockRegion(closeRequest.region, closeRequest.item, "save")}>保存</CloseButton>
+          </DialogActions>
+        </DialogBody></DialogSurface>
+      </Dialog>}
       <GlobalSearchDialog model={globalSearch} />
       {workbenchCommands.open ? <WorkbenchCommandsDialog onClose={workbenchCommands.close} onExecute={workbenchCommands.execute} /> : null}
       <AiWorkbenchDialog open={aiWorkbench.open} papers={aiWorkbench.papers} openedPapers={openReaderPapers}
@@ -2882,28 +3044,23 @@ export function AppShell({
         snapshot={localLibrarySnapshot} selectedIds={aiWorkbench.selectedIds} confirmed={aiWorkbench.confirmed}
         message={aiWorkbench.message} selectionValid={aiWorkbench.selectionValid}
         onClose={aiWorkbench.close} onToggle={aiWorkbench.toggle} onIncludeOpened={aiWorkbench.includeOpened}
-        onClear={aiWorkbench.clear} onConfirm={aiWorkbench.confirm} onStart={aiWorkbench.start} />
+        onClear={aiWorkbench.clear} onStart={aiWorkbench.start} />
       <div
         className={`app-shell${objectWorkbench.visible ? " object-workbench-open" : ""}`}
         data-testid="workbench-layout"
         style={
           {
-            "--bottom-pane-size": bottomPaneSize,
-            "--bottom-pane-utility-size": bottomPaneUtilitySize,
             "--left-pane-size": leftPaneSize,
             "--left-pane-utility-size": leftPaneUtilitySize,
             "--reader-artifact-row-size": readerArtifactRowSize,
             "--right-pane-utility-size": rightPaneUtilitySize,
             "--right-pane-size": rightPaneSize,
-            "--top-pane-size": topPaneSize
           } as CSSProperties
         }
       >
         <ActivityBar
-          onExpandLibrary={() => { openDockedLeftRailView("library"); setLibraryExpanded(true); }}
           layoutControls={<DockLayoutControls
             collapsed={dockPaneCollapsed}
-            onToggleBottom={() => toggleDockPane("bottom")}
             onToggleLeft={() => toggleDockPane("left")}
             onToggleRight={() => toggleDockPane("right")}
           />}
@@ -2978,7 +3135,7 @@ export function AppShell({
           loginDialogOpen={loginDialogOpen}
           summary={organizationSummary}
         />
-        <div className="dock-workspace-columns" style={{ gridTemplateColumns: visibleHorizontalRegions.map((region) => `minmax(0, ${regionWeight(region)}fr)`).join(" 4px ") }}>
+        <div ref={columnsRef} className="dock-workspace-columns" style={{ gridTemplateColumns: visibleHorizontalRegions.map((region) => `minmax(0, ${regionWeight(region)}fr)`).join(" 4px ") }}>
           {visibleHorizontalRegions.map((region, index) => <Fragment key={region}>
             {index > 0 ? <PaneResizer ariaLabel={`调整${region === "right" ? "右栏" : region === "left" ? "左栏" : "分栏"}宽度`} onResize={(deltaPixels, containerPixels) => dock.resizeBoundary({
               before: visibleHorizontalRegions[index - 1], after: region,
@@ -2987,26 +3144,6 @@ export function AppShell({
             {renderDockRegion(region)}
           </Fragment>)}
         </div>
-        <div className="pane-utility-row bottom">
-          {bottomPaneVisible ? (
-            <PaneResizer
-              ariaLabel="调整下栏高度"
-              axis="vertical"
-              onResize={(deltaPixels) => {
-                paneLayout.adjustBottom((-deltaPixels / window.innerHeight) * 100);
-              }}
-            />
-          ) : null}
-        </div>
-        {bottomPaneVisible ? <div className="dock-bottom-columns" style={{ gridTemplateColumns: visibleBottomRegions.map((region) => `minmax(0, ${regionWeight(region)}fr)`).join(" 4px ") }}>
-          {visibleBottomRegions.map((region, index) => <Fragment key={region}>
-            {index > 0 ? <PaneResizer ariaLabel="调整下栏分栏宽度" onResize={(deltaPixels, containerPixels) => dock.resizeBoundary({
-              before: visibleBottomRegions[index - 1], after: region,
-              deltaPixels, containerPixels, visibleRegions: visibleBottomRegions, defaultWeights: defaultRegionWeights,
-            })} /> : null}
-            {renderDockRegion(region)}
-          </Fragment>)}
-        </div> : null}
         {workbenchOverlay ? (
           <section aria-label="工作台状态投影" className="workbench-overlay">
             <DynamicCanvas

@@ -10,7 +10,7 @@ test("Notes organizes references, edits the source once and persists after reope
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
   const nav = page.getByRole("navigation", { name: "左边栏导航" });
-  await nav.getByRole("button", { name: "笔记", exact: true }).click();
+  await nav.getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await expect(notes).toBeVisible();
   await notes.getByRole("button", { name: "新建", exact: true }).click();
@@ -35,7 +35,7 @@ test("Notes organizes references, edits the source once and persists after reope
     notes.getByRole("treeitem", { name: "检索研究", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
   await notes
-    .getByRole("treeitem", { name: "Liteasy/个人笔记", exact: true })
+    .getByRole("treeitem", { name: "笔记/个人笔记", exact: true })
     .click();
   await entry.click({ button: "right" });
   await page.getByRole("menuitem", { name: "复制引用到…", exact: true }).click();
@@ -81,7 +81,7 @@ test("Notes organizes references, edits the source once and persists after reope
 test("the notes tree stays separate from the editor at narrow window widths", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   const workspace = page.locator(".note-editor-workspace");
   for (const title of ["论文方法", "实验记录", "待验证问题"]) {
@@ -109,7 +109,7 @@ test("folder context actions create notes in the target folder and send its cont
   test.setTimeout(60000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
-  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记", exact: true }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   const navigation = notes.getByRole("navigation", { name: "笔记目录" });
   await expect(navigation.getByRole("treeitem", { name: "外部笔记", exact: true })).toBeVisible();
