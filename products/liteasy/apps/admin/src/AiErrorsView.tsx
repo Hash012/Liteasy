@@ -10,6 +10,7 @@ import { AdminApiError, type AdminApiClient } from "./api";
 import type { AiErrorDetails, AiErrorFilters, AiErrorQuery, AiErrorSummary, DirectoryAccount } from "./types";
 
 const features = { assistant: "对话", thin_reading: "薄读", quick_ask: "速问", workspace_agent: "工作区 Agent", visualization: "可视化", research: "研究工作台", other: "其他或未标记" };
+const capabilities = { paper_variables: "变量总览", thin_reading: "薄读", tree: "提纲", ppt: "PPT", mindmap: "思维导图", layered_graph: "关系图", comparison_table: "对比表" };
 const modes = { cloud: "Liteasy 云端模型", direct: "自备 API", visualization: "可视化服务", chatgpt_plan: "ChatGPT 订阅", codex: "Codex 研究任务" };
 const phases: Record<string, string> = { admission: "请求准入", connection: "连接", provider: "供应商调用", response: "响应解析", accounting: "用量结算", poll: "等待任务", download: "下载", render: "渲染", execution: "执行" };
 
@@ -24,8 +25,8 @@ function time(value: string) {
 function Picker({ label, value, entries, onChange }: {
   label: string; value: string; entries: Record<string, string>; onChange: (value: string) => void;
 }) {
-  return <Field label={label}><Dropdown value={entries[value] ?? "全部"} selectedOptions={[value]}
-    onOptionSelect={(_, data) => onChange(data.optionValue ?? "")}>
+  return <Field label={label}><Dropdown value={value === "" ? "全部" : entries[value] ?? "全部"} selectedOptions={[value]}
+    onOptionSelect={(_, data) => { if (data.optionValue !== undefined) onChange(data.optionValue); }}>
     <Option value="">全部</Option>
     {Object.entries(entries).map(([key, title]) => <Option key={key} value={key}>{title}</Option>)}
   </Dropdown></Field>;
@@ -33,6 +34,12 @@ function Picker({ label, value, entries, onChange }: {
 
 function cell(value: string | number | null) {
   return value ?? "—";
+}
+
+function duration(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value) || value < 0) return "—";
+  if (value < 1_000) return `${Math.round(value)} 毫秒`;
+  return `${(value / 1_000).toFixed(1)} 秒`;
 }
 
 function Trend({ rows, from, to }: { rows: AiErrorSummary["trend"]; from: string; to: string }) {
@@ -125,8 +132,9 @@ export function AiErrorsView({ api, initial, onOpenAccount }: { api: AdminApiCli
         setRange(makeQuery(draft, preset));
         open(draft.subjectId || draft.traceId ? {} : undefined);
       }}>
-        <Picker label="时间范围" value={preset} entries={{ "1": "最近 24 小时", "7": "最近 7 天", "30": "最近 30 天" }} onChange={(value) => setPreset(value || "1")} />
+        <Picker label="时间范围" value={preset} entries={{ "1": "最近 24 小时", "7": "最近 7 天", "30": "最近 30 天" }} onChange={setPreset} />
         <Picker label="功能" value={draft.feature ?? ""} entries={features} onChange={(feature) => setDraft({ ...draft, feature, code: undefined, phase: undefined })} />
+        <Picker label="任务能力" value={draft.capability ?? ""} entries={capabilities} onChange={(capability) => setDraft({ ...draft, capability })} />
         <Picker label="模型接入方式" value={draft.mode ?? ""} entries={modes} onChange={(mode) => setDraft({ ...draft, mode, code: undefined, phase: undefined })} />
         <Field label="客户端版本" hint="填写完整版本，如 0.1.64。" validationState={invalidVersion ? "error" : undefined}
           validationMessage={invalidVersion ? "请输入完整的客户端版本。" : undefined}>
@@ -142,7 +150,7 @@ export function AiErrorsView({ api, initial, onOpenAccount }: { api: AdminApiCli
         }} onClear={() => { setAccount(undefined); setDraft({ ...draft, subjectId: undefined }); }} />
         <div className="admin-inbox-actions">
           <Button appearance="primary" type="submit" disabled={invalidTrace || invalidVersion}>查询</Button>
-          {(draft.code || draft.phase || draft.feature || draft.mode || draft.version || draft.traceId || draft.subjectId) && <Button type="button" onClick={() => {
+          {(draft.code || draft.phase || draft.feature || draft.capability || draft.mode || draft.version || draft.traceId || draft.subjectId) && <Button type="button" onClick={() => {
             setDraft({}); setAccount(undefined); setPreset("1"); setRange(makeQuery({}, "1")); open();
           }}>清除筛选</Button>}
         </div>
@@ -158,6 +166,26 @@ export function AiErrorsView({ api, initial, onOpenAccount }: { api: AdminApiCli
           <div><dt>受影响账号</dt><dd>{summary.accounts}</dd></div>
           {summary.groups[0] && <div><dt>最常见原因</dt><dd>{summary.groups[0].reason}</dd></div>}
         </dl>
+        {summary.taskStats && <AdminDisclosure title="任务运行统计" defaultOpen>
+          {!summary.taskStats.length ? <p>统计覆盖不足：当前范围没有可确认的 v2 任务记录。</p> : <div className="admin-table-wrap">
+            <Table aria-label="AI 任务运行统计">
+              <TableHeader><TableRow>{["功能", "成功／失败", "取消／运行中", "成功率", "P50／P95 耗时", "已恢复／曾失败", "保存失败", "创作调用成功／总数"].map((label) => <TableHeaderCell key={label}>{label}</TableHeaderCell>)}</TableRow></TableHeader>
+              <TableBody>{summary.taskStats.map((row) => {
+                const terminal = row.succeeded + row.failed;
+                return <TableRow key={row.capability}>
+                  <TableCell>{name(capabilities, row.capability)}</TableCell>
+                  <TableCell>{row.succeeded}／{row.failed}</TableCell>
+                  <TableCell>{row.cancelled}／{row.running}</TableCell>
+                  <TableCell>{terminal ? `${(row.succeeded / terminal * 100).toFixed(1)}%` : "—"}</TableCell>
+                  <TableCell>{duration(row.p50Ms)}／{duration(row.p95Ms)}</TableCell>
+                  <TableCell>{row.recovered ?? "—"}／{row.everFailed ?? "—"}</TableCell>
+                  <TableCell>{row.saveFailures ?? "—"}</TableCell>
+                  <TableCell>{row.calls ? `${row.successfulCalls}／${row.calls}` : "—"}</TableCell>
+                </TableRow>;
+              })}</TableBody>
+            </Table>
+          </div>}
+        </AdminDisclosure>}
         {summary.attempts > 0 && <Trend rows={summary.trend} from={range.from} to={range.to} />}
       </>}
     </section>
@@ -192,8 +220,15 @@ export function AiErrorsView({ api, initial, onOpenAccount }: { api: AdminApiCli
             <TableCell>{row.origin === "server" ? "服务端" : "桌面端"} · {name(features, row.feature)}<br />{name(modes, row.mode)} · {name(phases, row.phase)}</TableCell>
             <TableCell><code>{row.code}</code><br />{cell(row.httpStatus)}</TableCell>
             <TableCell><code>{cell(row.traceId)}</code></TableCell>
-            <TableCell>{cell(row.version)}<br />{cell(row.route)}</TableCell>
-            <TableCell>{row.recoveredAt ? `已恢复 · ${time(row.recoveredAt)}` : row.code === "partial_generation_failed" ? "部分失败" : "失败"}<br />
+            <TableCell>{cell(row.version)}<br />{cell(row.route)}{row.model && <><br />{row.model}</>}</TableCell>
+            <TableCell>{row.outcome ? name({ created: "已创建", started: "执行中", succeeded: "成功", failed: "失败", cancelled: "已取消", recovered: "已恢复" }, row.outcome) : row.recoveredAt ? `已恢复 · ${time(row.recoveredAt)}` : row.code === "partial_generation_failed" ? "部分失败" : "失败"}
+              {row.taskStage && <><br />阶段：{name({ sources: "准备资料", generate: "生成", validate: "校验", save: "保存", complete: "完成", authoring: "结构化创作", repair: "格式修复" }, row.taskStage)}</>}
+              {row.durationMs !== undefined && <><br />耗时 {duration(row.durationMs)}</>}
+              {row.capability && <><br />功能：{name(capabilities, row.capability)}</>}
+              {row.model && <><br />模型：{row.model}</>}
+              {row.reason && <><br />原因：{row.reason}</>}
+              <br /><Button size="small" appearance="subtle" onClick={() => void navigator.clipboard?.writeText(row.traceId ?? row.attemptId)}>{row.traceId ? "复制请求编号" : "复制尝试编号"}</Button>
+              <br />
               {!timeline && <Button size="small" appearance="subtle" onClick={() => open({
                 subjectId: row.subjectId, mode: row.mode, operationId: row.operationId, origin: row.origin,
                 feature: undefined, phase: undefined, code: undefined, traceId: undefined, version: undefined
@@ -206,13 +241,13 @@ export function AiErrorsView({ api, initial, onOpenAccount }: { api: AdminApiCli
       {Boolean(details?.providerSteps?.length) && <>
         <h3>可视化供应商调用</h3>
         <div className="admin-table-wrap"><Table aria-label="与任务关联的供应商调用">
-          <TableHeader><TableRow>{["开始与结束", "调用", "路由", "结果"].map((label) => <TableHeaderCell key={label}>{label}</TableHeaderCell>)}</TableRow></TableHeader>
+          <TableHeader><TableRow>{["开始与结束", "调用", "路由 / 模型", "结果 / 耗时"].map((label) => <TableHeaderCell key={label}>{label}</TableHeaderCell>)}</TableRow></TableHeader>
           <TableBody>{details?.providerSteps?.map((step) => <TableRow key={step.id}>
             <TableCell>{time(step.startedAt)}<br />{step.finishedAt ? time(step.finishedAt) : "—"}</TableCell>
             <TableCell>{name({ structured_generation: "结构化生成", image_generation: "图像生成", validation: "验证" }, step.operation)}</TableCell>
-            <TableCell>{step.route}</TableCell>
+            <TableCell>{step.route}<br />{step.model ?? "—"}</TableCell>
             <TableCell>{name({ started: "执行中", succeeded: "成功", failed: "失败", timed_out: "超时", cancelled: "已取消" }, step.state)}
-              {step.code && <><br /><code>{step.code}</code></>}
+              {step.code && <><br /><code>{step.code}</code></>}{step.durationMs != null && <><br />耗时 {duration(step.durationMs)}</>}
             </TableCell>
           </TableRow>)}</TableBody>
         </Table></div>
@@ -222,6 +257,7 @@ export function AiErrorsView({ api, initial, onOpenAccount }: { api: AdminApiCli
 }
 
 function makeQuery(filter: AiErrorFilters, days: string): AiErrorQuery {
+  if (!days) return { ...Object.fromEntries(Object.entries(filter).filter(([, value]) => Boolean(value))), from: "", to: "" };
   const to = Date.now();
   return { ...Object.fromEntries(Object.entries(filter).filter(([, value]) => Boolean(value))),
     from: new Date(to - Number(days) * 86_400_000).toISOString(), to: new Date(to).toISOString() };

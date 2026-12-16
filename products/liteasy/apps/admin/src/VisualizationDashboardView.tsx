@@ -1,15 +1,15 @@
 import { AdminPageActions } from "./AdminPage";
 import { useEffect, useMemo, useState } from "react";
-import { Button, Field, Input, Spinner, Tab, TabList, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@fluentui/react-components";
+import { Button, Dropdown, Field, Input, Option, Spinner, Tab, TabList, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@fluentui/react-components";
 import { AccountPicker } from "./AccountPicker";
 import { AdminDisclosure } from "./AdminDisclosure";
 import type { AdminApiClient } from "./api";
 import { VisualizationGovernanceView } from "./VisualizationGovernanceView";
-import type { DirectoryAccount, VisualizationDashboardAccountQuota, VisualizationDashboardArtifact, VisualizationDashboardData, VisualizationDashboardDay, VisualizationDashboardDetail, VisualizationDashboardRange, VisualizationDashboardSamples } from "./types";
+import type { DirectoryAccount, VisualizationDashboardAccountQuota, VisualizationDashboardArtifact, VisualizationDashboardData, VisualizationDashboardDay, VisualizationDashboardDetail, VisualizationDashboardRange, VisualizationDashboardSamples, VisualizationFeedbackItem } from "./types";
 import { VisualizationSamplePreview } from "./VisualizationSamplePreview";
 
 type Pane = "overview" | "artifacts" | "usage" | "settings";
-type Filters = { kind: "requests" | "calls" | "artifacts"; state?: string; day?: string; routeId?: string; operation?: string };
+type Filters = { kind: "requests" | "calls" | "artifacts"; state?: string; day?: string; routeId?: string; operation?: string; traceId?: string };
 
 const counts = new Intl.NumberFormat("zh-CN");
 const timestamp = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "medium" });
@@ -21,7 +21,8 @@ const labels: Record<string, string> = {
   closed: "正常", open: "熔断", half_open: "半开",
   structured_generation: "结构生成", image_generation: "图像生成", validation: "验证",
   function_plot: "函数图", semantic_graph: "语义图", pass: "通过", fail: "失败",
-  hard: "硬性检查", soft: "提示性检查"
+  hard: "硬性检查", soft: "提示性检查", helpful: "有帮助", incorrect_content: "内容不准确",
+  incorrect_relationship: "关系不准确", display_issue: "显示问题", not_grounded: "缺少依据"
 };
 const reasonLabels: Record<string, string> = {
   provider_failed: "供应商调用失败", validation_failed: "产物验证失败", quota_exceeded: "额度不足",
@@ -152,17 +153,62 @@ function Samples({ api }: { api: AdminApiClient }) {
   </section>;
 }
 
+function FeedbackList({ api, range, onOpenRequest }: { api: AdminApiClient; range: VisualizationDashboardRange; onOpenRequest: (traceId: string) => void }) {
+  const actionLabels: Record<string, string> = { helpful: "有帮助", incorrect_content: "内容不准确", incorrect_relationship: "关系不准确", display_issue: "显示问题", not_grounded: "缺少依据" };
+  const modalities = ["semantic_graph", "circuit", "physics_diagram", "biology_structure", "geometry_2d", "function_plot", "geometry_3d", "physics_process", "reaction_process", "raster_illustration"];
+  const [action, setAction] = useState("");
+  const [modality, setModality] = useState("");
+  const [cursor, setCursor] = useState<string>();
+  const [items, setItems] = useState<VisualizationFeedbackItem[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [summary, setSummary] = useState<{ action: string; modality: string; total: number }[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true); setError(false);
+    void api.visualizationFeedback({ ...range, ...(action ? { action } : {}), ...(modality ? { modality } : {}), ...(cursor ? { cursor } : {}) }, controller.signal)
+      .then((result) => { if (!controller.signal.aborted) { setItems((current) => cursor ? [...current, ...result.items] : result.items); setNext(result.next); setSummary(result.summary); } })
+      .catch(() => { if (!controller.signal.aborted) setError(true); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [api, range, action, modality, cursor, reload]);
+  return <section className="admin-section">
+    <h2>用户反馈</h2>
+    <div className="admin-filter"><Field label="反馈类型"><Dropdown value={actionLabels[action] ?? "全部"} selectedOptions={[action]} onOptionSelect={(_, data) => { setAction(data.optionValue ?? ""); setCursor(undefined); setItems([]); }}>
+      <Option value="">全部</Option>{Object.entries(actionLabels).map(([value, label]) => <Option key={value} value={value}>{label}</Option>)}
+    </Dropdown></Field><Field label="模态"><Dropdown value={modality ? display(modality) : "全部"} selectedOptions={[modality]} onOptionSelect={(_, data) => { setModality(data.optionValue ?? ""); setCursor(undefined); setItems([]); }}>
+      <Option value="">全部</Option>{modalities.map((value) => <Option key={value} value={value}>{display(value)}</Option>)}
+    </Dropdown></Field>
+      <Button onClick={() => { setCursor(undefined); setItems([]); setReload((value) => value + 1); }}>刷新</Button></div>
+    {error && <p role="alert">反馈暂不可用。<Button onClick={() => setReload((value) => value + 1)}>重试</Button></p>}
+    {loading && <Spinner size="tiny" label="正在加载反馈" />}
+    <div className="admin-metrics">{Object.entries(actionLabels).map(([key, label]) => {
+      const total = summary.filter((row) => row.action === key).reduce((sum, row) => sum + row.total, 0);
+      return <button key={key} type="button" className="admin-metric" onClick={() => { setAction(action === key ? "" : key); setCursor(undefined); setItems([]); }} aria-pressed={action === key}>
+        <span>{label}</span><strong>{counts.format(total)}</strong></button>;
+    })}</div>
+    {!loading && !items.length && !error && <p>此时间段没有反馈。</p>}
+    {items.length > 0 && <div className="admin-table-wrap"><Table aria-label="可视化用户反馈"><TableHeader><TableRow>{["时间", "类型", "模态", "请求 / 产物", "路由 / 模型", "Trace ID"].map((label) => <TableHeaderCell key={label}>{label}</TableHeaderCell>)}</TableRow></TableHeader>
+      <TableBody>{items.map((item) => <TableRow key={`${item.requestId}:${item.artifactId}:${item.artifactVersion}:${item.action}`}><TableCell>{formatDate(item.createdAt)}</TableCell>
+        <TableCell>{actionLabels[item.action] ?? item.action}</TableCell><TableCell>{display(item.modality)}</TableCell><TableCell><code>{item.requestId}</code><br /><code>{item.artifactId}</code><br />{item.artifactVersion}</TableCell>
+        <TableCell>{item.routeId ?? "—"}<br />{item.model ?? "—"}</TableCell><TableCell>{item.traceId ? <Button appearance="subtle" onClick={() => onOpenRequest(item.traceId!)}>{item.requestId}</Button> : item.requestId}</TableCell></TableRow>)}</TableBody></Table></div>}
+    {next && <Button disabled={loading} onClick={() => setCursor(next)}>加载更多反馈</Button>}
+  </section>;
+}
+
 function DetailList({ api, range, filters, onBack }: {
   api: AdminApiClient; range: VisualizationDashboardRange; filters: Filters; onBack: () => void;
 }) {
   const [account, setAccount] = useState<DirectoryAccount>();
   const [cursor, setCursor] = useState<string>();
-  const [traceInput, setTraceInput] = useState("");
-  const [traceId, setTraceId] = useState("");
+  const [traceInput, setTraceInput] = useState(filters.traceId ?? "");
+  const [traceId, setTraceId] = useState(filters.traceId ?? "");
   const [reload, setReload] = useState(0);
   const [page, setPage] = useState<{ items: (VisualizationDashboardDetail | VisualizationDashboardArtifact)[]; next: string | null }>();
   const [failed, setFailed] = useState(false);
-  const effective = filters.day ? { from: filters.day, to: filters.day } : range;
+    const effective = filters.day ? { from: filters.day, to: filters.day } : range;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -173,6 +219,7 @@ function DetailList({ api, range, filters, onBack }: {
       ...(filters.state ? { state: filters.state } : {}),
       ...(filters.routeId ? { routeId: filters.routeId } : {}),
       ...(filters.operation ? { operation: filters.operation } : {}),
+      ...(filters.traceId ? { traceId: filters.traceId } : {}),
       ...(traceId ? { traceId } : {}),
       ...(account ? { subjectId: account.subjectId } : {}), ...(cursor ? { cursor } : {})
     }, controller.signal).then((result) => {
@@ -183,7 +230,7 @@ function DetailList({ api, range, filters, onBack }: {
 
   return <section className="admin-section">
     <h2>{filters.kind === "artifacts" ? "产物验证记录" : filters.kind === "calls" ? "供应商调用明细" : filters.state === "failed" ? "失败请求明细" : "生成请求明细"}</h2>
-    <AdminPageActions><Button onClick={onBack}>返回汇总</Button></AdminPageActions>
+    <AdminPageActions><Button onClick={onBack}>返回汇总</Button>{filters.traceId && <Button onClick={() => { setTraceInput(""); setTraceId(""); }}>清除 Trace 筛选</Button>}</AdminPageActions>
     <p>{effective.from} 至 {effective.to}{filters.routeId && <> · {filters.routeId}</>}{filters.operation && <> · {display(filters.operation)}</>} {filters.state && <> · {display(filters.state)}</>}</p>
     <AccountPicker api={api} selected={account} disabled={false} onSelect={(value) => { setCursor(undefined); setAccount(value); }}
       onClear={() => { setCursor(undefined); setAccount(undefined); }} />
@@ -192,7 +239,7 @@ function DetailList({ api, range, filters, onBack }: {
       setCursor(undefined);
       setTraceId(traceInput.trim());
     }}>
-      <Field label="Trace ID"><Input value={traceInput} maxLength={160} onChange={(_, { value }) => setTraceInput(value)} /></Field>
+      <Field label="Trace ID"><Input value={traceInput || filters.traceId || ""} maxLength={160} onChange={(_, { value }) => setTraceInput(value)} /></Field>
       <Button type="submit" disabled={Boolean(traceInput.trim() && !/^[A-Za-z0-9._:-]+$/.test(traceInput.trim()))}>按 Trace ID 查询</Button>
     </form>}
     {failed ? <><p role="alert">明细暂不可用。</p><Button onClick={() => setReload((v) => v + 1)}>重试明细</Button></>
@@ -314,6 +361,9 @@ export function VisualizationDashboardView({ api, principal, onOpenAiErrors, onO
       {filters ? <DetailList api={api} range={range} filters={filters} onBack={() => setFilters(undefined)} /> : <>
         {failed ? <p role="alert">统计暂不可用，请刷新重试。</p> : !data ? <Spinner label="正在加载统计" /> : <>
           {pane === "overview" && <Overview data={data} open={setFilters} />}
+          {pane === "overview" && <FeedbackList api={api} range={range} onOpenRequest={(requestId) => {
+            setPane("artifacts"); setFilters({ kind: "requests", traceId: requestId });
+          }} />}
           {pane === "artifacts" && <section className="admin-section">
             <h2>线上产物状态</h2>
             {data.artifacts.length ? <ul>{data.artifacts.map((row) => <li key={`${row.modality}:${row.state}`}>

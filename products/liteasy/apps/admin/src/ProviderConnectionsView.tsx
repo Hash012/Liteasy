@@ -22,7 +22,7 @@ export function ProviderConnectionsView({ api, mode, writable, refreshKey }: {
   const [target, setTarget] = useState<ProviderConnection>();
   const [chatAction, setChatAction] = useState<{
     model: ProviderConfiguration["chatModels"][number];
-    action: "chat_test" | "chat_enable" | "chat_disable" | "chat_delete";
+    action: "chat_test" | "chat_enable" | "chat_disable" | "chat_delete" | "chat_reasoning_set";
   }>();
   const pending = useRef<{ details: ProviderMutation; reason: string; key: string }>();
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -177,12 +177,19 @@ export function ProviderConnectionsView({ api, mode, writable, refreshKey }: {
       {chatModels.length > 0 && <div className="admin-table-wrap"><Table size="small">
         <TableHeader><TableRow>
           <TableHeaderCell>模型</TableHeaderCell><TableHeaderCell>连接</TableHeaderCell>
-          <TableHeaderCell>状态</TableHeaderCell><TableHeaderCell>操作</TableHeaderCell>
+          <TableHeaderCell>状态</TableHeaderCell><TableHeaderCell>推理强度</TableHeaderCell><TableHeaderCell>操作</TableHeaderCell>
         </TableRow></TableHeader>
         <TableBody>{chatModels.map((model) => <TableRow key={model.id}>
           <TableCell>{model.model}</TableCell>
           <TableCell>{connections.find((item) => connectionValue(item) === connectionValue(model))?.name ?? "—"}</TableCell>
           <TableCell>{model.enabled ? "当前使用" : "停用"} · {model.tested ? "已通过测试" : "待测试"}</TableCell>
+          <TableCell><Select aria-label={`${model.model} 推理强度`} value={model.reasoningEffort} disabled={disabled}
+            onChange={(event) => {
+              const reasoningEffort = event.currentTarget.value as "low" | "medium" | "high";
+              if (reasoningEffort !== model.reasoningEffort) setChatAction({ model: { ...model, reasoningEffort }, action: "chat_reasoning_set" });
+            }}>
+            <option value="low">low</option><option value="medium">medium</option><option value="high">high</option>
+          </Select></TableCell>
           <TableCell><div className="admin-row-actions">
             <Button appearance="subtle" disabled={disabled} onClick={() => setChatAction({ model, action: "chat_test" })}>测试</Button>
             <Button appearance="subtle" disabled={disabled || (!model.enabled && !model.tested)}
@@ -194,20 +201,21 @@ export function ProviderConnectionsView({ api, mode, writable, refreshKey }: {
         </TableRow>)}</TableBody>
       </Table></div>}
       {chatAction && <form className="admin-form" key={chatAction.model.id + chatAction.action}
-        onSubmit={(event) => void submit(event, () => ({
-          action: chatAction.action, id: chatAction.model.id, expectedRevision: chatAction.model.revision
-        }), () => setChatAction(undefined))}>
-        <p>{chatAction.action === "chat_test" ? "测试会发送真实的供应商请求，可能产生费用。" : chatAction.action === "chat_delete" ? "确认删除此模型。" : "确认更改云端对话使用的模型。"}</p>
+        onSubmit={(event) => void submit(event, () => chatAction.action === "chat_reasoning_set"
+          ? { action: chatAction.action, id: chatAction.model.id, expectedRevision: chatAction.model.revision, reasoningEffort: chatAction.model.reasoningEffort }
+          : { action: chatAction.action, id: chatAction.model.id, expectedRevision: chatAction.model.revision }, () => setChatAction(undefined))}>
+        <p>{chatAction.action === "chat_test" ? "测试会发送真实的供应商请求，可能产生费用。" : chatAction.action === "chat_delete" ? "确认删除此模型。" : chatAction.action === "chat_reasoning_set" ? `确认将此模型推理强度设为 ${chatAction.model.reasoningEffort}。` : "确认更改云端对话使用的模型。"}</p>
         <ProviderReason disabled={disabled} />
         <div className="admin-form-actions">
-          <Button type="submit" appearance="primary" disabled={disabled}>{chatAction.action === "chat_test" ? "运行测试" : chatAction.action === "chat_delete" ? "确认删除" : "确认切换"}</Button>
+          <Button type="submit" appearance="primary" disabled={disabled}>{chatAction.action === "chat_test" ? "运行测试" : chatAction.action === "chat_delete" ? "确认删除" : chatAction.action === "chat_reasoning_set" ? "保存推理强度" : "确认切换"}</Button>
           <Button disabled={busy} onClick={() => { pending.current = undefined; setChatAction(undefined); }}>取消</Button>
         </div>
       </form>}
       <h3>新增对话模型</h3>
       <form className="admin-form admin-form-horizontal" onSubmit={(event) => void submit(event, (data) => {
         const connection = connections.find((item) => connectionValue(item) === data.get("connection"));
-        return connection && { action: "chat_create", reference: connection.reference, origin: connection.origin, model: String(data.get("model")).trim() };
+        return connection && { action: "chat_create", reference: connection.reference, origin: connection.origin,
+          model: String(data.get("model")).trim(), reasoningEffort: "high" as const };
       })}>
         <Field label="服务商连接" required><Select aria-label="服务商连接" name="connection" required disabled={disabled}>
           <ConnectionOptions connections={connections} />

@@ -5,7 +5,7 @@ import type { AdminView } from "../adminRoutes";
 import type { AdminSession, ProviderConfiguration, VisualizationDashboardData, VisualizationProviderRoute } from "../types";
 import "../styles.css";
 
-const pages = ["models", "retrieval", "visualization", "quotas"] as const satisfies readonly [AdminView, ...AdminView[]];
+const pages = ["overview", "accounts", "diagnostics", "visualization", "quotas"] as const satisfies readonly [AdminView, ...AdminView[]];
 const origin = "https://provider.example";
 const reference = "viz-secret:example";
 const date = new Date().toISOString();
@@ -15,7 +15,7 @@ const account = { subjectId, email: "admin@example.test", nickname: "预览管�
 const providers: ProviderConfiguration = {
   available: true,
   connections: [{ reference, origin, baseUrl: `${origin}/v1`, name: "示例 AI 服务商", configured: true, revision: 1 }],
-  chatModels: [{ id: "example-chat", reference, origin, model: "example-chat", revision: 1, enabled: true, tested: true }],
+  chatModels: [{ id: "example-chat", reference, origin, model: "example-chat", reasoningEffort: "high", revision: 1, enabled: true, tested: true }],
   retrieval: { configured: true, revision: 1 }
 };
 const route: VisualizationProviderRoute = {
@@ -27,7 +27,7 @@ const route: VisualizationProviderRoute = {
 };
 const dashboard: VisualizationDashboardData = {
   asOf: date,
-  days: [{ day: date.slice(0, 10), total: 12, succeeded: 10, failed: 1, cancelled: 0, omitted: 0, unfinished: 1 }],
+  days: Array.from({ length: 7 }, (_, index) => { const day = new Date(Date.now() - index * 86_400_000).toISOString().slice(0, 10); return { day, total: 12 - index, succeeded: 10 - index, failed: 1, cancelled: 0, omitted: 0, unfinished: 1 }; }).reverse(),
   queue: { queued: 0, running: 1, cancelRequested: 0 },
   routes: [{
     routeId: route.routeId, providerId: route.providerId, model: route.model, enabled: true, circuit: "closed", circuitUntil: null,
@@ -53,7 +53,7 @@ const stats = { today, startedAt: date, updatedAt: date, directoryUpdatedAt: dat
 
 const responses = new Map<string, unknown>([
   ["GET /v1/admin/me", { authentication: { fresh: true, methods: ["pwd", "mfa"] }, principal: { grants: [], roles: ["platform_admin"], subjectId } }],
-  ["GET /v1/admin/accounts", { accounts: [account], next: null }],
+  ["GET /v1/admin/accounts", { accounts: [{ ...account, createdAt: date, roles: ["platform_admin"] }], next: null }],
   ["POST /v1/admin/accounts/resolve", { accounts: [account], partial: false }],
   ["GET /v1/admin/model-policy", {
     cloudProxyEndpoint: "https://api.example.test", defaultProvider: "openai",
@@ -67,7 +67,7 @@ const responses = new Map<string, unknown>([
   }] }],
   ["GET /v1/admin/visualization/providers", { routes: [route] }],
   ["GET /v1/admin/visualization/dashboard", dashboard],
-  ["GET /v1/admin/visualization/dashboard/details", { items: [], next: null }],
+  ["GET /v1/admin/visualization/dashboard/details", { items: [{ id: "req_2026_001", requestId: "req_2026_001", subjectId: "example-user", state: "succeeded", reason: null, traceId: "trace_2026_001", createdAt: date, updatedAt: date, attempts: 1, artifactIds: ["artifact_2026_001"] }], next: null }],
   ["GET /v1/admin/visualization/dashboard/samples", { configured: false, requests: [] }],
   ["GET /v1/admin/visualization/dashboard/account-quota", { quota: {
     totalTokens: 64_000, limitTokens: 5_000_000, reservedTokens: 1000
@@ -87,10 +87,22 @@ const api = createAdminApiClient({
     const url = new URL(String(input));
     const key = `${init?.method ?? "GET"} ${url.pathname}`;
     switch (key) {
+      case "POST /v1/admin/diagnostics/ai/query": {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        const occurredAt = new Date(Date.now() - 3_600_000).toISOString();
+        if (body.view === "summary") return Response.json({ attempts: 2, accounts: 1, trend: [{ hour: occurredAt, attempts: 2 }], taskStats: [{ capability: "tree", succeeded: 8, failed: 2, cancelled: 1, running: 0, p50Ms: 2100, p95Ms: 5400, recovered: 1, everFailed: 2, saveFailures: 0, calls: 10, successfulCalls: 9 }], groups: [{ feature: "assistant", mode: "cloud", phase: "provider", code: "provider_unavailable", reason: "模型服务暂不可用", attempts: 2, accounts: 1, firstAt: occurredAt, lastAt: occurredAt, topVersion: "0.1.64", topRoute: "cloud-default" }] });
+        return Response.json({ items: [{ id: "preview-event", subjectId, origin: "server", occurredAt, attemptId: "attempt_preview_001", operationId: "operation_preview_001", feature: "assistant", mode: "cloud", phase: "provider", code: "provider_unavailable", category: "provider", reason: "模型服务暂不可用", traceId: "trace_preview_001", httpStatus: 503, version: "0.1.64", route: "cloud-default", model: "example-chat", recoveredAt: null }], next: null });
+      }
       case "GET /v1/admin/model-usage":
         return Response.json({ today: { ...days[0], limitTokens, revision, reservedTokens: 0,
           remainingTokens: limitTokens - days[0].totalTokens }, days: days.slice(0, 7),
           resetsAt: new Date(Date.parse(today) + 16 * 3_600_000).toISOString() });
+      case "GET /v1/admin/model-usage/directory":
+        return Response.json({ count: 128, complete: true, updatedAt: date });
+      case "POST /v1/admin/model-usage/directory-refresh":
+        return Response.json({ count: 128, complete: true, updatedAt: date });
+      case "GET /v1/admin/visualization/dashboard/feedback":
+        return Response.json({ summary: ["helpful", "incorrect_content", "incorrect_relationship", "display_issue", "not_grounded"].map((action, index) => ({ action, modality: "semantic_graph", total: index + 1 })), items: [{ requestId: "req_2026_001", artifactId: "artifact_2026_001", artifactVersion: "liteasy.visualization/v1", modality: "semantic_graph", action: "incorrect_relationship", createdAt: date, traceId: "trace_2026_001", routeId: route.routeId, routeRevision: 1, model: route.model }], next: null });
       case "POST /v1/admin/model-usage/platform/set": {
         const body = JSON.parse(String(init?.body));
         if (body.expectedRevision !== revision || body.reason?.length < 8) return new Response(null, { status: 400 });
@@ -98,6 +110,8 @@ const api = createAdminApiClient({
         revision++;
         return Response.json({ limitTokens, revision });
       }
+      case "POST /v1/admin/model-usage/user":
+        return Response.json({ today: { ...days[0], limitTokens: 5_000_000, revision: 1, reservedTokens: 1_000, remainingTokens: 5_000_000 - days[0].totalTokens }, days: days.slice(0, 7), resetsAt: new Date(Date.parse(today) + 16 * 3_600_000).toISOString() });
       case "GET /v1/admin/model-usage/trend": {
         const personal = url.searchParams.has("subject");
         const rows = days.slice(0, Number(url.searchParams.get("days"))).reverse().map((row) => ({
@@ -105,6 +119,13 @@ const api = createAdminApiClient({
         }));
         return Response.json({ ...stats, rows });
       }
+      case "GET /v1/admin/model/usage/by-capability":
+        return Response.json({ from: url.searchParams.get("from"), to: url.searchParams.get("to"), availableFrom: date,
+          rows: [
+            { capability: "assistant", requests: 214, confirmedRequests: 208, pendingRequests: 6, totalTokens: 1_240_000 },
+            { capability: "thin_reading", requests: 73, confirmedRequests: 70, pendingRequests: 3, totalTokens: 680_000 },
+            { capability: "quick_ask", requests: 46, confirmedRequests: 46, pendingRequests: 0, totalTokens: 156_000 }
+          ] });
       case "GET /v1/admin/model-usage/days": {
         const page = Number(url.searchParams.get("page") ?? 1);
         return Response.json({ ...stats, rows: days.slice((page - 1) * 10, page * 10), total: 30, hasNext: page < 3 });

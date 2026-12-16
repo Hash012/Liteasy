@@ -4,13 +4,14 @@ import {
   Select, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow
 } from "@fluentui/react-components";
 import type { AdminApiClient } from "./api";
-import type { UsageAccount, UsageDay } from "./types";
+import type { UsageAccount, UsageDay, UsageCapabilityStatistics } from "./types";
 
 const number = new Intl.NumberFormat("zh-CN");
 const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
 const timestamp = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short"
 });
+const dateOnly = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "medium" });
 const exact = (value?: number | null) => value == null ? "—" : number.format(value);
 const dayLabel = (row: UsageDay) => row.partial ? `${row.day}（部分时段）` : row.day;
 
@@ -261,6 +262,57 @@ function Pending({ api, refresh }: { api: AdminApiClient; refresh: number }) {
   </>}</Result>;
 }
 
+const capabilityLabels: Record<string, string> = {
+  paper_variables: "变量总览", tree: "提纲", ppt: "PPT", thin_reading: "薄读", mindmap: "思维导图",
+  layered_graph: "分层关系图", comparison_table: "对比表", visualization: "图解", assistant: "AI 对话", quick_ask: "PDF 快捷问答",
+  other: "其他", unknown_legacy: "历史/未知"
+};
+
+export function CapabilityUsage({ api, refresh, today }: { api: AdminApiClient; refresh: number; today: string }) {
+  const [range, setRange] = useState("7");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+  const [applied, setApplied] = useState<{ from: string; to: string }>(() => ({
+    from: shiftDay(today, -6), to: today
+  }));
+  const key = `${applied.from}:${applied.to}`;
+  const state = useStatistics((signal) => api.usageByCapability(applied.from, applied.to, signal), key, api, refresh);
+  return <section className="usage-panel">
+    <h3>功能用量</h3>
+    <div className="usage-controls" role="group" aria-label="功能用量时间范围">
+      <Select aria-label="预设日期范围" value={range} onChange={(_, data) => {
+        setRange(data.value);
+        if (data.value !== "custom") {
+          const days = data.value === "2" ? 1 : Number(data.value);
+          const to = data.value === "2" ? shiftDay(today, -1) : today;
+          setApplied({ from: shiftDay(to, -(days - 1)), to });
+        }
+      }}>
+        <option value="1">今天</option><option value="2">昨天</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="custom">自定义</option>
+      </Select>
+      {range === "custom" && <form onSubmit={(event) => { event.preventDefault(); setApplied({ from: customFrom, to: customTo }); }}>
+        <Field label="开始日期"><Input type="date" required value={customFrom} onChange={(_, data) => setCustomFrom(data.value)} /></Field>
+        <Field label="结束日期"><Input type="date" required value={customTo} onChange={(_, data) => setCustomTo(data.value)} /></Field>
+        <Button type="submit">查询</Button>
+      </form>}
+    </div>
+    <Result state={state}>{(data: UsageCapabilityStatistics) => <>
+      <p className="usage-meta">北京时间 {data.from} 至 {data.to}；统计起点 {data.availableFrom ? dateOnly.format(new Date(data.availableFrom)) : "—"}</p>
+      <UsageTable label="功能用量" headings={["功能", "已提交请求", "已确认", "待确认", "Token", "平均 Token / 已确认请求"]}>
+        {data.rows.map((row) => <TableRow key={row.capability}><TableCell>{capabilityLabels[row.capability] ?? row.capability}</TableCell>
+          <TableCell>{exact(row.requests)}</TableCell><TableCell>{exact(row.confirmedRequests)}</TableCell><TableCell>{exact(row.pendingRequests)}</TableCell>
+          <TableCell>{exact(row.totalTokens)}</TableCell><TableCell>{row.confirmedRequests ? exact(Math.round(row.totalTokens / row.confirmedRequests)) : "—"}</TableCell></TableRow>)}
+      </UsageTable>
+    </>}</Result>
+  </section>;
+}
+
+function shiftDay(day: string, amount: number) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + amount);
+  return date.toISOString().slice(0, 10);
+}
+
 export function CloudUsageStatistics({ api, refresh, today }: { api: AdminApiClient; refresh: number; today?: string }) {
   const [rankingDay, setRankingDay] = useState("");
   const [showPending, setShowPending] = useState(false);
@@ -270,6 +322,7 @@ export function CloudUsageStatistics({ api, refresh, today }: { api: AdminApiCli
       <Trend api={api} refresh={refresh} selectedDay={rankingDay || today} onDay={setRankingDay} />
     </section>
     <Ranking api={api} refresh={refresh} today={today} day={rankingDay || today} onDay={setRankingDay} />
+    <CapabilityUsage api={api} refresh={refresh} today={today} />
     <section className="usage-panel">
       <Button appearance="subtle" aria-expanded={showPending} onClick={() => setShowPending(!showPending)}>
         {showPending ? "收起待确认请求" : "查看待确认请求"}

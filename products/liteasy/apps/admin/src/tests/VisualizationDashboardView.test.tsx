@@ -19,8 +19,9 @@ test("drills from a failed day's column into that day's server-side failure quer
     id: "req-1", state: "failed", subjectId: "user-1", reason: "provider_failed",
     traceId: "trace_req_1", createdAt: `${day}T01:00:00Z`
   }], next: null }));
+  const visualizationFeedback = vi.fn(async () => ({ summary: [], items: [], next: null }));
   const user = userEvent.setup();
-  render(<VisualizationDashboardView api={{ visualizationDashboard, visualizationDashboardDetails } as unknown as AdminApiClient}
+  render(<VisualizationDashboardView api={{ visualizationDashboard, visualizationDashboardDetails, visualizationFeedback } as unknown as AdminApiClient}
     principal={{ subjectId: "admin", roles: ["platform_admin"], authenticationFresh: true, grants: [] }} />);
   expect(await screen.findByText(/成功 1 \/ 成功及失败 3/)).toBeVisible();
   const statistics = screen.getByRole("button", { name: "查看每日统计表" });

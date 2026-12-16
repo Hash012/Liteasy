@@ -148,6 +148,14 @@ export function AdminWorkspace({
     open("diagnostics");
   }
   useEffect(() => {
+    const listener = (event: Event) => {
+      const filters = (event as CustomEvent<AiErrorFilters>).detail;
+      if (filters) openAiErrors(filters);
+    };
+    window.addEventListener("liteasy-admin-open-ai-errors", listener);
+    return () => window.removeEventListener("liteasy-admin-open-ai-errors", listener);
+  }, []);
+  useEffect(() => {
     const sync = () => {
       const route = routeFromHash(window.location.hash);
       const page = availableViews && (!route || !availableViews.includes(route)) ? availableViews[0] : route ?? "overview";

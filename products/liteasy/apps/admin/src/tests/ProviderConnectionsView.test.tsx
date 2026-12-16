@@ -60,6 +60,25 @@ test("only permits deletion of inactive models and routes", async () => {
   expect(deleteVisualizationProviderRoute).toHaveBeenCalledWith(expect.objectContaining({ routeId: "disabled-route", expectedRevision: 2 }));
 });
 
+test("saves a per-model reasoning effort with the current revision and an audit reason", async () => {
+  const user = userEvent.setup();
+  const mutateProvider = vi.fn(async () => ({ saved: true }));
+  const api = {
+    providerConfiguration: vi.fn(async () => ({ available: true, connections: [], retrieval: { configured: false, revision: 0 },
+      chatModels: [{ id: "active", model: "gpt-6.1-terra", enabled: true, tested: true, revision: 4, reasoningEffort: "high" }] })),
+    listVisualizationProviderRoutes: vi.fn(async () => ({ routes: [] })),
+    mutateProvider
+  } as unknown as AdminApiClient;
+  render(<ProviderConnectionsView api={api} mode="models" refreshKey={0} writable />);
+  await user.selectOptions(await screen.findByRole("combobox", { name: "gpt-6.1-terra 推理强度" }), "medium");
+  const form = screen.getByText("确认将此模型推理强度设为 medium。").closest("form")!;
+  await user.type(within(form).getByLabelText("操作原因"), "调整模型推理强度");
+  await user.click(within(form).getByRole("button", { name: "保存推理强度" }));
+  expect(mutateProvider).toHaveBeenCalledWith(expect.objectContaining({
+    action: "chat_reasoning_set", id: "active", expectedRevision: 4, reasoningEffort: "medium", reason: "调整模型推理强度"
+  }));
+});
+
 test("uses a saved connection when configuring the image route", async () => {
   const user = userEvent.setup();
   const saveVisualizationProviderRoute = vi.fn(async ({ route }) => ({ route }));

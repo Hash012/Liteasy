@@ -261,7 +261,12 @@ export function AccountsView({ api, actor, onReauthenticate, onOpenAiErrors, onO
   const [offsets, setOffsets] = useState([0]);
   const [refresh, setRefresh] = useState(0);
   const [page, setPage] = useState<{ accounts: AccountDirectoryRow[]; next: number | null }>();
+  const [directoryReady, setDirectoryReady] = useState<boolean | null>(null);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (typeof api.usageDirectory !== "function") return;
+    void api.usageDirectory().then((status) => setDirectoryReady(status.complete === true)).catch(() => setDirectoryReady(false));
+  }, [api, refresh]);
   useEffect(() => {
     if (restored && !accountSubjectFromHash()) window.history.replaceState(null, "", `#accounts/${restored.subjectId}`);
     const followHash = () => setSubjectId(accountSubjectFromHash());
@@ -318,15 +323,17 @@ export function AccountsView({ api, actor, onReauthenticate, onOpenAiErrors, onO
         </Dropdown></Field>
         <Button type="submit" appearance="primary">查询</Button>
       </form>
+      {directoryReady === false && <p role="status">注册时间索引尚未就绪。请先在概览中刷新用户数量，再重试账号目录。</p>}
       {error ? <p role="alert">{error} <Button onClick={() => setRefresh((value) => value + 1)}>重试</Button></p>
         : !page ? <Spinner size="small" label="正在读取账号目录…" /> : <>
         {page.accounts.length ? <div className="admin-table-wrap"><Table size="small" aria-label="账号目录">
-          <TableHeader><TableRow>{["邮箱", "昵称", "平台角色", "账号状态", "Subject ID"].map((title) => <TableHeaderCell key={title}>{title}</TableHeaderCell>)}</TableRow></TableHeader>
+          <TableHeader><TableRow>{["邮箱", "昵称", "注册时间", "平台角色", "账号状态", "Subject ID"].map((title) => <TableHeaderCell key={title}>{title}</TableHeaderCell>)}</TableRow></TableHeader>
           <TableBody>{page.accounts.map((account) => <TableRow key={account.subjectId}>
             <TableCell><Link href={`#accounts/${account.subjectId}`} aria-label={account.email ?? `查看账号 ${account.subjectId}`}>
               {account.email ?? "查看账号"}
             </Link></TableCell>
             <TableCell>{account.nickname ?? "未填写"}</TableCell>
+            <TableCell>{account.createdAt && Number.isFinite(Date.parse(account.createdAt)) ? new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(account.createdAt)) : "—"}</TableCell>
             <TableCell>{account.grants.map((grant) => `${roles[grant.role]}${grant.state === "pending_activation" ? "（待激活）" : ""}`).join("、") || "无"}</TableCell>
             <TableCell>{accountStatusLabels[account.status]}</TableCell>
             <TableCell>{account.subjectId}</TableCell>

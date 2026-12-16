@@ -15,7 +15,7 @@ import type {
   AuditEvent,
   CloudModelUsage,
   CloudModelUsageToday,
-  UsageMetric, UsageStatistics, UsageDay, UsageAccount, UsagePending,
+  UsageMetric, UsageStatistics, UsageDay, UsageAccount, UsagePending, UsageCapabilityStatistics,
   ForumAnnotation,
   ForumTagAppeal,
   GovernanceDirectory,
@@ -39,6 +39,8 @@ import type {
   VisualizationDashboardKind,
   VisualizationDashboardRange,
   VisualizationDashboardSamples,
+  VisualizationFeedbackItem,
+  VisualizationFeedbackSummary,
   VisualizationEntitlement,
   VisualizationProviderRoute,
   VisualizationProviderRouteMutation,
@@ -318,6 +320,10 @@ export function createAdminApiClient({
     usagePending(page: number, signal?: AbortSignal) {
       return cloudGet<UsageStatistics<UsagePending>>(`/v1/admin/model-usage/pending?page=${page}`, signal);
     },
+    usageByCapability(from: string, to: string, signal?: AbortSignal) {
+      const params = new URLSearchParams({ from, to });
+      return cloudGet<UsageCapabilityStatistics>(`/v1/admin/model/usage/by-capability?${params}`, signal);
+    },
     cloudModelUsageForUser(subject: string) {
       return cloudPost<CloudModelUsage>("/v1/admin/model-usage/user", { subject });
     },
@@ -426,6 +432,9 @@ export function createAdminApiClient({
       return cloudGet<{ items: (VisualizationDashboardDetail | VisualizationDashboardArtifact)[]; next: string | null }>(
         `/v1/admin/visualization/dashboard/details?${new URLSearchParams(input)}`, signal
       );
+    },
+    visualizationFeedback(input: VisualizationDashboardRange & { action?: string; modality?: string; cursor?: string }, signal: AbortSignal) {
+      return cloudGet<{ summary: VisualizationFeedbackSummary; items: VisualizationFeedbackItem[]; next: string | null }>(`/v1/admin/visualization/dashboard/feedback?${new URLSearchParams({ ...input, traceId: crypto.randomUUID() })}`, signal);
     },
     visualizationDashboardAccountQuota(subjectId: string, signal: AbortSignal) {
       const params = new URLSearchParams({ subjectId });

@@ -154,13 +154,15 @@ test("loads only the permitted inbox area for a feedback operator", async () => 
 });
 
 
-const member = { subjectId: "member-1", email: "member@example.test", nickname: "Member", emailVerified: true, status: "active" as const, grants: [] };
+const member = { subjectId: "member-1", email: "member@example.test", nickname: "Member", emailVerified: true, status: "active" as const,
+  createdAt: "2026-08-06T18:00:00.000Z", grants: [] };
 function statusApi() {
   return { identity: vi.fn(async () => ({ authentication: { fresh: true, methods: ["pwd", "mfa"] }, principal: { grants: [], roles: ["platform_admin"], subjectId: "admin" } })),
     modelPolicy: async () => null, retrievalSources: async () => ({ sources: [] }),
     governance: async () => ({ accountStatuses: [], organizations: [], roleGrants: [], supportGrants: [] }),
     audit: async () => ({ events: [], nextBefore: null }), forumAnnotations: async () => ({ annotations: [] }),
     forumTagAppeals: async () => ({ appeals: [] }),
+    usageDirectory: vi.fn(async () => ({ count: 1, updatedAt: null, stale: false, complete: true })),
     accounts: vi.fn(async () => ({ accounts: [member], next: null })),
     account: vi.fn(async () => ({ account: { ...member, availableRoles: ["platform_admin"], deletionReason: null, statusUpdatedAt: null, statusReason: null } })),
     accountStatus: vi.fn(async () => undefined) } as unknown as AdminApiClient;
