@@ -58,6 +58,26 @@ export function parseAuthoredArtifact(value: unknown, allowedEvidenceIds?: Reado
   return artifact;
 }
 
+/** Check generated graph labels before publishing paper knowledge. */
+export function validateKnowledgeOutline(artifact: Extract<AuthoredArtifact, { kind: "outline" }>, source: string) {
+  const normalize = (value: string) => value.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim();
+  const normalizedSource = normalize(source);
+  for (const node of artifact.nodes) {
+    const label = normalize(node.label);
+    if (!node.evidenceIds.length) throw new Error("节点缺少原文证据");
+    if (label.length > 240) throw new Error("节点文字过长，请将知识拆分为简短节点");
+    if (/你是\s*liteasy|liteasy\s*学术工作台|根据当前选中的.{0,30}篇论文.{0,30}生成|全文只使用\s*markdown|节点标题写清|证据\s*id\s*只|交付前检查|只返回符合.{0,30}json|(?:you are|your task is)\s+(?:an?\s+)?(?:liteasy|assistant|agent)/i.test(label)) {
+      throw new Error("节点包含任务指令");
+    }
+    if (/provided proper attribution is provided.{0,100}grants permission|copyright\s*©|all rights reserved|版权所有|未经.{0,20}(?:许可|授权).{0,20}(?:转载|复制)/i.test(label)) {
+      throw new Error("节点包含版权声明");
+    }
+    if (label.length >= 80 && normalizedSource.includes(label)) {
+      throw new Error("节点包含过长的原文摘录");
+    }
+  }
+}
+
 export function authoredArtifactMarkdown(artifact: AuthoredArtifact, referenceLabel?: (ids: readonly string[]) => string): string {
   if (artifact.kind === "slides") {
     return [`# ${artifact.title}`, ...artifact.slides.map((slide) =>

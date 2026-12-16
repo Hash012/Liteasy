@@ -10,16 +10,16 @@ const source = z.discriminatedUnion("type", [
 ]);
 
 const stub = z.object({
-  id, status: z.literal("stub"), label: z.string().min(1).max(500), suggestedLevel: level.optional(),
+  id, status: z.literal("stub"), label: z.string().min(1).max(1000), suggestedLevel: level.optional(),
   expandable: z.literal(true), tags: z.array(z.string().max(80)).max(20)
 }).strict();
 
 const complete = z.object({
   id, status: z.literal("complete"),
   kind: z.enum(["thesis", "historical_coordinate", "intuition", "concept", "mechanism", "derivation", "experiment", "limitation", "evidence", "gap"]),
-  baseLevel: level, label: z.string().min(1).max(500), summary: z.string().min(1).max(4000),
+  baseLevel: level, label: z.string().min(1).max(1000), summary: z.string().min(1).max(4000),
   hover: z.object({ text: z.string().min(1).max(1200), evidenceIds: z.array(id).max(20).optional(), prerequisiteNodeIds: z.array(id).max(20).optional() }).strict().optional(),
-  evidenceIds: z.array(id).max(50), source, confidence: z.number().min(0).max(1).optional(),
+  evidenceIds: z.array(id).max(100), source, confidence: z.number().min(0).max(1).optional(),
   expandable: z.boolean(), tags: z.array(z.string().max(80)).max(20)
 }).strict();
 
@@ -27,12 +27,12 @@ export const IntuitionGraphNodeSchema = z.discriminatedUnion("status", [stub, co
 export const IntuitionGraphEdgeSchema = z.object({
   id, sourceNodeId: id, targetNodeId: id,
   kind: z.enum(["expands", "explains", "supports", "contradicts", "requires", "compares", "derived_from", "intuits", "cites"]),
-  label: z.string().max(500).optional(), hover: z.string().max(1200).optional(), evidenceIds: z.array(id).max(50)
+  label: z.string().max(500).optional(), hover: z.string().max(1200).optional(), evidenceIds: z.array(id).max(100)
 }).strict();
 
 export const IntuitionGraphDocumentSchema = z.object({
   version: z.literal("liteasy-intuition-graph/v1"), id, workId: z.string().min(1).max(300), rootNodeId: id,
-  revision: z.number().int().positive(), nodes: z.array(IntuitionGraphNodeSchema).min(1).max(120), edges: z.array(IntuitionGraphEdgeSchema).max(300),
+  revision: z.number().int().positive(), nodes: z.array(IntuitionGraphNodeSchema).min(1).max(1201), edges: z.array(IntuitionGraphEdgeSchema).max(1200),
   provenance: z.object({ createdAt: z.string().datetime(), generatedBy: z.enum(["rule", "model", "user"]), analysisRunId: id.optional(), traceId: id.optional() }).strict()
 }).strict();
 

@@ -96,3 +96,21 @@ describe("CGL intuition graph", () => {
     expect(levelZero.nodes.map((node) => node.id)).toEqual(["Thesis"]);
   });
 });
+
+test("builds graph nodes and edges from the evidence-backed outline", async () => {
+  const { createOutlineGraph } = await import("../app/features/intuition-graph/createBaseGraph");
+  const { validateIntuitionGraph } = await import("../app/features/intuition-graph/intuitionGraphValidator");
+  const analysis = {
+    evidence: [{ id: "e1", quote: "Transformer uses attention." }],
+    run: { id: "analysis-1", completedAt: "2026-10-27T00:00:00.000Z" }
+  } as Parameters<typeof createOutlineGraph>[0]["analysis"];
+  const outline = { version: "liteasy.authored-artifact/v1" as const, kind: "outline" as const, title: "论文", nodes: [
+    { id: "root", parentId: null, label: "方法", evidenceIds: ["e1"] },
+    { id: "child", parentId: "root", label: "注意力", evidenceIds: ["e1"] }
+  ] };
+  const graph = createOutlineGraph({ analysis, outline, artifactId: "artifact-1", workId: "paper-1" });
+  expect(graph.nodes.map(node => node.label)).toEqual(["方法", "注意力"]);
+  expect(graph.edges).toMatchObject([{ sourceNodeId: "node-1", targetNodeId: "node-2", evidenceIds: ["e1"] }]);
+  expect(validateIntuitionGraph(graph)).toEqual({ valid: true, errors: [] });
+  expect(() => createOutlineGraph({ analysis, outline: { ...outline, nodes: [{ ...outline.nodes[0], evidenceIds: ["unknown"] }] }, artifactId: "artifact-1", workId: "paper-1" })).toThrow("证据");
+});

@@ -53,7 +53,7 @@ export function documentNodeMarkdown(node: DocumentNode): string {
   }
 }
 export function renderDocumentMarkdown(document: ExportDocument) {
-  return document.nodes.map(documentNodeMarkdown).join("").trimEnd() + (document.diagnostics.length ? `\n\n## 导出说明\n\n${document.diagnostics.map(issue => `- ${literal(issue.message)}`).join("\n")}\n` : "\n");
+  return document.nodes.map(documentNodeMarkdown).join("").trimEnd() + (document.diagnostics.length ? `\n\n## 导出说明\n\n${[...new Set(document.diagnostics.map(issue => issue.message))].map(message => `- ${literal(message)}`).join("\n")}\n` : "\n");
 }
 export async function renderMarkdownPackage(document: ExportDocument) {
   const markdown = renderDocumentMarkdown(document);

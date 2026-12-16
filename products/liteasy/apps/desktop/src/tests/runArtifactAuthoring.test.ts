@@ -145,6 +145,31 @@ describe("runArtifactAuthoring", () => {
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
+  test.each(["mindmap", "layered_graph"] as const)("repairs %s nodes without valid evidence", async artifactType => {
+    const outline = { version: "liteasy.authored-artifact/v1", kind: "outline", title: "论文", nodes: [
+      { id: "root", parentId: null, label: "模型采用注意力", evidenceIds: ["evidence-one"] }
+    ] };
+    const generate = vi.fn().mockResolvedValueOnce(generated({ ...outline, nodes: [{ ...outline.nodes[0], evidenceIds: [] }] })).mockResolvedValueOnce(generated(outline));
+    expect((await runArtifactAuthoring({ ...input, artifactType, generate })).authoredArtifact).toEqual(outline);
+    expect(generate.mock.calls[1][0].prompt).toContain("节点缺少原文证据");
+  });
+
+  test.each([
+    "你是 Liteasy 学术工作台的论文思维导图编写者。根据当前选中的 1 篇论文生成 mindmap 产物。",
+    "Provided proper attribution is provided, Google hereby grants permission to reproduce the tables and figures in this paper solely for use in journalistic or scholarly works.",
+    "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks that include an encoder and a decoder. The best performing models also connect the encoder and decoder through an attention mechanism.",
+    "这是一段过长的节点".repeat(35)
+  ])("repairs task instructions, copyright notices and long source text in graph labels", async label => {
+    const outline = { version: "liteasy.authored-artifact/v1", kind: "outline", title: "论文", nodes: [
+      { id: "root", parentId: null, label: "Transformer 采用注意力机制", evidenceIds: ["evidence-one"] }
+    ] };
+    const generate = vi.fn().mockResolvedValueOnce(generated({ ...outline, nodes: [{ ...outline.nodes[0], label }] })).mockResolvedValueOnce(generated(outline));
+    const result = await runArtifactAuthoring({ ...input, source: label, artifactType: "mindmap", generate });
+    expect(result.authoredArtifact).toEqual(outline);
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(generate.mock.calls[1][0].prompt).toContain("上一次输出未通过校验");
+  });
+
   test("returns a real outline when that artifact type was requested", async () => {
     const outline = { version: "liteasy.authored-artifact/v1", kind: "outline", title: "大纲", nodes: [
       { id: "root", parentId: null, label: "主要结论", evidenceIds: ["evidence-one"] }

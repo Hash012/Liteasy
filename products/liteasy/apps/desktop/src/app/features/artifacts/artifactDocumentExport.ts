@@ -270,13 +270,13 @@ export function createArtifactSourceMarkdown(tab: ArtifactTab, options: Partial<
       ? outlineToMarkdown(tab.outlineNodes, anchors)
       : removeInternalEvidenceIds(tab.outlineMarkdown ?? "", anchors);
     if (outline) lines.push("## 结构化内容", "", outline, "");
-    if (tab.answer?.trim()) lines.push("## Agent 分析", "", removeInternalEvidenceIds(tab.answer, anchors), "");
+    if (!outline && tab.answer?.trim() && tab.type !== "mindmap" && tab.type !== "layered_graph") lines.push("## Agent 分析", "", removeInternalEvidenceIds(tab.answer, anchors), "");
     if (!outline && !tab.answer?.trim() && tab.preview) {
       lines.push("## 结构化内容", "", `- ${tab.preview.rootLabel}`, ...tab.preview.nodes.map((node) => `  - ${node}`), "");
     }
   }
 
-  if (tab.analysis?.evidence.length && !isV2ThinReading && (!options.scope || options.scope === "full_saved")) {
+  if (tab.analysis?.evidence.length && tab.type !== "mindmap" && tab.type !== "layered_graph" && !isV2ThinReading && (!options.scope || options.scope === "full_saved")) {
     lines.push("## 证据索引", "");
     tab.analysis.evidence.forEach((evidence, index) => {
       lines.push(`${index + 1}. **${safeMarkdownText(evidence.paperTitle)} · 第 ${evidence.page} 页**`, `   > ${safeMarkdownText(evidence.quote)}`, "");

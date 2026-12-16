@@ -41,7 +41,7 @@ import {
   outlineToMarkdown,
   parseStreamingOutlineMarkdown
 } from "./artifactOutline";
-import { createEvidenceBackedBaseGraph } from "../intuition-graph/createBaseGraph";
+import { createOutlineGraph } from "../intuition-graph/createBaseGraph";
 import {
   advanceThinReadingDocument,
   applyThinReadingAnnotationSyncResults,
@@ -114,7 +114,7 @@ type VerifiedMindmapMetadata = {
 };
 
 export type AgentArtifactGenerationOptions = {
-  variableCheckpoint?: { revision: string; parts: VariablePart[] };
+  variableCheckpoint?: { revision: string; parts: VariablePart[]; diagnostics?: string[] };
   /** Reused when the same persisted generation attempt is replayed after interruption. */
   idempotencyKey?: string;
   reconcileOnly?: boolean;
@@ -828,11 +828,11 @@ export function useArtifactActions({
         variableRequests.set(task, controller);
         const variables = await analyzeVariables({
           chunks: (importedChunksByPaperId[paper.id] ?? []).filter(chunk => chunk.paperId === paper.id),
-          signal: controller.signal, requestKey: generationOptions!.idempotencyKey!, settings, transport: variableTransport, check, revision: checkpoint?.revision, parts: checkpoint?.parts ?? [],
-          checkpoint: async (parts, revision, total) => {
+          signal: controller.signal, requestKey: generationOptions!.idempotencyKey!, settings, transport: variableTransport, check, revision: checkpoint?.revision, parts: checkpoint?.parts ?? [], diagnostics: checkpoint?.diagnostics,
+          checkpoint: async (parts, revision, total, diagnostics) => {
             check();
             artifactStore.updateTask(taskId, { recovery: { papers: scopedPapers, chunks: importedChunksByPaperId,
-              options: { ...generationOptions, variableCheckpoint: { revision, parts } } } });
+              options: { ...generationOptions, variableCheckpoint: { revision, parts, diagnostics } } } });
             onProgress({ message: `已解析 ${parts.length}/${total} 段`, progress: 20 + Math.round(70 * parts.length / total), stage: "generating_answer" });
             await flushCheckpoint?.();
           }
@@ -885,9 +885,12 @@ export function useArtifactActions({
       if (!metadata.analysis && !authoredArtifact) {
         throw new Error("Agent run 缺少可持久化的 AnalysisRun/Evidence/Claim");
       }
-      const verifiedMindmap = artifactType === "mindmap"
+      const verifiedMindmap = artifactType === "mindmap" && metadata.artifactWorkflow
         ? requireVerifiedMindmapMetadata(metadata.artifactWorkflow)
         : undefined;
+      if ((artifactType === "mindmap" || artifactType === "layered_graph") && (authoredArtifact?.kind !== "outline" || !metadata.analysis)) {
+        throw new Error("产物缺少有原文证据的结构化内容，请重试。");
+      }
       const rawArtifactId = artifactType === "thin_reading"
         ? thinReadingArtifactId!
         : `${createArtifactId(taskId)}-${agentRun.runId}`;
@@ -969,9 +972,10 @@ export function useArtifactActions({
         selectedPapers,
         title
       });
-      const intuitionGraph = metadata.analysis && (artifactType === "mindmap" || artifactType === "layered_graph")
-        ? createEvidenceBackedBaseGraph({
+      const intuitionGraph = metadata.analysis && authoredArtifact?.kind === "outline" && (artifactType === "mindmap" || artifactType === "layered_graph")
+        ? createOutlineGraph({
             analysis: metadata.analysis,
+            outline: authoredArtifact,
             artifactId,
             workId: selectedPapers.length === 1 ? `local:${selectedPapers[0].id}` : `selection:${metadata.analysis.run.id}`
           })

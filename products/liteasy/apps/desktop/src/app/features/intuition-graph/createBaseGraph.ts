@@ -1,3 +1,4 @@
+import { validateKnowledgeOutline } from "../artifact-workflow/authoredArtifact";
 import type { CompletedMultiPaperAnalysis } from "../paper-analysis/analysis.types";
 import type { IntuitionGraphDocument, IntuitionGraphEdge, IntuitionGraphNode } from "./intuitionGraph.types";
 
@@ -37,5 +38,51 @@ export function createEvidenceBackedBaseGraph(input: {
     version: "liteasy-intuition-graph/v1", id: graphId(input.artifactId), workId: input.workId,
     rootNodeId: "Thesis", revision: 1, nodes, edges,
     provenance: { createdAt: input.analysis.run.completedAt, generatedBy: "rule", analysisRunId: input.analysis.run.id, traceId: input.artifactId }
+  };
+}
+
+export function createOutlineGraph(input: {
+  analysis: CompletedMultiPaperAnalysis;
+  artifactId: string;
+  workId: string;
+  outline: Extract<import("../artifact-workflow/authoredArtifact").AuthoredArtifact, { kind: "outline" }>;
+}): IntuitionGraphDocument {
+  validateKnowledgeOutline(input.outline, input.analysis.evidence.map(evidence => evidence.quote).join("\n"));
+  const allowed = new Set(input.analysis.evidence.map(evidence => evidence.id));
+  if (input.outline.nodes.some(node => !node.evidenceIds.length || node.evidenceIds.some(id => !allowed.has(id)))) {
+    throw new Error("图节点缺少有效的论文证据，请重试。");
+  }
+  const roots = input.outline.nodes.filter(node => node.parentId === null);
+  const syntheticRoot = roots.length !== 1;
+  const ids = new Map(input.outline.nodes.map((node, index) => [node.id, `node-${index + 1}`]));
+  const depths = new Map<string, number>();
+  const nodeById = new Map(input.outline.nodes.map(node => [node.id, node]));
+  const depth = (id: string): number => {
+    const cached = depths.get(id);
+    if (cached !== undefined) return cached;
+    const parent = nodeById.get(id)?.parentId;
+    const value = parent ? depth(parent) + 1 : Number(syntheticRoot);
+    depths.set(id, value);
+    return value;
+  };
+  const nodes: IntuitionGraphNode[] = input.outline.nodes.map(node => ({
+    id: ids.get(node.id)!, status: "complete", kind: node.parentId || syntheticRoot ? "concept" : "thesis",
+    baseLevel: Math.min(4, depth(node.id)) as 0 | 1 | 2 | 3 | 4,
+    label: node.label, summary: node.label, evidenceIds: node.evidenceIds,
+    source: { type: "paper", analysisRunId: input.analysis.run.id }, expandable: true, tags: []
+  }));
+  if (syntheticRoot) nodes.unshift({
+    id: "root", status: "complete", kind: "thesis", baseLevel: 0, label: input.outline.title,
+    summary: input.outline.title, evidenceIds: [...new Set(roots.flatMap(node => node.evidenceIds))].slice(0, 100),
+    source: { type: "paper", analysisRunId: input.analysis.run.id }, expandable: true, tags: []
+  });
+  const edges: IntuitionGraphEdge[] = input.outline.nodes.flatMap((node, index) => {
+    const sourceNodeId = node.parentId ? ids.get(node.parentId) : syntheticRoot ? "root" : undefined;
+    return sourceNodeId ? [{ id: `edge-${index + 1}`, sourceNodeId, targetNodeId: ids.get(node.id)!, kind: depth(node.id) > 4 ? "explains" as const : "expands" as const, evidenceIds: node.evidenceIds }] : [];
+  });
+  return {
+    version: "liteasy-intuition-graph/v1", id: graphId(input.artifactId), workId: input.workId,
+    rootNodeId: syntheticRoot ? "root" : ids.get(roots[0].id)!, revision: 1, nodes, edges,
+    provenance: { createdAt: input.analysis.run.completedAt, generatedBy: "model", analysisRunId: input.analysis.run.id, traceId: input.artifactId }
   };
 }

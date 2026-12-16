@@ -103,7 +103,7 @@ function createCompletedAgentRun(options: {
           analysis: {
             citations: [],
             claims: [],
-            evidence: [],
+            evidence: [{ id: "e1", analysisRunId: "analysis-1", chunkId: "chunk-1", page: 2, paperId: "demo-1", paperTitle: "Attention Is All You Need", quote: "The Transformer uses attention.", relevance: 1, retrievalReason: "正文", summary: "Transformer 使用注意力", terms: [] }],
             evidencePrompt: "evidence",
             paperClaims: [],
             retrievalConfidence: 0.9,
@@ -128,6 +128,10 @@ function createCompletedAgentRun(options: {
               status: "completed"
             }
           },
+          authoredArtifact: { version: "liteasy.authored-artifact/v1", kind: "outline", title: "Literature Mind Map", nodes: [
+            { id: "n1", parentId: null, label: "Transformer 使用注意力", evidenceIds: ["e1"] },
+            { id: "n2", parentId: "n1", label: "注意力建模序列", evidenceIds: ["e1"] }
+          ] },
           artifactWorkflow: options.artifactWorkflow ?? createArtifactWorkflow()
         },
         runId: "run-artifact-1",
@@ -262,8 +266,15 @@ function renderArtifactActions(options: {
     }, 1200);
     return queuedPapers.length > 0 ? "started" : "idle";
   });
-  const runAgentAnalysis = vi.fn(async (artifactType: ArtifactType) => artifactType === "ppt"
-    ? createCompletedPptRun() : createCompletedAgentRun());
+  const runAgentAnalysis = vi.fn(async (artifactType: ArtifactType) => {
+    if (artifactType === "ppt") return createCompletedPptRun();
+    const run = createCompletedAgentRun();
+    if (artifactType !== "mindmap" && artifactType !== "layered_graph") {
+      const answer = run.events.find(event => event.type === "assistant.message");
+      if (answer?.type === "assistant.message" && answer.metadata) delete answer.metadata.authoredArtifact;
+    }
+    return run;
+  });
   const saveArtifactResult = vi.fn(options.saveArtifactResult ?? (async (document: { artifactId: string }) =>
     `development/test-data/agent-results/${document.artifactId}.json`
   ));
@@ -1806,6 +1817,7 @@ describe("useArtifactActions", () => {
     if (!answerEvent || answerEvent.type !== "assistant.message") {
       throw new Error("expected assistant answer event");
     }
+    if (answerEvent.metadata) delete answerEvent.metadata.authoredArtifact;
     answerEvent.message = [
       "- ColBERT",
       "  - 方法",

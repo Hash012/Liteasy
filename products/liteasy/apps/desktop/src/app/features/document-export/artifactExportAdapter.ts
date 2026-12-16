@@ -1,7 +1,7 @@
 import type { ArtifactTab } from "../artifacts/artifact.types";
 import { createArtifactSourceMarkdown } from "../artifacts/artifactDocumentExport";
 import type { UIDslNode } from "../generative-ui/generativeUi.types";
-import { authoredArtifactMarkdown } from "../artifact-workflow/authoredArtifact";
+import { authoredArtifactMarkdown, validateKnowledgeOutline } from "../artifact-workflow/authoredArtifact";
 import { paperAnchorsForArtifact } from "../paper-anchors/paperAnchorAdapters";
 import { formatPaperAnchorText } from "../paper-anchors/paperAnchorEntity";
 import type { AgentAssetService } from "../resource-filesystem/agentAssetService";
@@ -51,11 +51,22 @@ export async function compileArtifactDocument(tab: ArtifactTab, input: { options
   if (options.scope === "excerpt") throw new Error("产物摘录需明确选区；请选择全文或薄读节点。");
   if (options.scope !== "full_saved" && frozen.type !== "thin_reading") throw new Error("此类型暂不支持节点范围导出。");
   if (options.profileId === "spatial-atlas/v1") throw new Error("空间图集仅适用于具有已保存布局的工作区白板。");
+  if ((frozen.type === "mindmap" || frozen.type === "layered_graph") && frozen.authoredArtifact?.kind !== "outline") {
+    throw new Error("该历史产物缺少结构化论文内容，请重新生成后导出。");
+  }
+  if ((frozen.type === "mindmap" || frozen.type === "layered_graph") && frozen.authoredArtifact?.kind === "outline") {
+    validateKnowledgeOutline(frozen.authoredArtifact, (frozen.analysis?.evidence ?? []).map(item => item.quote).join("\n"));
+  }
   const diagnostics: ExportDiagnostic[] = [];
   let extra = "";
   let authoritative = false;
   if (frozen.authoredArtifact) {
-    extra = authoredArtifactMarkdown(frozen.authoredArtifact); authoritative = true;
+    const evidence = new Map((frozen.analysis?.evidence ?? []).map(item => [item.id, item]));
+    extra = authoredArtifactMarkdown(frozen.authoredArtifact, ids => ids.map(id => {
+      const item = evidence.get(id);
+      return item ? `${item.paperTitle} · 第 ${item.page} 页` : "来源未找到";
+    }).join("；"));
+    authoritative = true;
   } else if (frozen.mindmapArtifact) {
     const seen = new Set<string>();
     const visit = (node: typeof frozen.mindmapArtifact.root, depth: number): string => {
@@ -65,7 +76,7 @@ export async function compileArtifactDocument(tab: ArtifactTab, input: { options
       return [`${"#".repeat(Math.min(6, depth + 2))} ${literal(node.label)}`, node.summary ?? "", ...node.children.map(child => visit(child, depth + 1))].join("\n\n");
     };
     extra = visit(frozen.mindmapArtifact.root, 0); authoritative = true;
-    extra += "\n\n## 来源与核验\n\n" + frozen.mindmapArtifact.sources.selectedPapers.map(source => `- ${literal(source.paperTitle)}：${literal(source.snippet)}`).join("\n") + `\n\n既有核验状态：${literal(frozen.mindmapArtifact.verification.status)}（导出不重新核验）。\n`;
+
   } else if (frozen.intuitionGraph) {
     extra = frozen.intuitionGraph.nodes.map(node => `### ${literal(node.label)}\n\n${node.status === "complete" ? node.summary : "尚未生成正文。"}`).join("\n\n");
     const labels = new Map(frozen.intuitionGraph.nodes.map(node => [node.id, node.label]));
@@ -95,7 +106,7 @@ export async function compileArtifactDocument(tab: ArtifactTab, input: { options
     if (entries.some(([, node]) => node.visualizations.some((visual: { modality: string }) => visual.modality !== "source_figure"))) diagnostics.push({ code: "visual_static_description", severity: "warning", message: "部分科学可视化尚无固定静态图，保留语义说明及来源，不能替代原生交互产物。" });
   }
   if (!authoritative && frozen.type !== "thin_reading" && !frozen.markdown?.trim() && !frozen.answer?.trim() && !frozen.outlineNodes?.length && !frozen.outlineMarkdown?.trim()) throw new Error("产物没有完整已保存正文，不能用预览代替全文导出。");
-  const projection = authoritative ? { ...frozen, outlineNodes: [], outlineMarkdown: "", preview: undefined } : frozen;
+  const projection = authoritative ? { ...frozen, outlineNodes: [], outlineMarkdown: "", preview: undefined, answer: "" } : frozen;
   const anchors = paperAnchorsForArtifact(frozen);
   const markdown = createArtifactSourceMarkdown(projection, { ...options, includeExportedAt: false }) + (extra ? `\n\n${formatPaperAnchorText(extra, anchors)}` : "");
   const sourceHash = await sha256(stableJson(frozen));

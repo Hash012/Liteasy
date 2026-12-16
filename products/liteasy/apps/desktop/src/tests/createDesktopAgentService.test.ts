@@ -12,7 +12,7 @@ const paper: Paper = {
   title: "ColBERT: Efficient and Effective Passage Search via Contextualized Late Interaction over BERT"
 };
 
-test("preserves mindmap artifact workflow metadata on assistant messages", async () => {
+test("returns verified paper knowledge on the assistant message without a second workflow tree", async () => {
   let sequence = 0;
   const api = createDesktopAgentService({
     createId(prefix) {
@@ -29,7 +29,17 @@ test("preserves mindmap artifact workflow metadata on assistant messages", async
         importedChunksByPaperId: {
           [paper.id]: buildImportedChunksForPaper(paper)
         },
-        modelTransport: async () => {
+        modelTransport: async ({ body }) => {
+          const request = JSON.parse(body);
+          const sourceIds = request.prompt?.match(/允许引用的来源 ID：([^\n]+)/u)?.[1];
+          if (sourceIds) {
+            const evidenceIds = JSON.parse(sourceIds).slice(0, 1);
+            const answer = JSON.stringify({ version: "liteasy.authored-artifact/v1", kind: "outline", title: "ColBERT", nodes: [
+              { id: "root", parentId: null, label: "ColBERT", evidenceIds },
+              { id: "method", parentId: "root", label: "Late interaction", evidenceIds }
+            ] });
+            return { ok: true, status: 200, json: async () => ({ answer, execution: { backend: "test_cloud", mode: "live", provider: "openai" } }) };
+          }
           const answer = "- ColBERT\n  - Late interaction [evidence-1]";
           const encoder = new TextEncoder();
           return {
@@ -93,21 +103,12 @@ test("preserves mindmap artifact workflow metadata on assistant messages", async
   const assistantMessage = run.data.events.find((event) => event.type === "assistant.message");
   expect(assistantMessage).toMatchObject({
     metadata: {
-      artifactWorkflow: {
-        mindmap: {
-          verification: { status: "pass" }
-        },
-        status: "verified",
-        workflowTrace: {
-          internalOnly: true,
-          steps: expect.arrayContaining([
-            expect.objectContaining({
-              kind: "verification",
-              status: "completed",
-              summary: "确定性校验通过"
-            })
-          ])
-        }
+      authoredArtifact: {
+        kind: "outline",
+        nodes: [
+          { id: "root", parentId: null, label: "ColBERT", evidenceIds: [expect.any(String)] },
+          { id: "method", parentId: "root", label: "Late interaction", evidenceIds: [expect.any(String)] }
+        ]
       },
       specialist: {
         artifactType: "mindmap",

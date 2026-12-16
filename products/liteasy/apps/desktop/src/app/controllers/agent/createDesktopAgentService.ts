@@ -184,7 +184,7 @@ async function executeKnowledgeTurn(
   assertExternalPaperSources(environment.knowledge.selectedPapers);
   const question = [request.input.thinkingDepth ? thinkingDepthInstruction(request.input.thinkingDepth) : "", override?.question ?? request.input.message].filter(Boolean).join("\n\n");
   const author = async (source: string, evidenceIds: string[], images?: Awaited<ReturnType<typeof contextSnapshotImages>>) => {
-    if (artifactType !== "ppt" && artifactType !== "tree") throw new Error("当前资源尚不支持这种产物格式。");
+    if (artifactType !== "ppt" && artifactType !== "tree" && artifactType !== "mindmap" && artifactType !== "layered_graph") throw new Error("当前资源尚不支持这种产物格式。");
     const settings = environment.knowledge.settings;
     const gateway = withModelContextBudget(createModelGatewayFromSettings(settings, { feature: "workspace_agent", cloudTransport: environment.knowledge.modelTransport }), agentContextLimit(settings["assistant.context_window"]), input.reportContextUsage);
     const activityId = `${input.runId}:artifact-authoring`;
