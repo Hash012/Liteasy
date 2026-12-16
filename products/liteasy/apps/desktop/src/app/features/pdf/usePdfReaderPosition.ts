@@ -154,6 +154,13 @@ export function usePdfReaderPosition(input: PdfReaderPositionInput) {
       if (session?.current()) session.restoring = false;
       setTick((value) => value + 1);
     },
-    isRestoring: () => !!sessionRef.current?.current() && !!sessionRef.current?.restoring
+    // Initial layout can emit a scroll before the saved checkpoint has loaded.
+    // Only explicit navigation may preempt that lookup.
+    isRestoring: () => {
+      const session = sessionRef.current;
+      if (!input.document) return true;
+      if (!session?.current()) return false;
+      return session.restoring || (!session.ready && !opening.intent);
+    }
   };
 }

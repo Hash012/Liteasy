@@ -145,13 +145,14 @@ test("automatically queries a reading-mode word with its sentence and shares the
   } }));
   await openReader(page, "importable");
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true }).click();
+  await page.mouse.move(0, 0);
   await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "论文与推荐" }).click();
   await page.getByLabel("论文内容解析").click();
   await page.getByRole("option", { name: "MinerU 兼容服务", exact: true }).click();
   await page.getByLabel("MinerU API 地址").fill("https://lookup-reading.example.test");
   await page.getByLabel("mineru API key", { exact: true }).fill("lookup-reading-test-key");
   await page.getByRole("button", { name: "保存密钥", exact: true }).last().click();
-  await page.getByRole("button", { name: "关闭 设置", exact: true }).click();
+  await page.getByRole("button", { name: "关闭 设置与帮助", exact: true }).click();
   await page.getByRole("tab", { name: "das24a.pdf", exact: true }).click();
   const moreTools = page.getByRole("button", { name: "更多阅读工具", exact: true });
   if (await moreTools.isVisible()) await moreTools.click();

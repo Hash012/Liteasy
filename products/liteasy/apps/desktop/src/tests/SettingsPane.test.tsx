@@ -302,7 +302,7 @@ test("opens the combined help page and retains the extensions category", async (
   render(<SettingsPane documentMetadataSyncResult={null} documentMetadataSyncStatus="idle"
     help={<p>帮助中心内容</p>} helpRequest={1} />);
   expect(screen.getByText("帮助中心内容")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "扩展", exact: true })).toBeNull();
+  expect(screen.getByRole("button", { name: "扩展", exact: true })).toHaveClass("settings-subcategory");
   await user.click(screen.getByRole("button", { name: "设置", exact: true }));
   await user.click(screen.getByRole("button", { name: "扩展" }));
   expect(screen.getByText("正在加载扩展…")).toBeVisible();

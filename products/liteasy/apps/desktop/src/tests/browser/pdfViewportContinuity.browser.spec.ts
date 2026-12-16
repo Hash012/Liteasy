@@ -72,7 +72,7 @@ test("mixed-size pages keep the reading line through zoom, resize and reopening"
   if (savedOffset === undefined) throw new Error("No matching PDF viewport checkpoint was saved.");
   await page.reload(); await expect(page.getByLabel("当前页码")).toHaveValue("6", { timeout: 30_000 });
   const moreTools = page.getByRole("button", { name: "更多阅读工具", exact: true });
-  await moreTools.click();
+  if (await moreTools.isVisible()) await moreTools.click();
   await expect(page.getByLabel("PDF 显示比例 140%")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator('.pdf-page-shell[data-page="6"] .pdf-text-layer')).toContainText("PAGE 6");
@@ -128,6 +128,7 @@ test("closing the reader tab and reopening from the library restores the page an
 test("closing an evidence jump consumes its target before ordinary reopening", async ({ page }) => {
   test.setTimeout(90_000);
   await open(page, 12, "#importable");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click({ timeout: 30_000 });
   const editor = page.getByPlaceholder("输入你的问题或命令");
   await editor.fill("@das24a"); await editor.press("Tab");
   await page.locator(".assistant-input-highlight .resource-reference-link").click();

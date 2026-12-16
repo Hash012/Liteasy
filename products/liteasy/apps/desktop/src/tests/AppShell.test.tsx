@@ -258,7 +258,7 @@ test("opens the board workspace from the combined notes navigator and routes F1 
   await user.keyboard("{F1}");
   const settings = within(await screen.findByRole("region", { name: "应用设置" }));
   expect(settings.getByRole("region", { name: "帮助" })).toBeVisible();
-  expect(settings.queryByRole("button", { name: "扩展", exact: true })).toBeNull();
+  expect(settings.getByRole("button", { name: "扩展", exact: true })).toHaveClass("settings-subcategory");
   await user.click(settings.getByRole("button", { name: "设置", exact: true }));
   await user.click(settings.getByRole("button", { name: "扩展", exact: true }));
   expect(await settings.findByRole("region", { name: "扩展" })).toBeVisible();

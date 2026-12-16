@@ -973,7 +973,7 @@ test("sends the planner prompt without client-side cloud routing options", async
     plannerContext
   );
 
-  expect(JSON.parse(requestBody ?? "{}")).toEqual({ prompt: expect.any(String) });
+  expect(JSON.parse(requestBody ?? "{}")).toEqual({ capability: "other", prompt: expect.any(String) });
   expect(JSON.parse(requestBody ?? "{}").prompt).toContain("actions[].input");
   expect(JSON.parse(requestBody ?? "{}").prompt).toContain("confidence 只能是 high、medium、low");
   expect(JSON.parse(requestBody ?? "{}").prompt).toContain("requiredContext 必须是字符串数组");

@@ -11,7 +11,8 @@ for (const sample of [
   await page.setViewportSize({ width: 1800, height: 1100 });
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-color-scheme", sample.theme);
-  await page.locator('.activity-bar button[aria-label="扩展"]').click();
+  await page.locator(".activity-bar").getByRole("button", { name: sample.language === "en-US" ? "Settings and help" : "设置与帮助", exact: true }).click();
+  await page.locator(".settings-subcategory").getByText(sample.language === "en-US" ? "Extensions" : "扩展", { exact: true }).click();
   await page.getByRole("button", { name: "制作扩展", exact: true }).click();
   await page.getByRole("button", { name: "开始离线演示", exact: true }).click();
   const studio = page.locator(".workflow-studio");

@@ -4,7 +4,7 @@ import { paperServiceRequest, type PaperServiceConfig } from "../paper-services/
 import { readBibliographicMetadata } from "../paper-services/bibliographicMetadata";
 import { readableBibliographicTitle } from "../metadata/pdfRecognition";
 import { redactDiagnostic } from "../context/objectContext";
-import { hasRecommendationDescription, recommendationQuery, recommendationTopicalScore } from "./recommendationSeed";
+import { hasRecommendationDescription, recommendationQuery, recommendationTerms, recommendationTopicalScore } from "./recommendationSeed";
 import type { RecommendationItem, RecommendationRequestDocument, RecommendationStyle } from "./recommendation.types";
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
@@ -93,6 +93,7 @@ async function fetchProviderRecommendations(config: PaperServiceConfig, queries:
   function ingest(seed: string | RecommendationRequestDocument, items: unknown[], relation: RecommendationItem["relation"] = "topic_search") {
     const label = typeof seed === "string" ? seed : seed.title;
     const sourceId = typeof seed === "string" ? undefined : seed.id;
+    const titleTerms = new Set(recommendationTerms(label));
     const groupKey = sourceId ?? `topic:${label}`;
     const group = groups.get(groupKey) ?? []; groups.set(groupKey, group);
     for (const [index, raw] of items.slice(0, 200).entries()) {
@@ -112,6 +113,8 @@ async function fetchProviderRecommendations(config: PaperServiceConfig, queries:
       // Keep weak lexical matches in the candidate pool. Context and semantic
       // ranking may establish relevance after retrieval, especially across fields.
       const isCitation = relation !== "topic_search";
+      // A short title alone can match an unrelated namesake. Preserve direct citations.
+      if (!isCitation && topicScore === 0 && titleTerms.size < 3 && recommendationTerms(title).some(term => titleTerms.has(term))) continue;
       const relevanceScore = topicScore === undefined ? Math.max(0.3, 0.9 - index * 0.015)
         : topicScore === 0 ? isCitation ? 0.28 : 0.12
           : Math.min(1, 0.15 + topicScore * 0.8 + Math.max(0, 0.05 - index * 0.002));

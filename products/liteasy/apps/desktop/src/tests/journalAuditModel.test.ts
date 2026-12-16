@@ -212,7 +212,7 @@ describe("auditExecutionJournalTrace", () => {
       traceId: "trace-gateway-audit"
     });
 
-    expect(JSON.parse(requestBody)).toEqual({ prompt: expect.any(String) });
+    expect(JSON.parse(requestBody)).toEqual({ capability: "other", prompt: expect.any(String) });
     expect(JSON.parse(requestBody).prompt).toContain("不改写 journal 事实");
     expect(document.audit).toEqual(
       expect.objectContaining({

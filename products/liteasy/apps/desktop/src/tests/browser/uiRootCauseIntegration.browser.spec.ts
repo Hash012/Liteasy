@@ -44,6 +44,7 @@ test("isolated AppShell keeps paper, note, Studio draft, assistant view and brow
   await expect(page.getByText("已修改 · 已预览 · 已保存", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
 
+  await page.locator(".activity-bar").getByRole("button", { name: "AI 对话", exact: true }).click();
   const assistant = page.locator(".assistant-pane");
   await assistant.getByRole("button", { name: "新建", exact: true }).click();
   await expect(assistant.getByLabel("助手首页")).toBeVisible();
@@ -57,7 +58,9 @@ test("isolated AppShell keeps paper, note, Studio draft, assistant view and brow
   await assistant.getByPlaceholder("输入你的问题或命令").fill("PR07_SYNTHETIC_DRAFT：仅保存草稿，不发送。");
   await expect(assistant.getByText("已保存到此浏览器", { exact: true })).toBeVisible();
 
-  await nav.getByRole("button", { name: "笔记与白板", exact: true }).click();
+  if (!await notes.isVisible()) await nav.getByRole("button", { name: "笔记与白板", exact: true }).click();
+  const expand = notes.getByRole("button", { name: "展开 个人笔记", exact: true });
+  if (await expand.isVisible()) await expand.click();
   await note.dblclick();
   await expect(source).toContainText("PR07_SYNTHETIC_NOTE");
   await note.click({ button: "right" });
@@ -74,6 +77,8 @@ test("isolated AppShell keeps paper, note, Studio draft, assistant view and brow
   await page.screenshot({ path: info.outputPath("03-three-column-workflow.png") });
 
   await page.reload();
+  await page.locator(".activity-bar").getByRole("button", { name: "AI 对话", exact: true }).click();
+  await nav.getByRole("button", { name: "笔记与白板", exact: true }).click();
   await expect(assistant.getByPlaceholder("输入你的问题或命令")).toHaveValue("PR07_SYNTHETIC_DRAFT：仅保存草稿，不发送。");
   await expect(notes).toBeVisible();
   await notes.getByRole("button", { name: "展开 个人笔记", exact: true }).click();

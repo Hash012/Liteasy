@@ -249,7 +249,7 @@ describe("createModelAssistedUIDslGenerator", () => {
       statusText: "已应用卡通风格。"
     });
 
-    expect(JSON.parse(requestBodies[0])).toEqual({ prompt: expect.any(String) });
+    expect(JSON.parse(requestBodies[0])).toEqual({ capability: "other", prompt: expect.any(String) });
     expect(JSON.parse(requestBodies[0]).prompt).toContain("只输出 UIDslDocument JSON");
     expect(JSON.parse(requestBodies[1]).prompt).toContain("UX Validator");
     expect(document).toEqual(

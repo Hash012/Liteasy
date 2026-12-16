@@ -58,6 +58,7 @@ test("a paper context opens the original PDF without Markdown and navigates page
   await page.route("**/manual-preview/das24a.pdf", route => route.fulfill({ body: pdf, contentType: "application/pdf" }));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/?pdf-highlight-fixture#importable");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click({ timeout: 30_000 });
   const editor = page.getByPlaceholder("输入你的问题或命令");
   await expect(editor).toBeVisible({ timeout: 30000 });
   await editor.fill("@das24a");

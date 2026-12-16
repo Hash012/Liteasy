@@ -23,6 +23,7 @@ test("compact conversation rows manage real titles, export and delete across res
   });
   await page.setViewportSize({ width: 1800, height: 1000 });
   await page.goto("/");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   await expect(page.getByText("需要区分采样偏差与测量误差。", { exact: true })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "AI 与助手", exact: true }).click();
@@ -36,10 +37,8 @@ test("compact conversation rows manage real titles, export and delete across res
   const chatTab = page.getByRole("tab", { name: "Liteasy Chat", exact: true });
   await chatTab.press("Alt+Shift+ArrowDown");
   await page.getByRole("button", { name: "首页", exact: true }).click();
-  await page.getByRole("button", { name: "近期会话", exact: true }).click();
-  await expect(page.getByLabel("近期会话", { exact: true }).locator(".assistant-session-row-title").first()).toHaveText("论文实验与误差分析");
-  await page.keyboard.press("Escape");
-  await page.locator(".assistant-only-pane").screenshot({ path: testInfo.outputPath("conversation-bottom.png") });
+  await expect(page.getByLabel("助手首页").locator(".assistant-session-row-title").first()).toHaveText("论文实验与误差分析");
+  await page.locator(".assistant-only-pane").screenshot({ path: testInfo.outputPath("conversation-main.png") });
   // Moving the same live controller restores the sidebar presentation and preserves its draft.
   await chatTab.press("Alt+Shift+ArrowRight");
   const home = page.getByLabel("助手首页");
@@ -108,6 +107,7 @@ test("compact conversation rows manage real titles, export and delete across res
   await page.getByRole("dialog", { name: "删除对话确认" }).getByRole("button", { name: "删除对话" }).click();
   await expect(home.getByRole("button", { name: "打开会话：采样与测量误差" })).toHaveCount(0);
   await page.reload();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   await page.getByRole("button", { name: "历史", exact: true }).click();
   await expect(page.getByLabel("历史会话面板")).not.toContainText("采样与测量误差");
   expect(errors).toEqual([]);

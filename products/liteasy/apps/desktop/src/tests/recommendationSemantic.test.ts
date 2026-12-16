@@ -50,7 +50,7 @@ test("private annotations/profile/local assets stay out of remote embeddings and
 
 test("cached local notes are revalidated before recall and disappear after revision changes or deletion", async () => {
   const account = scope(), path = "liteasy://objects/private-note?scope=local";
-  const preferences = { ...defaultRecommendationPreferences, hybridEnabled: true };
+  const preferences = { ...defaultRecommendationPreferences, hybridEnabled: true, signals: { ...defaultRecommendationPreferences.signals, notes: true } };
   const base = { items: [], preferences, scope: account, workspace: "work", style: "balanced" as const, signal: new AbortController().signal, active: () => true };
   await rankContextRecommendations({ ...base, context: { documents: [{ id: path, title: "Database note", abstract: "database transaction concurrency" }], warnings: [], views: [
     { id: path, path, kind: "document", title: "Database note", text: "Database note\ndatabase transaction concurrency", revision: "r1", private: true, provenance: "asset" },
@@ -58,6 +58,9 @@ test("cached local notes are revalidated before recall and disappear after revis
   const stat = vi.fn().mockResolvedValue({ revision: "r1" });
   const next = { ...base, assets: { stat } as unknown as import("../app/features/resource-filesystem/agentAssetService").AgentAssetService,
     context: { documents: [], warnings: [], views: [{ id: "public", kind: "document" as const, title: "Transactions", text: "database transaction concurrency", revision: "1", private: false, provenance: "metadata" as const }] } };
+  const withoutConsent = { ...preferences, signals: { ...preferences.signals, notes: false } };
+  expect((await rankContextRecommendations({ ...next, preferences: withoutConsent })).items).toEqual([]);
+  expect(stat).not.toHaveBeenCalled();
   expect((await rankContextRecommendations(next)).items[0]?.resourcePath).toBe(path);
   stat.mockResolvedValue({ revision: "r2" });
   expect((await rankContextRecommendations(next)).items).toEqual([]);

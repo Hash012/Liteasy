@@ -5,7 +5,7 @@ import { createRecommendationEvidenceStore, QualifiedReadingClock } from "../app
 beforeEach(() => localStorage.clear());
 test("migration retains legacy consent without enabling new collection", () => {
   const prefs = parseRecommendationPreferences(JSON.stringify({ version: 1, hybridEnabled: true, useAnnotations: false, useProfile: true, sendPrivateText: true, embedding: { endpoint: "https://a.test", model: "x" }, reranker: { endpoint: "", model: "" } }));
-  expect(prefs.version).toBe(2); expect(prefs.useAnnotations).toBe(false); expect(prefs.sendPrivateText).toBe(true);
+  expect(prefs.version).toBe(3); expect(prefs.useProfile).toBe(false); expect(prefs.useAnnotations).toBe(false); expect(prefs.sendPrivateText).toBe(true);
   expect(prefs.signals.readingActivity).toBe(false); expect(prefs.signals.userQuestions).toBe(false); expect(prefs.generationEnabled).toBe(false);
 });
 test("consent gates committed evidence; retries deduplicate, edits replace, forget fences stale events", async () => {

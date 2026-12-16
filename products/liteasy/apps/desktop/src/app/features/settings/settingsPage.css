@@ -80,7 +80,6 @@
     border-bottom: 1px solid var(--colorNeutralStroke2);
   }
   .settings-page .settings-categories button { min-width: 0; padding-inline: 6px; gap: 4px; }
-  .settings-page .settings-categories .settings-subcategory { display: none; }
   .settings-content { padding: 16px 12px 24px; }
   .settings-card-header { padding: 16px; }
   .settings-card-content { padding: 16px; }
