@@ -2116,7 +2116,7 @@ export function PdfReader({
   useEffect(() => {
     function handleFindShortcut(event: KeyboardEvent) {
       if (readingView || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
         openSearch();
       }
@@ -4340,7 +4340,8 @@ export function PdfReader({
             onPointerUp={readerView === "document" ? handleSelectionPointerUp : undefined}
             onKeyDown={readerView === "document" ? handleStageKeyDown : (event) => { if (event.key === "Escape") closeOverview(); }}
             onKeyDownCapture={event => {
-              if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "r" && !(event.target as HTMLElement).closest("input,textarea,[contenteditable=true]")) {
+              if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && !event.nativeEvent.isComposing &&
+                event.key.toLowerCase() === "r" && !(event.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]")) {
                 event.preventDefault(); rotate(90);
               }
             }}

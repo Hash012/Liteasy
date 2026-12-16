@@ -68,7 +68,7 @@ export function WorkspaceCommandBar({ state, windowControls, onOpenAi, onOpenSea
       <div className="shell-navigation" data-tauri-drag-region={dragRegion}>
         <Tooltip content="后退" relationship="description"><Button className="shell-icon-button" appearance="subtle" aria-label="后退" disabled={!state.canGoBack} icon={<ArrowLeftRegular />} onClick={state.onGoBack} /></Tooltip>
         <Tooltip content="前进" relationship="description"><Button className="shell-icon-button" appearance="subtle" aria-label="前进" disabled={!state.canGoForward} icon={<ArrowRightRegular />} onClick={state.onGoForward} /></Tooltip>
-        {state.onOpenPageHistory ? <Tooltip content="页面历史 · Ctrl+H" relationship="description"><Button className="shell-icon-button" appearance="subtle" aria-label="页面历史" icon={<HistoryRegular />} onClick={state.onOpenPageHistory} /></Tooltip> : null}
+        {state.onOpenPageHistory ? <Tooltip content={`页面历史 · ${commandShortcut("page-history")}`} relationship="description"><Button className="shell-icon-button" appearance="subtle" aria-label="页面历史" icon={<HistoryRegular />} onClick={state.onOpenPageHistory} /></Tooltip> : null}
       </div>
       <div className="shell-workspace-title" data-tauri-drag-region={dragRegion} title={recovery ? `隔离恢复资料 · 离线 / ${title}` : title}>{recovery ? "隔离恢复资料 · 离线" : windowControls?.customTitleBar && title ? `Liteasy · ${title}` : title || "Liteasy"}</div>
       </div>

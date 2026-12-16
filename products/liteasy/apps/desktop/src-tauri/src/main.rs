@@ -188,6 +188,25 @@ fn main() {
             // Explicitly set the running window/taskbar icon as well as the EXE
             // resource. Use the full-resolution mark instead of the ICO first frame.
             if let Some(window) = app.get_webview_window("main") {
+                // WRY ties pinch to browser zoom hotkeys, which are off by default.
+                // Allow precision touchpads to reach the reader's non-passive wheel
+                // listener without turning on browser Ctrl+wheel or Ctrl+/-.
+                #[cfg(windows)]
+                window.with_webview(|webview| {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
+                    use windows::core::Interface;
+                    let enable = || -> windows::core::Result<()> {
+                        unsafe {
+                            let settings = webview.controller().CoreWebView2()?.Settings()?;
+                            settings
+                                .cast::<ICoreWebView2Settings5>()?
+                                .SetIsPinchZoomEnabled(true)
+                        }
+                    };
+                    if let Err(error) = enable() {
+                        eprintln!("WebView2 pinch unavailable: {error}");
+                    }
+                })?;
                 if let Err(error) = window.set_icon(tauri::include_image!("icons/128x128.png")) {
                     eprintln!("Could not set the Liteasy window icon: {error}");
                 }

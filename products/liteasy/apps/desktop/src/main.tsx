@@ -10,6 +10,16 @@ import { ApplicationThemeProvider, initializeApplicationAppearance } from "./app
 import "./app/styles/app.css";
 import "./app/features/theme/appearance.css";
 
+// WebView2 exposes precision touchpad pinch as Ctrl+wheel. Let document
+// and canvas handlers consume it first, then suppress page-wide magnification.
+if ("__TAURI_INTERNALS__" in window && navigator.userAgent.includes("Windows")) {
+  const preventWindowZoom = (event: WheelEvent) => {
+    if (event.ctrlKey && event.cancelable && !event.defaultPrevented) event.preventDefault();
+  };
+  window.addEventListener("wheel", preventWindowZoom, { passive: false });
+  import.meta.hot?.dispose(() => window.removeEventListener("wheel", preventWindowZoom));
+}
+
 async function start() {
   const { initializeRuntimeProfile } = await import("./app/features/local-recovery/runtimeProfile");
   const recovery = await initializeRuntimeProfile();

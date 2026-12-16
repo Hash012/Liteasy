@@ -15,6 +15,9 @@ test("matches Windows and Mac shortcuts without taking plain typing, IME, AltGra
   expect(matchWorkbenchShortcut(event({ key: ",", metaKey: true }), true)).toBe("settings");
   expect(matchWorkbenchShortcut(event({ key: "h", ctrlKey: true }), false)).toBe("page-history");
   expect(matchWorkbenchShortcut(event({ key: "t", ctrlKey: true }), false)).toBe("active-pages");
+  expect(commandKeys("page-history", true)).toEqual(["⌘", "Shift", "H"]);
+  expect(matchWorkbenchShortcut(event({ key: "h", metaKey: true }), true)).toBeUndefined();
+  expect(matchWorkbenchShortcut(event({ key: "H", metaKey: true, shiftKey: true }), true)).toBe("page-history");
   expect(commandKeys("assistant", true)).toEqual(["⌘", "Option", "I"]);
   for (const input of [{ key: "i" }, { key: "p", ctrlKey: true }, { key: "i", ctrlKey: true, altKey: true, isComposing: true },
     { key: "i", ctrlKey: true, altKey: true, repeat: true }, { key: "F1", shiftKey: true }, { key: "i", ctrlKey: true, metaKey: true, altKey: true }]) {

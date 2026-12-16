@@ -119,3 +119,13 @@ test("reopening and switching papers restores each page, zoom and layout indepen
   expect(screen.getByRole("spinbutton", { name: "当前页码" })).toHaveValue(4);
   expect(screen.getByLabelText("PDF.js 页面列表")).toHaveClass("layout-single");
 });
+
+test.each(["ctrlKey", "metaKey"])("rotates the focused PDF with %s and keeps global search available", async modifier => {
+  const { container } = render(view(await buildOriginalReaderPaper(original, bytes)));
+  await screen.findByLabelText("共 6 页");
+  const stage = container.querySelector(".pdf-stage")!;
+  expect(fireEvent.keyDown(stage, { key: "F", [modifier]: true, shiftKey: true })).toBe(true);
+  expect(fireEvent.keyDown(stage, { key: "R", [modifier]: true, shiftKey: true })).toBe(false);
+  const key = Object.keys(localStorage).find(value => value.startsWith("liteasy.pdf.rotation.v1:"))!;
+  expect(JSON.parse(localStorage.getItem(key)!).pageRotations["1"]).toBe(90);
+});

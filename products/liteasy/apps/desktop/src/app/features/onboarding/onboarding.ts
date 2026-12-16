@@ -1,3 +1,4 @@
+import { commandShortcut } from "../workbench/workbenchCommands";
 import type { DockItemId, DockLayout, DockRegionId } from "../dock/dock.types";
 
 export const onboardingStorageKey = "liteasy.onboarding.v1";
@@ -19,7 +20,7 @@ export const onboardingSteps: readonly OnboardingStep[] = [
     tip: "输入 [[ 可以引用另一份资料；Markdown 默认边读边编辑，并在停顿后保存。" },
   { id: "search", title: "从这里找回任何线索", target: '[data-tour="global-search"]',
     description: "顶部搜索框可以查找文献、笔记、批注和正文。结合标签、文件格式与正则表达式，逐步缩小结果范围。",
-    tip: "Ctrl+Shift+F 打开全局搜索；点击结果跳到原文匹配处。" },
+    tip: `${commandShortcut("global-search")} 打开全局搜索，点击结果跳到原文匹配处。` },
   { id: "settings", title: "让 Liteasy 适合你的习惯", page: "settings", target: '[data-tour-page="settings"]',
     description: "设置按用途分类，也可以直接搜索。先选择界面与阅读字体、深浅主题和数据目录；使用 AI 前，在“AI 与助手”中配置可用模型。",
     tip: "本地阅读不需要 API key。保存并测试模型会发出真实请求，导览本身不会调用 AI。" },

@@ -1,3 +1,4 @@
+import { commandShortcut } from "../workbench/workbenchCommands";
 import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, DialogBody, DialogContent, DialogSurface, DialogTitle, Spinner, Tab, TabList, Tooltip } from "@fluentui/react-components";
 import { AppsRegular, DismissRegular, DocumentRegular, HistoryRegular } from "@fluentui/react-icons";
@@ -34,8 +35,8 @@ export function WorkspacePageSwitcher({ mode, options, currentKey, onModeChange,
       <DialogTitle action={<Tooltip content="关闭 · Esc" relationship="description"><Button appearance="subtle" aria-label="关闭页面切换" icon={<DismissRegular />} disabled={pending} onClick={onClose} /></Tooltip>}>页面切换</DialogTitle>
       <DialogContent>
         <TabList aria-label="页面范围" selectedValue={mode} onTabSelect={(_, data) => { if (!pending) onModeChange(data.value as "history" | "active"); }}>
-          <Tab value="history" icon={<HistoryRegular />}>历史页面 <kbd>Ctrl+H</kbd></Tab>
-          <Tab value="active" icon={<AppsRegular />}>活跃页面 <kbd>Ctrl+T</kbd></Tab>
+          <Tab value="history" icon={<HistoryRegular />}>历史页面 <kbd>{commandShortcut("page-history")}</kbd></Tab>
+          <Tab value="active" icon={<AppsRegular />}>活跃页面 <kbd>{commandShortcut("active-pages")}</kbd></Tab>
         </TabList>
         <p className="page-switcher-description">{mode === "history" ? "最近访问在前，按行排列。" : "当前已打开的页面，包含收起栏中的页面。"}</p>
         <div ref={grid} role="listbox" aria-label={mode === "history" ? "历史页面" : "活跃页面"} className="page-switcher-grid"

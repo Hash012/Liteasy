@@ -22,8 +22,16 @@ export type WorkbenchCommandId = typeof workbenchCommands[number]["id"];
 export function isMacKeyboard() {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform);
 }
+// Command+H is reserved for hiding the app on macOS.
+function shortcutShift(command: typeof workbenchCommands[number], mac: boolean) {
+  return command.shift || (mac && command.id === "page-history");
+}
+
 export function commandKeys(id: WorkbenchCommandId, mac = isMacKeyboard()) {
-  return workbenchCommands.find((command) => command.id === id)!.keys.map((key) => key === "Mod" ? mac ? "⌘" : "Ctrl" : key === "Alt" && mac ? "Option" : key);
+  const command = workbenchCommands.find((command) => command.id === id)!;
+  const keys: string[] = [...command.keys];
+  if (!command.shift && shortcutShift(command, mac)) keys.splice(1, 0, "Shift");
+  return keys.map((key) => key === "Mod" ? mac ? "⌘" : "Ctrl" : key === "Alt" && mac ? "Option" : key);
 }
 export function commandShortcut(id: WorkbenchCommandId) { return commandKeys(id).join(" + "); }
 export function matchWorkbenchShortcut(event: KeyboardEvent, mac = isMacKeyboard()): WorkbenchCommandId | undefined {
@@ -34,7 +42,7 @@ export function matchWorkbenchShortcut(event: KeyboardEvent, mac = isMacKeyboard
       : mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     const keyMatches = event.key.toLowerCase() === command.key.toLowerCase() ||
       (/^[a-z]$/.test(command.key) && event.code === `Key${command.key.toUpperCase()}`);
-    return modifier && event.altKey === command.alt && event.shiftKey === command.shift && keyMatches;
+    return modifier && event.altKey === command.alt && event.shiftKey === shortcutShift(command, mac) && keyMatches;
   })?.id;
 }
 

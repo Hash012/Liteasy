@@ -1,3 +1,4 @@
+import { isMacKeyboard } from "../workbench/workbenchCommands";
 import { BoardTrashDialog, type BoardTrashActions } from "./BoardTrashDialog";
 import { boardFileDisplayName, boardFileLocationLabel } from "./boardFilePresentation";
 import { DisclosureSection } from "../../shared/ui/productPrimitives";
@@ -1187,7 +1188,7 @@ export function ObjectWorkbench({ model, openTrash }: { model: WorkbenchViewMode
           />
           <p>单击选中，双击编辑；Shift 单击可多选。拖动卡片移动，Shift 拖动限制方向。</p>
           <p>空格 + 拖动或鼠标中键平移；Ctrl + 滚轮缩放。Shift+1 查看全部，Shift+2 查看所选。</p>
-          <p>Delete 移除卡片，Ctrl+Z 撤销布局。卡片工具栏的拖动图标可将内容拖入对话。</p>
+          <p>Delete 移除卡片，{isMacKeyboard() ? "⌘" : "Ctrl"}+Z 撤销布局。卡片工具栏的拖动图标可将内容拖入对话。</p>
           <p>当前缩放 {Math.round(zoom * 100)}%</p>
           <Button onClick={fitView}>适配全部卡片</Button>
           <Button onClick={() => setZoom(1)}>恢复 100%</Button>
