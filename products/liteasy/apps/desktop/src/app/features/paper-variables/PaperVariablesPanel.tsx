@@ -3,10 +3,22 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface
 import type { ArtifactTab, ArtifactTask } from "../artifacts/artifact.types";
 import type { Paper } from "../workspace/workspace.types";
 import type { RetrievalChunk } from "../retrieval/retrieval.types";
-import { PdfAnnotationMarkdown } from "../pdf/PdfAnnotationMarkdown";
-import { ContentView } from "../markdown/ContentView";
-import { legacyContent } from "../markdown/contentFragment";
+import katex from "katex";
+import "katex/dist/katex.min.css";
 import { prepareVariables } from "./variableAnalysis";
+
+function VariableSymbol({ value }: { value: string }) {
+  const formula = value.replace(/^(?:\$\$(.*?)\$\$|\$(.*?)\$|\\\((.*?)\\\)|\\\[(.*?)\\\])$/s, "$1$2$3$4").trim();
+  if (/^[a-zA-Z]{2,}(?:[ -][a-zA-Z]+)*$/.test(formula)) return <span>{formula}</span>;
+  return <span className="variable-formula" ref={node => {
+    if (!node) return;
+    try {
+      katex.render(formula, node, { trust: false, maxSize: 5, maxExpand: 200, strict: "ignore" });
+    } catch {
+      node.textContent = formula;
+    }
+  }} />;
+}
 
 export type VariableAnalysisPort = {
   paper: Paper; chunks: RetrievalChunk[]; window?: string;
@@ -61,24 +73,33 @@ export function PaperVariablesPanel(props: { port?: VariableAnalysisPort; pageCo
       <Button onClick={() => void port?.resume(task.id).catch(error => setMessage(String(error)))}>{task.pendingResult ? "重试保存" : "继续解析（可能消耗额度）"}</Button></p>}
     {message && <p role="status">{message}</p>}
     {result && <>
+      {!!result.diagnostics?.length && <details><summary>解析证据提示（{result.diagnostics.length}）</summary>{result.diagnostics.map((diagnostic, index) => <p key={index}>{diagnostic}</p>)}</details>}
       <Input aria-label="搜索变量和符号" placeholder="搜索变量、符号或定义" value={query} onChange={(_, data) => setQuery(data.value)} />
       <div>{["全部", "数学符号", "实证变量", "索引及其他"].map(value =>
         <Button key={value} size="small" appearance={value === kind ? "primary" : "subtle"} onClick={() => setKind(value)}>{value}</Button>)}</div>
       <Button size="small" aria-pressed={currentOnly} onClick={() => setCurrentOnly(!currentOnly)}>{currentOnly ? "显示全部页" : "筛选当前页"}</Button>
       {!items?.length && <p>{result.items.length ? "没有匹配的变量。" : "未找到有证据支持的变量。"}</p>}
-      {items?.map(item => <details key={item.id} style={{ overflowWrap: "anywhere" }}>
-        <summary>{item.symbol} · {item.name} {item.role}</summary>
-        <p>{item.scope} · {item.interpretationSource}</p><p>{item.definition || "原文未明确说明"}</p>
-        {item.calculation && <PdfAnnotationMarkdown value={item.calculation} />}
-        {item.unit && <p>单位 · {item.unit}</p>}
-        {item.evidenceIds.map(id => {
-          const row = evidence.get(id);
-          return row && <div key={id}><blockquote><ContentView content={legacyContent(row.text, "literal/v1")} /></blockquote>
-            <Button size="small" onClick={() => props.onLocate(row.page, item.symbol)}>定位原文 · 第 {row.page} 页</Button>
-            {props.onExplain && <Button size="small" onClick={() => props.onExplain?.("结合原文解释 " + item.symbol, row.page, row.text)}>进一步解释（可能消耗额度）</Button>}
-          </div>;
-        })}
-      </details>)}
+      {!!items?.length && <table className="variable-table" aria-label="变量与符号">
+        <thead><tr><th scope="col">符号</th><th scope="col">含义</th></tr></thead>
+        <tbody>{items.map(item => {
+          const sources = item.evidenceIds.map(id => evidence.get(id));
+          const source = sources.find(row => row?.page === props.currentPage) ?? sources[0];
+          return <tr key={item.id}>
+            <th scope="row"><div className="variable-symbol"><VariableSymbol value={item.symbol} /></div></th>
+            <td>
+              <strong>{item.name || item.role}</strong>
+              {item.unit && <span>（{item.unit}）</span>}
+              {item.definition && item.definition !== item.name && <div>{item.definition}</div>}
+              {source && <div className="variable-actions">
+                <Button size="small" appearance="transparent" title="定位原文"
+                  onClick={() => props.onLocate(source.page, item.symbol)}>第 {source.page} 页</Button>
+                {props.onExplain && <Button size="small" appearance="transparent" title="进一步解释（可能消耗额度）"
+                  onClick={() => props.onExplain?.("结合原文解释 " + item.symbol, source.page, source.text)}>解释</Button>}
+              </div>}
+            </td>
+          </tr>;
+        })}</tbody>
+      </table>}
       {!!result.items.length && <Button onClick={() => {
         const receipt = port?.graph("根据以下已验证变量与原文证据生成关系图，只使用有依据的关系。\n" + JSON.stringify({ items: result.items, evidence: result.evidence.map(row => ({ id: row.id, page: row.page, excerpt: row.text.slice(0, 320) })) }));
         setMessage(receipt?.message ?? "");

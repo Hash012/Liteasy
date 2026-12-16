@@ -10,11 +10,11 @@ const item = { symbol: "x", role: "参数", name: "质量", category: "数学符
 const prepared = prepareVariables([chunk]);
 const parsed = parseVariables({ variables: [item] }, prepared.evidence);
 
-function show(saved = false, empty = false) {
+function show(saved = false, empty = false, variables = parsed) {
   const start = vi.fn(() => ({ taskIds: ["task"], message: "" }));
   const locate = vi.fn();
   const port = { paper: { id: "p", title: "Study" }, chunks: empty ? [] : [chunk], start, tasks: [],
-    catalog: saved ? [{ type: "paper_variables", papers: [{ id: "p" }], variables: mergeVariables([parsed], prepared) }] : []
+    catalog: saved ? [{ type: "paper_variables", papers: [{ id: "p" }], variables: mergeVariables([variables], prepared) }] : []
   } as unknown as VariableAnalysisPort;
   render(<FluentProvider theme={webLightTheme}><PaperVariablesPanel port={port} pageCount={4} currentPage={3} onLocate={locate} /></FluentProvider>);
   return { start, locate };
@@ -30,6 +30,13 @@ describe("paper variables", () => {
     expect(() => parseVariables({ variables: [item] }, [])).toThrow();
     expect(mergeVariables([parsed, parsed, [{ ...parsed[0], scope: "模型二" }]], prepared).items).toHaveLength(2);
   });
+  it("preserves valid items and reports invalid evidence for individual items", () => {
+    const diagnostics: string[] = [];
+    const result = parseVariables({ variables: [item, { ...item, symbol: "y", evidenceIds: ["unknown"] }, { ...item, symbol: "z", evidenceIds: ["e1", "unknown"] }, { symbol: "bad" }] }, prepared.evidence, diagnostics);
+    expect(result.map(entry => entry.symbol)).toEqual(["x", "z"]);
+    expect(result[1].evidenceIds).toEqual(["e1"]);
+    expect(diagnostics).toHaveLength(4);
+  });
   it("never generates before explicit confirmation", () => {
     const { start } = show();
     fireEvent.click(screen.getByText("取消"));
@@ -43,10 +50,20 @@ describe("paper variables", () => {
     fireEvent.click(screen.getByText("确认解析"));
     expect(start).not.toHaveBeenCalled();
   });
+  it("renders delimited conditional probabilities with a Greek subscript", () => {
+    show(true, false, parseVariables({ variables: [{ ...item, symbol: String.raw`$p_{\eta}(z\mid x)$` }] }, prepared.evidence));
+    const symbol = screen.getByRole("rowheader");
+    expect(symbol.querySelector(".katex-html")?.textContent).toContain("η");
+    expect(symbol.querySelector("msub")).toBeTruthy();
+  });
   it("locates verified evidence and filters without a request", () => {
     const { start, locate } = show(true);
-    fireEvent.click(screen.getByText(/x · 质量/));
-    fireEvent.click(screen.getByText("定位原文 · 第 3 页"));
+    const table = screen.getByRole("table", { name: "变量与符号" });
+    expect(screen.getAllByRole("columnheader")).toHaveLength(2);
+    expect(table.querySelector(".katex")).toBeTruthy();
+    expect(table.textContent).toContain("质量");
+    expect(table.textContent).not.toContain(chunk.snippet);
+    fireEvent.click(screen.getByText("第 3 页"));
     expect(locate).toHaveBeenCalledWith(3, "x");
     fireEvent.click(screen.getByText("实证变量"));
     expect(screen.getByText("没有匹配的变量。")).toBeTruthy();

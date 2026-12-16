@@ -19,6 +19,7 @@ export type VariablePart = z.infer<typeof schema>["variables"];
 export type VariableResult = {
   contentHash?: string; revision: string; items: (VariablePart[number] & { id: string })[];
   evidence: Evidence[];
+  diagnostics?: string[];
 };
 function prompt(rows: Evidence[], repair = false) {
   return [
@@ -86,10 +87,25 @@ export function prepareVariables(chunks: RetrievalChunk[], window?: string) {
   return { groups, evidence, segmentKey: JSON.stringify(groups.map(group => group.length)), revision: "paper_variables/v1/" + (hash >>> 0), output, limit,
     tokens: groups.reduce((sum, rows) => sum + modelInputTokens({ prompt: prompt(rows), outputFormat: format }), 0) };
 }
-export function parseVariables(value: unknown, rows: Evidence[]) {
+export function parseVariables(value: unknown, rows: Evidence[], diagnostics?: string[]) {
   const allowed = new Set(rows.map(row => row.id));
-  const items = schema.parse(value).variables;
-  if (items.some(item => item.evidenceIds.some(id => !allowed.has(id)))) throw new Error("变量引用了未知证据。");
+  const container = z.object({ variables: z.array(z.unknown()) }).parse(value);
+  const items: VariablePart = [];
+  container.variables.forEach((entry, index) => {
+    const parsed = variable.safeParse(entry);
+    if (!parsed.success) {
+      diagnostics?.push(`第 ${index + 1} 项结构无效，已跳过。`);
+      return;
+    }
+    const evidenceIds = parsed.data.evidenceIds.filter(id => allowed.has(id));
+    if (evidenceIds.length !== parsed.data.evidenceIds.length) diagnostics?.push(`第 ${index + 1} 项包含未知证据引用，已移除。`);
+    if (!evidenceIds.length) {
+      diagnostics?.push(`第 ${index + 1} 项缺少有效证据，已跳过。`);
+      return;
+    }
+    items.push({ ...parsed.data, evidenceIds });
+  });
+  if (container.variables.length && !items.length) throw new Error("变量没有有效的原文证据或结构。");
   return items;
 }
 export function mergeVariables(parts: VariablePart[], prepared: ReturnType<typeof prepareVariables>): VariableResult {
@@ -106,8 +122,8 @@ export function mergeVariables(parts: VariablePart[], prepared: ReturnType<typeo
 }
 export async function analyzeVariables(input: {
   signal?: AbortSignal; requestKey: string; chunks: RetrievalChunk[]; settings: SettingsState; transport?: ModelTransport;
-  parts: VariablePart[]; revision?: string; check(): void;
-  checkpoint(parts: VariablePart[], revision: string, total: number): Promise<void>;
+  parts: VariablePart[]; revision?: string; diagnostics?: string[]; check(): void;
+  checkpoint(parts: VariablePart[], revision: string, total: number, diagnostics: string[]): Promise<void>;
 }) {
   const { settings } = input;
   const prepared = prepareVariables(input.chunks, settings["assistant.context_window"]);
@@ -120,8 +136,11 @@ export async function analyzeVariables(input: {
     ...request, headers: { ...request.headers, "X-Idempotency-Key": requestId }
   })) }), prepared.limit);
   if (input.parts.length > prepared.groups.length) throw new Error("分段进度无效，请重新解析。");
+  const diagnostics: string[] = [...(input.diagnostics ?? [])];
   const parts = input.parts.map((variables, index) => parseVariables({ variables }, prepared.groups[index]));
   for (const rows of prepared.groups.slice(parts.length)) {
+    const retained: VariablePart = [];
+    const issues: string[] = [];
     for (const repair of [false, true]) {
       input.check();
       // Scope replay to this exact segment and distinguish a schema repair from its original request.
@@ -130,25 +149,44 @@ export async function analyzeVariables(input: {
       const hex = Array.from(bytes.slice(0, 16), byte => byte.toString(16).padStart(2, "0")).join("");
       requestId = [hex.slice(0, 8), hex.slice(8, 12), "4" + hex.slice(13, 16), "8" + hex.slice(17, 20), hex.slice(20)].join("-");
       input.check();
-      const response = await gateway.generateAnswer({ capability: "paper_variables", prompt: prompt(rows, repair), model: getModelForSettings(settings),
-        provider: getActiveModelProvider(settings), signal: input.signal, outputFormat: format, requireLive: true, maxOutputTokens: prepared.output });
-      input.check();
+      const repairNote = repair && issues.length
+        ? "\n请仅修复以下条目，保留原符号，引用本段的有效证据编号：" + issues.slice(0, 3).join(" ").slice(0, 160) : "";
       try {
-        parts.push(parseVariables(JSON.parse(response.answer.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, "")), rows));
+        const response = await gateway.generateAnswer({ capability: "paper_variables", prompt: prompt(rows, repair) + repairNote, model: getModelForSettings(settings),
+          provider: getActiveModelProvider(settings), signal: input.signal, outputFormat: format, requireLive: true, maxOutputTokens: prepared.output });
+        input.check();
+        const parsed = JSON.parse(response.answer.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ""));
+        const notes: string[] = [];
+        const batch = parseVariables(parsed, rows, notes);
+        retained.push(...batch);
+        issues.push(...notes);
+        if (!repair && notes.length) continue;
+        if (repair && !batch.length) issues.push("修复未返回可验证的变量，请核对原文。");
         break;
-      } catch {
+      } catch (error) {
+        input.check();
+        if (input.signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+        if (repair && retained.length) {
+          issues.push("部分变量修复失败，已保留有效结果。");
+          break;
+        }
+        if (!(error instanceof SyntaxError || error instanceof z.ZodError ||
+          (error instanceof Error && error.message === "变量没有有效的原文证据或结构。"))) throw error;
         if (repair) throw new Error("变量解析返回的结构或原文证据无效，请重试。");
+        issues.push(error instanceof SyntaxError ? "返回内容不是有效 JSON。" : "变量字段或证据编号无效。");
       }
     }
-    await input.checkpoint([...parts], segmentRevision, prepared.groups.length);
+    diagnostics.push(...issues.map(issue => `第 ${parts.length + 1} 段：${issue}`));
+    parts.push(retained);
+    await input.checkpoint([...parts], segmentRevision, prepared.groups.length, [...diagnostics]);
   }
-  return mergeVariables(parts, prepared);
+  return { ...mergeVariables(parts, prepared), ...(diagnostics.length ? { diagnostics } : {}) };
 }
 
 
 export function isVariableResult(value: unknown): value is VariableResult {
   const parsed = z.object({
-    revision: z.string().startsWith("paper_variables/v1/"), contentHash: z.string().optional(),
+    revision: z.string().startsWith("paper_variables/v1/"), contentHash: z.string().optional(), diagnostics: z.array(z.string()).optional(),
     evidence: z.array(z.object({ id: z.string(), page: z.number().int().positive(), text: z.string() })),
     items: z.array(variable.extend({ id: z.string() }))
   }).safeParse(value);

@@ -7,5 +7,27 @@
 .paper-variables-panel header { display: flex; gap: 4px; justify-content: space-between; flex-wrap: wrap; align-items: center; }
 .paper-variables-panel details { border-bottom: 1px solid var(--colorNeutralStroke2); padding: 6px 0; }
 .paper-variables-panel summary { font-weight: 600; cursor: pointer; }
-.paper-variables-panel blockquote { margin: 8px 0; padding-inline-start: 8px; border-inline-start: 2px solid var(--colorNeutralStroke1); user-select: text; }
 .pdf-left-sidebar .pdf-sidebar-switcher { grid-template-columns: repeat(5, minmax(22px, 28px)); gap: 2px; }
+
+.paper-variables-panel .variable-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  line-height: 1.5;
+  user-select: text;
+}
+.variable-table th, .variable-table td {
+  padding: 8px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+}
+.variable-table thead th { background: var(--colorNeutralBackground3); }
+.variable-table th:first-child { width: 40%; border-right: 1px solid var(--colorNeutralStroke2); }
+.variable-table tbody th { font-weight: 400; font-size: 13px; }
+.variable-table tbody tr:hover { background: var(--colorNeutralBackground1Hover); }
+.variable-symbol { overflow-x: auto; padding-block: 3px; }
+.variable-table td > div { color: var(--colorNeutralForeground2); }
+.variable-actions { display: flex; flex-wrap: wrap; margin: 3px 0 -3px -6px; }
+.variable-actions button { color: var(--colorBrandForeground1); min-width: 0; }
