@@ -9,6 +9,17 @@ import {
   openAIModelFailoverOrder
 } from "./modelPayloads.mjs";
 
+test("dev-cloud strips accounting capability metadata before calling providers", async () => {
+  let actual;
+  const providers = { openai: async (body) => { actual = body; return "ok"; } };
+  await generateAnswer({ prompt: "x", capability: "ppt" }, providers);
+  assert.deepEqual(actual, { prompt: "x" });
+  let streamed;
+  const streams = { openai: async function* (body) { streamed = body; yield "ok"; } };
+  for await (const _ of generateAnswerStream({ prompt: "x", capability: "thin_reading" }, {}, streams)) { /* drain */ }
+  assert.deepEqual(streamed, { prompt: "x" });
+});
+
 test("rejects invalid, excessive, and unsupported image input before calling a provider", async () => {
   let calls = 0;
   const providers = { openai: async () => { calls += 1; return "answer"; }, deepseek: async () => { calls += 1; return "text-only answer"; } };

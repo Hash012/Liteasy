@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 const artifactVersion = "liteasy.agent-artifact/v1";
-const artifactTypes = new Set(["comparison_table", "layered_graph", "mindmap", "ppt", "thin_reading", "tree"]);
+const artifactTypes = new Set(["paper_variables", "comparison_table", "layered_graph", "mindmap", "ppt", "thin_reading", "tree"]);
 
 function validateArtifactId(artifactId) {
   if (typeof artifactId !== "string" || !/^[A-Za-z0-9._-]{1,120}$/.test(artifactId)) {

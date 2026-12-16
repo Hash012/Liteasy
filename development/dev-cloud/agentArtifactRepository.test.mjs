@@ -98,3 +98,12 @@ test("accepts persisted thin-reading Agent artifacts and purges an account", (co
   assert.deepEqual(repository.purgeOwner("user-a"), { artifacts: 1, generationRuns: 1 });
   assert.deepEqual(repository.list("user-a"), []);
 });
+
+test("retains paper variable evidence in the owning account", (context) => {
+  const { database, repository } = fixture();
+  context.after(() => database.close());
+  const variables = { revision: "paper_variables/v1/32", items: [], evidence: [] };
+  repository.save("user-a", { ...document(), artifactType: "paper_variables", variables });
+  assert.deepEqual(repository.list("user-a")[0].variables, variables);
+  assert.equal(repository.list("user-b").length, 0);
+});

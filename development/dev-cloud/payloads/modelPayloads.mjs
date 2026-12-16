@@ -175,12 +175,13 @@ export function buildModelAuditPayload(body) {
 
 export async function generateAnswer(body, providers) {
   validateModelImageProvider(body);
+  const { capability: _capability, ...providerBody } = body;
   const providerId = typeof body.provider === "string" ? body.provider : "openai";
   const liveProvider = providers[providerId];
 
   if (liveProvider) {
     return {
-      answer: await liveProvider(body),
+      answer: await liveProvider(providerBody),
       execution: {
         backend: "dev_cloud",
         mode: "live",
@@ -194,13 +195,14 @@ export async function generateAnswer(body, providers) {
 
 export async function* generateAnswerStream(body, providers, streamingProviders) {
   validateModelImageProvider(body);
+  const { capability: _capability, ...providerBody } = body;
   const providerId = typeof body.provider === "string" ? body.provider : "openai";
   const streamProvider = streamingProviders[providerId];
 
   if (streamProvider) {
     let answer = "";
     let pendingDelta = "";
-    for await (const delta of streamProvider(body)) {
+    for await (const delta of streamProvider(providerBody)) {
       answer += delta;
       pendingDelta += delta;
       if (pendingDelta.length >= 80) {
