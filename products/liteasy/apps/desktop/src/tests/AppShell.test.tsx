@@ -147,7 +147,7 @@ test("opens login from a locked cloud region without replacing the local tree", 
   const organization = screen.getByRole("region", { name: "组织文献库" });
   await user.click(within(organization).getByRole("button", { name: "登录" }));
 
-  expect(screen.getByRole("dialog", { name: "轻量登录面板" })).toBeInTheDocument();
+  expect(await screen.findByRole("dialog", { name: "轻量登录面板" })).toBeInTheDocument();
   await waitFor(() => {
     expect(screen.getByRole("region", { name: "本地文献库" })).toBeInTheDocument();
   });
