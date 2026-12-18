@@ -1,3 +1,4 @@
+import type { ThinReadingVisualizationGenerationRequest } from "../app/features/artifacts/artifact.types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { useThinReadingVisualizationController } from "../app/controllers/useThinReadingVisualizationController";
@@ -201,6 +202,26 @@ test("preserves public orchestration omission reasons", async () => {
   });
 
   expect(outcome).toEqual({ reasonCode: "service_unavailable", status: "omitted" });
+});
+
+test("recovery cannot replace a live generation with a poll for the same request", async () => {
+  const generation = deferred<readonly [typeof readyArtifact]>();
+  const generate = vi.fn((_request: ThinReadingVisualizationGenerationRequest) => generation.promise);
+  const resumeVisualization = vi.fn(async () => []);
+  const { result, onDocumentUpdated } = renderController({ generateVisualization: generate, resumeVisualization });
+  await act(async () => {
+    const running = result.current.startVisualization({ artifactId: "thin-1", document: documentWithNode(), node: nodeWithIntent });
+    const request = generate.mock.calls[0][0];
+    await result.current.resumePendingVisualization({
+      artifactId: request.artifactId, nodeId: request.nodeId, requestId: request.requestId,
+      requestedArtifactCount: 1, createdAt: new Date().toISOString()
+    });
+    expect(request.signal.aborted).toBe(false);
+    expect(resumeVisualization).not.toHaveBeenCalled();
+    generation.resolve([readyArtifact]);
+    await running;
+  });
+  expect(onDocumentUpdated).toHaveBeenCalledTimes(1);
 });
 
 test("resumes with the original request id through strict parsing and persistence", async () => {

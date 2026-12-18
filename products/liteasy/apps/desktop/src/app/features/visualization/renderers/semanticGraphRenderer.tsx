@@ -87,6 +87,9 @@ export function renderSemanticGraph(spec: SemanticGraphSpecV1, context: Semantic
 
 function initialOverlay(rendered: SemanticGraphRenderResult): GraphOverlay {
   const layout = validateSemanticGraph(rendered.spec).layout;
+  // Some generated scenes use unit coordinates, while editable overlays use pixels.
+  const unitPositions = rendered.spec.nodes.every(({ position }) => !position ||
+    (position.x >= 0 && position.x <= 1 && position.y >= 0 && position.y <= 1));
   const nodesById = new Map(rendered.spec.nodes.map((node) => [node.id, node]));
   const labels = new Map(rendered.semanticObjects.map((object) => [object.objectId, object.label]));
   return {
@@ -96,8 +99,8 @@ function initialOverlay(rendered: SemanticGraphRenderResult): GraphOverlay {
       return {
         id: node.id, originalId: node.id, originalLabel: labels.get(node.id) ?? node.label, label: labels.get(node.id) ?? node.label,
         description: original.description ?? "",
-        x: Math.max(0, Math.min(149808, original.position?.x ?? node.x)),
-        y: Math.max(0, Math.min(149896, original.position?.y ?? node.y))
+        x: unitPositions ? node.x : Math.max(0, Math.min(149808, original.position?.x ?? node.x)),
+        y: unitPositions ? node.y : Math.max(0, Math.min(149896, original.position?.y ?? node.y))
       };
     }),
     edges: layout.edges.map(edge => {
@@ -118,7 +121,7 @@ function graphSvg(graph: GraphOverlay): string {
   return createSafeSvgScene({
     width, height,
     description: graph.nodes.map((node) => node.label).join(", "),
-    nodes: graph.nodes.map((node) => ({ ...node, width: 144, height: 56 })),
+    nodes: graph.nodes.map((node) => ({ ...node, width: 144, height: 76 })),
     edges: graph.edges.map((edge) => ({ ...edge, factual: Boolean(edge.originalId && (edge.originalLabel === undefined || edge.originalLabel === edge.label)) }))
   }).svg;
 }
@@ -141,7 +144,17 @@ export function SemanticGraphRenderer({ rendered, artifactId }: { rendered: Sema
   const dragDraft = useRef<GraphOverlay | null>(null);
   const [nodeLabelDraft, setNodeLabelDraft] = useState<string | null>(null);
   const drag = useRef<{ id: string; pointerId: number; x: number; y: number; origin: GraphOverlay } | null>(null);
-  const graph = draft ?? overlay.value;
+  // Older builds cached the original unit positions even when the reader made no edits.
+  const restored = useMemo(() => {
+    const saved = overlay.value;
+    if (saved.nodes.length < 2 || saved.nodes.some(node => node.x > 1 || node.y > 1)) return saved;
+    const positions = new Map(initial.nodes.map(node => [node.id, node]));
+    return { ...saved, nodes: saved.nodes.map(node => {
+      const position = positions.get(node.id);
+      return position ? { ...node, x: position.x, y: position.y } : node;
+    }) };
+  }, [initial, overlay.value]);
+  const graph = draft ?? restored;
   const selected = graph.nodes.find((node) => node.id === selectedObjectId);
   const selectedEdge = graph.edges.find((edge) => edge.id === selectedEdgeId);
   const svg = useMemo(() => graphSvg(graph), [graph]);

@@ -7,11 +7,13 @@ import { EvidenceLens } from "../evidence/components/EvidenceLens";
 import { thinReadingEvidenceReport } from "./thinReadingEvidenceReport";
 import { paperAnchorFromEvidence, paperAnchorLabel, paperAnchorOpenRequest } from "../paper-anchors/paperAnchorEntity";
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { Switch, Tooltip } from "@fluentui/react-components";
+import { Checkbox, Input, Switch, Tooltip } from "@fluentui/react-components";
 import {
   ArrowLeftRegular,
   ArrowRightRegular,
   BranchForkRegular,
+  CommentRegular,
+  DataPieRegular,
   ChevronRightRegular,
   LightbulbRegular,
   LinkRegular,
@@ -308,6 +310,7 @@ export function ThinReadingTab({
   const [selection, setSelection] = useState<ThinReadingSelection | null>(null);
   const [pendingBranch, setPendingBranch] = useState<ThinReadingBranchSource>();
   const [prompt, setPrompt] = useState("");
+  const [selectionPanel, setSelectionPanel] = useState<"annotation" | "chart">();
   const [annotationBody, setAnnotationBody] = useState("");
   const [annotationPublic, setAnnotationPublic] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -570,6 +573,7 @@ export function ThinReadingTab({
     const rect = range.getBoundingClientRect();
     const target = annotationTargetForSelection(range);
     const externalSourceIds = summaryExternalSourceIdsForSelection(range);
+    setSelectionPanel(target.kind === "node_summary" ? undefined : "annotation");
     setSelection({
       range: range.cloneRange?.() ?? range,
       evidenceIds: summaryEvidenceIdsForSelection(range),
@@ -1545,40 +1549,53 @@ export function ThinReadingTab({
       {selection ? (
         <SelectionToolbar range={selection.range} close={() => setSelection(null)}>
           {selection.target.kind === "node_summary" ? (
-            <>
-              <label htmlFor="thin-reading-prompt">{labels.deepenPrompt}</label>
-              <input id="thin-reading-prompt" maxLength={600} value={prompt} onChange={(event) => setPrompt(event.target.value)} />
-              <details className="thin-reading__chart-picker">
-                <summary>生成图解</summary>
-                <div aria-label="快捷命令列表" role="group">
-                  {selectionQuickCommands.map((command) => {
-                    const cap = visualizationCapability;
-                    const reason = !cap ? "" : !cap.allowed || !cap.explicitRequestsAllowed ? "暂无权限"
-                      : !cap.enabled ? "请先启用图解" : !cap.serviceAvailable ? "服务不可用"
-                      : !cap.quota.available ? "额度不足"
-                      : command.modality && !cap.availableModalities.includes(command.modality) ? "暂未配置" : "";
-                    return <Button size="small" key={command.quickCommand} type="button" aria-label={command.label}
-                      disabled={generationInProgress || Boolean(reason)}
-                      onClick={() => void runSelectionQuickCommand(command)}>
-                      {command.label}{reason && <small> · {reason}</small>}
-                    </Button>;
-                  })}
-                </div>
-              </details>
-              <Button size="small" type="button" disabled={generationInProgress} onClick={() => {
+            <Input size="small" aria-label={labels.deepenPrompt} placeholder={labels.deepenPrompt}
+              maxLength={600} value={prompt} onChange={(_, data) => setPrompt(data.value)} />
+          ) : <strong>{labels.annotate}</strong>}
+          {selection.target.kind === "node_summary" && (
+            <div className="thin-reading__selection-actions">
+              <Button appearance="subtle" icon={<LightbulbRegular />} size="small" type="button" disabled={generationInProgress} onClick={() => {
                 const source = buildSelectionBranchSource({ promptText: ("请解释所选文字，说明术语和上下文。" + prompt).slice(0, 600), requestedOutput: "explanation" });
                 if (source) { setSelection(null); setPrompt(""); void generateBranch(source); }
               }}>解释</Button>
-              <button disabled={generationInProgress} onClick={() => void deepenSelection()} type="button">{labels.deepen}</button>
-            </>
-          ) : null}
-          <label htmlFor="thin-reading-annotation">{labels.annotate}</label>
-          <input id="thin-reading-annotation" value={annotationBody} onChange={(event) => setAnnotationBody(event.target.value)} />
-          <label>
-            <input checked={annotationPublic} onChange={(event) => setAnnotationPublic(event.currentTarget.checked)} type="checkbox" />
-            {labels.public}
-          </label>
-          <button onClick={saveSelectionAnnotation} type="button">{labels.saveAnnotation}</button>
+              <Button size="small" appearance="subtle" icon={<BranchForkRegular />} disabled={generationInProgress}
+                onClick={() => void deepenSelection()} type="button">{labels.deepen}</Button>
+              <Button size="small" appearance="subtle" icon={<DataPieRegular />} type="button"
+                aria-expanded={selectionPanel === "chart"} onClick={() => setSelectionPanel(selectionPanel === "chart" ? undefined : "chart")}>
+                生成图解
+              </Button>
+              <Button size="small" appearance="subtle" icon={<CommentRegular />} type="button"
+                aria-expanded={selectionPanel === "annotation"} onClick={() => setSelectionPanel(selectionPanel === "annotation" ? undefined : "annotation")}>
+                {labels.annotate}
+              </Button>
+            </div>
+          )}
+          {selectionPanel === "chart" && (
+            <div className="thin-reading__chart-picker" aria-label="快捷命令列表" role="group">
+              {selectionQuickCommands.map((command) => {
+                const cap = visualizationCapability;
+                const reason = !cap ? "" : !cap.allowed || !cap.explicitRequestsAllowed ? "暂无权限"
+                  : !cap.enabled ? "请先启用图解" : !cap.serviceAvailable ? "服务不可用"
+                  : !cap.quota.available ? "额度不足"
+                  : command.modality && !cap.availableModalities.includes(command.modality) ? "暂未配置" : "";
+                return <Button size="small" key={command.quickCommand} type="button" aria-label={command.label}
+                  disabled={generationInProgress || Boolean(reason)}
+                  onClick={() => void runSelectionQuickCommand(command)}>
+                  {command.label}{reason && <small> · {reason}</small>}
+                </Button>;
+              })}
+            </div>
+          )}
+          {selectionPanel === "annotation" && (
+            <div className="thin-reading__selection-note">
+              <Input size="small" aria-label={labels.annotate} placeholder="写下批注" value={annotationBody}
+                onChange={(_, data) => setAnnotationBody(data.value)} />
+              <Checkbox checked={annotationPublic} label={labels.public} onChange={(_, data) => setAnnotationPublic(data.checked === true)} />
+              <Button size="small" appearance="primary" disabled={!annotationBody.trim()} onClick={saveSelectionAnnotation} type="button">
+                {labels.saveAnnotation}
+              </Button>
+            </div>
+          )}
         </SelectionToolbar>
       ) : null}
     </main>

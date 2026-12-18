@@ -6,6 +6,10 @@ test("generates reading layers in the background and opens their session only fr
   const gates = [0, 1].map(() => new Promise<void>((resolve) => { releases.push(resolve); }));
   let requests = 0;
   const generationPrompts: string[] = [];
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    return url.hostname === "127.0.0.1" || url.hostname === "localhost" ? route.continue() : route.abort();
+  });
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.route("https://api.openai.com/v1/chat/completions", async (route) => {
     const body = route.request().postDataJSON();
@@ -36,7 +40,6 @@ test("generates reading layers in the background and opens their session only fr
     await expect(page.getByLabel("测试响应")).toHaveValue("连接测试响应。");
     await page.getByRole("button", { name: "文献库", exact: true }).click();
     await page.getByRole("tab", { name: "das24a.pdf", exact: true }).click();
-    await page.getByRole("button", { name: "关闭 Liteasy Chat", exact: true }).click();
     await expect(page.locator(".assistant-pane")).not.toBeVisible();
     await page.getByRole("button", { name: "AI 薄读", exact: true }).click();
     const rootOptions = page.getByRole("dialog");

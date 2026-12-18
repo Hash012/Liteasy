@@ -97,7 +97,7 @@ test("polls active requests with server delay clamped to 250..2000", async () =>
   const delays: number[] = [];
   const payloads = [
     { requestId: "request-1", resultArtifactIds: [], retryAfterMs: 1, status: "queued" },
-    { requestId: "request-1", resultArtifactIds: [], retryAfterMs: 9_000, status: "running" },
+    { artifacts: [], requestId: "request-1", resultArtifactIds: [], retryAfterMs: 9_000, status: "running" },
     { artifacts: [artifact()], requestId: "request-1", resultArtifactIds: ["result-1"], status: "succeeded" }
   ];
   const client = createVisualizationOrchestrationClient({

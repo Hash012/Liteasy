@@ -8,6 +8,14 @@ afterEach(() => {
   globalThis.localStorage?.removeItem("liteasy.view-settings.v1");
 });
 
+test("existing default reader settings prefer regular system serif faces over incomplete font families", () => {
+  const legacy = '"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", SimSun, Georgia, serif';
+  localStorage.setItem("liteasy.view-settings.v1", JSON.stringify({ "view.reader_font_family": legacy }));
+  const { readerFamily } = resolveTypography(createSettingsStore().getState());
+  expect(readerFamily).toBe(defaultReadingFontFamily);
+  expect(readerFamily.indexOf("SimSun")).toBeLessThan(readerFamily.indexOf("Source Han Serif SC"));
+});
+
 test("four script preferences persist independently while legacy fonts remain available", () => {
   localStorage.setItem("liteasy.view-settings.v1", JSON.stringify({ "view.font_family": '"Old UI", sans-serif', "view.reader_font_family": '"Old Reader", serif' }));
   const store = createSettingsStore();

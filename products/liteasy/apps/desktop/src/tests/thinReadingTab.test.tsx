@@ -1093,7 +1093,7 @@ describe("ThinReadingTab", () => {
     } as unknown as Selection);
     fireEvent.mouseUp(paragraph);
 
-    fireEvent.click(screen.getByText("生成图解", { selector: "summary" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "选区操作" })).getByRole("button", { name: "生成图解" }));
     const quickCommands = screen.getByLabelText("快捷命令列表");
     expect(within(quickCommands).getAllByRole("button").map((button) => button.getAttribute("aria-label")))
       .toEqual(["自动选择", "流程图", "结构图", "概念关系图", "科学示意图", "思维导图", "因果图", "时间线", "电路图", "物理示意图", "物理过程图", "生物结构图", "二维几何图", "三维几何图", "函数图", "化学反应过程图"]);
@@ -1127,7 +1127,7 @@ describe("ThinReadingTab", () => {
     const rootActive = { ...generated, activeNodeId: document.rootNodeId };
     rerender(<ThinReadingTab {...props} document={rootActive} />);
     fireEvent.mouseUp(paragraph);
-    fireEvent.click(screen.getByText("生成图解", { selector: "summary" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "选区操作" })).getByRole("button", { name: "生成图解" }));
     fireEvent.change(screen.getByRole("textbox", { name: "深入提示（可选）" }), {
       target: { value: "强调并行化收益" }
     });
@@ -1165,7 +1165,7 @@ describe("ThinReadingTab", () => {
     } as unknown as Selection);
     fireEvent.mouseUp(paragraph);
 
-    fireEvent.click(screen.getByText("生成图解", { selector: "summary" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "选区操作" })).getByRole("button", { name: "生成图解" }));
     const command = screen.getByRole("button", { name: "流程图" });
     fireEvent.click(command);
     fireEvent.click(command);
@@ -1226,6 +1226,7 @@ describe("ThinReadingTab", () => {
       }) as Range
     } as unknown as Selection);
     fireEvent.mouseUp(paragraph);
+    fireEvent.click(screen.getByRole("button", { name: "批注" }));
     fireEvent.change(screen.getByRole("textbox", { name: "批注" }), {
       target: { value: "自动公开的选区批注" }
     });
@@ -1544,6 +1545,7 @@ describe("ThinReadingTab", () => {
     } as unknown as Selection);
     fireEvent.mouseUp(paragraph);
 
+    fireEvent.click(screen.getByRole("button", { name: "批注" }));
     fireEvent.change(screen.getByRole("textbox", { name: "批注" }), {
       target: { value: "这句很关键" }
     });

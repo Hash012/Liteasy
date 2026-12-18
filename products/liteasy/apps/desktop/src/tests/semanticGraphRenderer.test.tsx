@@ -23,6 +23,23 @@ const evidenceBindings: EvidenceBindingV1[] = [{
 }];
 
 describe("renderSemanticGraph", () => {
+  test("unit coordinates use the graph layout instead of overlapping at the origin", () => {
+    const nodes = validFlowchartFixture.nodes.map((node, index) => ({ ...node, position: { x: index * 0.5, y: 0.4 } }));
+    const rendered = renderSemanticGraph({ ...validFlowchartFixture, nodes }, { evidenceBindings, semanticObjects: [] });
+    const storageKey = `liteasy.visualization.overlay.v1:${JSON.stringify(["device", "old-unit-graph"])}`;
+    const view = render(<SemanticGraphRenderer artifactId="old-unit-graph" rendered={rendered} />);
+    view.unmount();
+    const cached = JSON.parse(localStorage.getItem(storageKey)!);
+    cached.value.nodes.forEach((node: { x: number; y: number }) => { node.x = 0.4; node.y = 0.3; });
+    cached.value.nodes[0].label = "编辑后的输入";
+    localStorage.setItem(storageKey, JSON.stringify(cached));
+    const { container } = render(<SemanticGraphRenderer artifactId="old-unit-graph" rendered={rendered} />);
+    expect(screen.getByRole("button", { name: "编辑后的输入" })).toBeVisible();
+    localStorage.removeItem(storageKey);
+    const positions = Array.from(container.querySelectorAll("g[data-object-id] rect"), rect => Number(rect.getAttribute("x")));
+    expect(Math.abs(positions[0] - positions[1])).toBeGreaterThanOrEqual(144);
+  });
+
   test("a partial projection uses the same names in SVG, buttons and reading order without losing objects", () => {
     const rendered = renderSemanticGraph(validFlowchartFixture, { evidenceBindings, semanticObjects: [{
       objectId: "start", label: "输入资料", kind: "step", objectPath: ["start"], evidenceClaimIds: ["claim-1"], selectable: true

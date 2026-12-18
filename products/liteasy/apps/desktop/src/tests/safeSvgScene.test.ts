@@ -33,3 +33,14 @@ describe("createSafeSvgScene", () => {
     })).toThrow("scene_size_invalid");
   });
 });
+
+test("wraps whole words and keeps full relationship labels for export", () => {
+  const label = "same dimension permits summing with";
+  const scene = createSafeSvgScene({ width: 640, height: 360,
+    nodes: ["Layer-type comparison", "位置编码与输入嵌入的维度相同"].map((text, index) => ({
+      id: `n${index}`, label: text, x: 20 + 350 * index, y: 80, width: 144, height: 76
+    })), edges: [{ id: "e1", from: "n0", to: "n1", factual: true, label }] });
+  expect(scene.svg).toContain(">comparison</text>");
+  expect(scene.svg).toContain(`<title>${label}</title>`);
+  expect(scene.svg.match(/<tspan /g)).toHaveLength(2);
+});

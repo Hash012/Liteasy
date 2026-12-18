@@ -84,8 +84,9 @@ function renderEdge(edge: SceneEdgeV1, nodesById: ReadonlyMap<string, SceneNodeV
     : `M ${numericAttribute(start.x)} ${numericAttribute(start.y)} L ${numericAttribute(end.x)} ${numericAttribute(end.y)}`;
   const labelX = edge.from === edge.to ? source.x + source.width / 2 : (from.x + to.x) / 2;
   const labelY = edge.from === edge.to ? Math.max(12, source.y - 18) : (from.y + to.y) / 2 - 8;
+  const edgeText = edge.label ? wrapText(edge.label, 26, 2) : [];
   const label = edge.label
-    ? `<text x="${numericAttribute(labelX)}" y="${numericAttribute(labelY)}" text-anchor="middle" fill="#334155" stroke="#FFFFFF" stroke-width="4" paint-order="stroke" font-size="12">${escapeText(edge.label)}</text>`
+    ? `<title>${escapeText(edge.label)}</title><text x="${numericAttribute(labelX)}" y="${numericAttribute(labelY)}" text-anchor="middle" fill="#334155" stroke="#FFFFFF" stroke-width="4" paint-order="stroke" font-size="12">${edgeText.map((line, index) => `<tspan x="${numericAttribute(labelX)}" dy="${index === 0 ? (edgeText.length - 1) * -14 : 14}">${escapeText(line)}</tspan>`).join("")}</text>`
     : "";
   return `<g id="edge-${escapeText(edge.id)}" data-factual="${edge.factual === false ? "false" : "true"}"><path d="${path}" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#scene-arrow)"/>${label}</g>`;
 }
@@ -93,18 +94,37 @@ function renderEdge(edge: SceneEdgeV1, nodesById: ReadonlyMap<string, SceneNodeV
 function renderNode(node: SceneNodeV1): string {
   const role = node.role ? ` data-role="${escapeText(node.role)}"` : "";
   const labelX = node.x + node.width / 2;
-  const labelLines = wrapText(node.label, 19).slice(0, node.description ? 2 : 3);
-  const descriptionLines = node.description ? wrapText(node.description, 23).slice(0, 2) : [];
+  const labelLines = wrapText(node.label, 19, node.description ? 2 : 3);
+  const descriptionLines = node.description ? wrapText(node.description, 23, 2) : [];
   const lines = [...labelLines, ...descriptionLines];
   const firstY = node.y + node.height / 2 - (lines.length - 1) * 8 + 4;
   const text = lines.map((line, index) => `<text x="${numericAttribute(labelX)}" y="${numericAttribute(firstY + index * 16)}" text-anchor="middle" fill="${index < labelLines.length ? "#0F172A" : "#475569"}" font-size="${index < labelLines.length ? 13 : 11}">${escapeText(line)}</text>`).join("");
   return `<g id="object-${escapeText(node.id)}" data-object-id="${escapeText(node.id)}"${role} tabindex="0"><title>${escapeText(node.description ? `${node.label}: ${node.description}` : node.label)}</title><rect x="${numericAttribute(node.x)}" y="${numericAttribute(node.y)}" width="${numericAttribute(node.width)}" height="${numericAttribute(node.height)}" rx="6" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>${text}</g>`;
 }
 
-function wrapText(value: string, limit: number): string[] {
-  const characters = Array.from(value);
+function wrapText(value: string, limit: number, maxLines: number): string[] {
+  const characters = Array.from(value.trim());
   const lines: string[] = [];
-  for (let index = 0; index < characters.length; index += limit) lines.push(characters.slice(index, index + limit).join(""));
+  let start = 0;
+  while (start < characters.length && lines.length < maxLines) {
+    let end = start;
+    let lastSpace = start;
+    let width = 0;
+    while (end < characters.length) {
+      width += /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。？！]/u.test(characters[end]) ? 2 : 1;
+      if (width > limit) break;
+      if (/\s/u.test(characters[end])) lastSpace = end;
+      end++;
+    }
+    if (end < characters.length && lastSpace > start && /[a-z0-9]/i.test(characters[end - 1]) && /[a-z0-9]/i.test(characters[end])) {
+      end = lastSpace;
+    }
+    const line = characters.slice(start, end).join("").trim();
+    if (line) lines.push(line);
+    start = end;
+    while (start < characters.length && /\s/u.test(characters[start])) start++;
+  }
+  if (start < characters.length) lines[lines.length - 1] += "…";
   return lines.length ? lines : [""];
 }
 

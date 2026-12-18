@@ -183,7 +183,10 @@ export function createVisualizationOrchestrationClient({
       const current = record(payload);
       if (current?.status && terminalStates.has(String(current.status))) return terminalResult(current, pending);
       if (payload !== undefined && (!current || !activeStates.has(String(current.status)) ||
-        !exactKeys(current, ["requestId", "resultArtifactIds", "retryAfterMs", "status"]))) {
+        current.requestId !== pending.requestId ||
+        // Status GET includes an empty artifacts array while the initial POST can omit it.
+        (current.artifacts !== undefined && (!Array.isArray(current.artifacts) || current.artifacts.length !== 0)) ||
+        !exactKeys(current, ["artifacts", "requestId", "resultArtifactIds", "retryAfterMs", "status"]))) {
         throw new VisualizationOrchestrationClientError("result_invalid");
       }
       const delay = Math.max(250, Math.min(2_000,

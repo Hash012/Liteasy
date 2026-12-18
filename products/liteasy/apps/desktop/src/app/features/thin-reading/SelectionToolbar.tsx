@@ -19,7 +19,7 @@ export function SelectionToolbar({ range, close, children }: { range: Range; clo
       const w = panel.offsetWidth, h = panel.offsetHeight;
       const below = anchor.bottom + 10;
       const top = below + h + 12 <= height ? below : anchor.top - h - 10;
-      const x = pinned.current?.x ?? anchor.left;
+      const x = pinned.current?.x ?? (anchor.left + anchor.right - w) / 2;
       const y = pinned.current?.y ?? top;
       panel.style.left = Math.max(12, Math.min(x, width - w - 12)) + "px";
       panel.style.top = Math.max(12, Math.min(y, height - h - 12)) + "px";
@@ -52,7 +52,7 @@ export function SelectionToolbar({ range, close, children }: { range: Range; clo
     };
   }, [range]);
   return <div ref={toolbar} className="thin-reading__selection-popover" role="group" aria-label="选区操作">
-    <Button size="small" appearance="subtle" title="拖动工具栏" aria-label="拖动工具栏" type="button" style={{ cursor: "move", touchAction: "none" }}
+    <Button size="small" appearance="subtle" title="拖动工具栏" aria-label="拖动工具栏" type="button" className="thin-reading__selection-drag" icon={<ReOrderDotsVerticalRegular />}
       onPointerDown={event => {
         const rect = toolbar.current!.getBoundingClientRect();
         drag.current = { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -63,8 +63,8 @@ export function SelectionToolbar({ range, close, children }: { range: Range; clo
         if (!drag.current) return;
         pinned.current = { x: event.clientX - drag.current.x, y: event.clientY - drag.current.y };
         place.current();
-      }}><ReOrderDotsVerticalRegular /></Button>
+      }} />
     {children}
-    <Button size="small" appearance="subtle" type="button" title="关闭选区操作" aria-label="关闭选区操作" onClick={close}><DismissRegular /></Button>
+    <Button size="small" appearance="subtle" type="button" title="关闭选区操作" aria-label="关闭选区操作" icon={<DismissRegular />} onClick={close} />
   </div>;
 }

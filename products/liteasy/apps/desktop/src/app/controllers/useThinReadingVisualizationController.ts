@@ -541,6 +541,11 @@ export function useThinReadingVisualizationController({
   }
 
   async function resumePendingVisualization(request: PendingVisualizationRequest) {
+    // The pending store also contains live requests while admission is in flight.
+    const active = activeRequestsRef.current.get(requestKey(request.artifactId, request.nodeId));
+    if (active) return active.requestId
+      ? { status: "generating", requestId: active.requestId } as const
+      : { status: "planning" } as const;
     const document = getThinReadingDocument(request.artifactId);
     const node = document?.nodes[request.nodeId];
     if (!document || !node) {

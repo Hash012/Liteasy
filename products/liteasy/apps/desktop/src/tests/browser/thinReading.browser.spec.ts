@@ -367,6 +367,8 @@ test("opens deepen and annotation controls for a selected summary passage", asyn
   });
 
   await expect(page.getByLabel("深入提示（可选）")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "批注" })).toBeHidden();
+  await page.getByRole("button", { exact: true, name: "批注" }).click();
   await expect(page.getByRole("textbox", { name: "批注" })).toBeVisible();
   await expect(page.getByRole("button", { exact: true, name: "深入" })).toBeVisible();
 
@@ -399,6 +401,7 @@ test("keeps mobile selection actions visible and saves an annotation", async ({ 
   expect(popoverBox?.y).toBeGreaterThanOrEqual(0);
   expect((popoverBox?.y ?? 0) + (popoverBox?.height ?? 0)).toBeLessThanOrEqual(844);
 
+  await popover.getByRole("button", { exact: true, name: "批注" }).click();
   await page.getByRole("textbox", { name: "批注" }).fill("移动端选区批注");
   await page.getByRole("button", { exact: true, name: "保存批注" }).click();
   await expect(page.getByText("移动端选区批注", { exact: true })).toBeVisible();
@@ -540,7 +543,10 @@ test.describe("thin-reading multimodal integration", () => {
       });
       expect(geometry.ordered).toBe(true);
       expect(geometry.overlaps).toBe(false);
-      await expect(visuals.locator('[data-testid="visualization-artifact-stage"]')).toHaveCount(1);
+      const stage = visuals.getByTestId("visualization-artifact-stage");
+      await expect(stage).toHaveCount(1);
+      await expect.poll(() => stage.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
+      await expect(stage.evaluate(element => element.scrollWidth - element.clientWidth)).resolves.toBeLessThanOrEqual(1);
       await expect(sourceFigures.locator(".thin-reading__figure-embed")).toHaveCount(2);
 
       const toggle = page.getByRole("switch", { name: "启用图解" });
