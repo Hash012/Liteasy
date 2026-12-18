@@ -134,11 +134,15 @@ export class ModelProxyService {
     const modelInput = { ...input, signal: context.signal };
     const inputTokens = await provider.countInput(modelInput);
     if (inputTokens + minimumOutputTokens > maxCloudRequestTokens) throw new ModelProxyError("model_prompt_too_large", 413);
-    const outputLimit = Math.min(maximumOutputTokens, reservedTokens - inputTokens);
+    // Match the desktop variable planner. Other capabilities keep their existing limit.
+    const outputBudget = body.capability === "paper_variables" ? 4096 : maximumOutputTokens;
+    const outputLimit = Math.min(outputBudget, reservedTokens - inputTokens);
     if (outputLimit < minimumOutputTokens) throw new ModelProxyError("model_quota_insufficient", 429, { resetsAt });
     if (context.signal?.aborted) throw new ModelProxyError("model_request_aborted", 499);
     state.phase = "accounting";
-    state.bound = inputTokens + outputLimit;
+    // The provider can omit structured prompt overhead from its preflight count.
+    // Keep the standard reservation ceiling even when the segment output is capped.
+    state.bound = Math.min(reservedTokens, inputTokens + maximumOutputTokens);
     await this.usageRepository.submit(context.requestId, context.subjectId, state.bound);
     return { input: { ...modelInput, outputLimit }, provider };
   }

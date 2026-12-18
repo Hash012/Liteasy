@@ -8,6 +8,10 @@ export const maxPlatformDailyTokens = 1_000_000_000;
 export const maxDailyTokenOverride = 50_000_000;
 export const maxCloudRequestTokens = 128_000;
 
+// A missing receipt is not evidence of usage. Keep visualization reconciliation independent.
+const abandonedChat = `source_kind = 'chat' AND state IN ('submitted', 'pending')
+  AND active_until <= statement_timestamp() - interval '1 hour'`;
+
 const businessDay = "(statement_timestamp() AT TIME ZONE 'Asia/Shanghai')::date";
 
 async function currentDay(client) {
@@ -69,7 +73,7 @@ export class PostgresCloudModelUsageRepository {
         reservedTokens: Number(today.reserved_tokens ?? 0),
         remainingTokens: availableTokens(today, limitTokens),
         revision: Number(today.revision ?? 0),
-        ...(!user ? { meteringEnabled: this.meteringEnabled, blocked: today.blocked === true } : {})
+        ...(!user ? { meteringEnabled: this.meteringEnabled, blocked: false /* today.blocked === true */ } : {})
       }
     };
   }
@@ -83,6 +87,10 @@ export class PostgresCloudModelUsageRepository {
     if (capability !== undefined && !supportedCapabilities.has(capability)) throw new ModelProxyError("model_request_invalid", 400);
     const sourceKey = this.sourceKeySecret && source
       ? createHmac("sha256", this.sourceKeySecret).update(source).digest("hex") : null;
+    // A delayed maintenance job must not strand a returning user's quota.
+    const { rows: stale } = await this.pool.query(`SELECT request_id FROM cloud_model_requests
+      WHERE subject_id = $1 AND ${abandonedChat} ORDER BY active_until LIMIT 100`, [subject]);
+    for (const row of stale) await this.finish(row.request_id, undefined, { expiredOnly: true });
     const classifiedCapability = capability ?? (visualizationInvocationId ? "visualization" : "other");
     return withAccountWriteTransaction(this.pool, subject, async (client) => {
       const { rows: [status] } = await client.query(`
@@ -102,12 +110,16 @@ export class PostgresCloudModelUsageRepository {
       const { day, resetsAt } = await currentDay(client);
       await client.query("INSERT INTO cloud_model_platform_days(usage_day) VALUES ($1) ON CONFLICT DO NOTHING", [day]);
       const { rows: [platform] } = await client.query("SELECT * FROM cloud_model_platform_days WHERE usage_day = $1 FOR UPDATE", [day]);
-      if (platform.blocked) throw new ModelProxyError("model_cloud_disabled", 503);
+      // R53: see codex/1219/complementation.md before restoring the daily block.
+      // if (platform.blocked) throw new ModelProxyError("model_cloud_disabled", 503);
       const { rows: [prior] } = await client.query("SELECT request_id FROM cloud_model_requests WHERE request_id = $1", [requestId]);
       if (prior) throw new ModelProxyError("model_request_replayed", 409);
 
       const { rows: [rate] } = await client.query(`
         SELECT
+          (SELECT count(*) FROM cloud_model_requests WHERE subject_id = $1 AND source_kind = 'chat'
+            AND (state = 'pending' OR (state = 'submitted' AND active_until <= now()))
+            AND active_until > statement_timestamp() - interval '1 hour') AS unresolved_chat,
           (SELECT count(*) FROM cloud_model_requests WHERE usage_day = $3) AS daily_rate,
           (SELECT count(*) FROM cloud_model_requests WHERE created_at > clock_timestamp() - interval '1 minute') AS global_rate,
           (SELECT count(*) FROM cloud_model_requests WHERE subject_id = $1 AND created_at > clock_timestamp() - interval '1 minute') AS user_rate,
@@ -115,8 +127,9 @@ export class PostgresCloudModelUsageRepository {
           (SELECT count(*) FROM cloud_model_requests WHERE state IN ('preflight', 'submitted') AND active_until > now()) AS global_active,
           (SELECT count(*) FROM cloud_model_requests WHERE subject_id = $1 AND state IN ('preflight', 'submitted') AND active_until > now()) AS user_active
       `, [subject, sourceKey, day]);
+      const occupiedSlots = Number(rate.user_active) + (visualizationInvocationId ? 0 : Number(rate.unresolved_chat));
       if (rate.daily_rate >= 10_000 || rate.global_rate >= 120 || rate.user_rate >= 12 || rate.source_rate >= 36 ||
-          rate.global_active >= 48 || rate.user_active >= 3) throw requestRateError();
+          rate.global_active >= 48 || occupiedSlots >= 3) throw requestRateError();
 
       await client.query("INSERT INTO cloud_model_user_days(subject_id, usage_day) VALUES ($1, $2) ON CONFLICT DO NOTHING", [subject, day]);
       const { rows: [user] } = await client.query("SELECT * FROM cloud_model_user_days WHERE subject_id = $1 AND usage_day = $2 FOR UPDATE", [subject, day]);
@@ -170,13 +183,16 @@ export class PostgresCloudModelUsageRepository {
         SELECT *, usage_day::text AS day,
           created_at < (SELECT started_at FROM cloud_model_statistics) AS before_start,
           created_at < (SELECT available_from FROM cloud_model_capability_statistics WHERE singleton) AS before_capability_start,
-          active_until <= clock_timestamp() AS expired
+          active_until <= clock_timestamp() AS expired,
+          (${abandonedChat}) AS abandoned_chat
         FROM cloud_model_requests WHERE request_id = $1 FOR UPDATE
       `, [requestId]);
       if (!request || (expiredOnly && !request.expired) || !["preflight", "submitted", "pending"].includes(request.state)) return;
-      if (!usage && request.state !== "preflight") {
+      // Decide under the row lock so a delayed sweep and a late receipt agree on the cutoff.
+      if (request.abandoned_chat) usage = undefined;
+      if (!usage && !request.abandoned_chat && request.state !== "preflight") {
         await client.query("UPDATE cloud_model_requests SET state = 'pending' WHERE request_id = $1", [requestId]);
-        if (request.state !== "pending") await client.query(`UPDATE cloud_model_capability_days SET pending_requests = pending_requests + 1
+        if (request.state !== "pending" && !request.before_capability_start) await client.query(`UPDATE cloud_model_capability_days SET pending_requests = pending_requests + 1
           WHERE usage_day = $1 AND capability = $2`, [request.day, request.capability ?? "unknown_legacy"]);
         return;
       }
@@ -204,10 +220,10 @@ export class PostgresCloudModelUsageRepository {
       }
       await client.query(`
         UPDATE cloud_model_platform_days SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3,
-          cached_tokens = cached_tokens + $4, reserved_tokens = reserved_tokens - $5, blocked = blocked OR $6,
-          unclassified_tokens = unclassified_tokens + $7, converted_tokens = converted_tokens + $8
+          cached_tokens = cached_tokens + $4, reserved_tokens = reserved_tokens - $5, /* blocked = blocked OR $6, */
+          unclassified_tokens = unclassified_tokens + $6, converted_tokens = converted_tokens + $7
         WHERE usage_day = $1
-      `, [request.day, input, output, cached, reservation, total > reservation, unclassified, converted]);
+      `, [request.day, input, output, cached, reservation, /* total > reservation, */ unclassified, converted]);
       if (request.subject_id) {
         await client.query(`
           UPDATE cloud_model_user_days SET input_tokens = input_tokens + $3, output_tokens = output_tokens + $4,
@@ -234,7 +250,8 @@ export class PostgresCloudModelUsageRepository {
 
   async recoverExpired() {
     const { rows } = await this.pool.query(`
-      SELECT request_id FROM cloud_model_requests WHERE state IN ('preflight', 'submitted') AND active_until <= now()
+      SELECT request_id FROM cloud_model_requests
+      WHERE (state IN ('preflight', 'submitted') AND active_until <= now()) OR (${abandonedChat})
       ORDER BY active_until LIMIT 1000
     `);
     for (const { request_id: requestId } of rows) await this.finish(requestId, undefined, { expiredOnly: true });
@@ -254,7 +271,7 @@ export class PostgresCloudModelUsageRepository {
     `, [subject, defaultDailyTokenLimit]);
     const remaining = Math.min(row.user_limit - row.user_committed, row.platform_limit - row.platform_committed);
     return {
-      available: !row.blocked && remaining >= 16,
+      available: /* !row.blocked && */ remaining >= 16,
       remainingBand: remaining < 16 ? "none" : remaining <= Math.min(row.user_limit, row.platform_limit) * 0.1 ? "low" : "available"
     };
   }

@@ -154,3 +154,23 @@ test("supplies identical image data URLs to OpenAI Responses in counting, normal
     { type: "input_image", image_url: "data:image/png;base64,cHJpdmF0ZQ==" },
   ] }]);
 });
+
+test("classifies timeouts after response headers for JSON, error bodies and streams", async () => {
+  const controller = new AbortController();
+  let status = 200;
+  const { openai } = createModelUpstreamProviders(config(), {
+    async fetchImpl() {
+      return new Response(new ReadableStream({
+        start(stream) { stream.error(new DOMException("late response", "AbortError")); }
+      }), { status });
+    }
+  });
+  const input = { prompt: "example", outputLimit: 100, signal: controller.signal };
+  const timeout = { code: "model_provider_timeout", status: 504 };
+  await assert.rejects(openai.generateMetered(input), timeout);
+  await assert.rejects(Array.fromAsync(openai.streamMetered(input)), timeout);
+  status = 502;
+  await assert.rejects(openai.countInput(input), timeout);
+  controller.abort();
+  await assert.rejects(openai.generateMetered(input), { code: "model_request_aborted", status: 499 });
+});

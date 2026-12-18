@@ -76,7 +76,13 @@ test("PostgreSQL enforces cloud token holds, adjustments, settlement and seven B
     await assert.rejects(usage.reserve(admitted), { code: "model_request_replayed" });
     await usage.submit(admitted.requestId, admitted.subject, 180);
     assert.equal((await usage.overview(admitted.subject)).today.reservedTokens, 180);
-    await usage.finish(admitted.requestId);
+    // Model a timeout and duplicate maintenance passes before a late receipt arrives.
+    await pool.query("UPDATE cloud_model_requests SET active_until = now() - interval '1 second' WHERE request_id = $1", [admitted.requestId]);
+    await Promise.all([usage.recoverExpired(), usage.recoverExpired(), usage.finish(admitted.requestId)]);
+    const counters = async () => (await pool.query(`SELECT pending_requests::int, confirmed_requests::int
+      FROM cloud_model_capability_days WHERE capability = (SELECT capability FROM cloud_model_requests WHERE request_id = $1)`,
+    [admitted.requestId])).rows;
+    assert.deepEqual(await counters(), [{ pending_requests: 1, confirmed_requests: 0 }]);
     const pending = (await usage.overview(admitted.subject)).today;
     assert.equal(pending.reservedTokens, 180);
     assert.equal(pending.totalTokens, 0);
@@ -130,6 +136,37 @@ test("PostgreSQL enforces cloud token holds, adjustments, settlement and seven B
     assert.deepEqual(await usage.recoverExpired(), { expiredCloudModelRequestsProcessed: 2 });
     assert.equal((await usage.overview("user.beta")).today.reservedTokens, 140);
     assert.equal((await usage.overview()).today.reservedTokens, 140);
+    const timedOut = [lostSubmission.requestId];
+    for (let index = 0; index < 2; index++) {
+      const requestId = randomUUID();
+      await usage.reserve({ requestId, subject: "user.beta" });
+      await usage.submit(requestId, "user.beta", 140);
+      await usage.finish(requestId);
+      timedOut.push(requestId);
+    }
+    const retry = { requestId: randomUUID(), subject: "user.beta" };
+    await assert.rejects(usage.reserve(retry), { code: "model_request_rate_limited" });
+    await pool.query(`UPDATE cloud_model_requests SET active_until = now() - interval '61 minutes'
+      WHERE request_id = ANY($1::uuid[])`, [timedOut]);
+    // Even without maintenance a receipt outside the grace period cannot charge the user.
+    await usage.finish(timedOut[0], actual);
+    await usage.reserve(retry);
+    await usage.finish(retry.requestId);
+    const abandoned = { requestId: randomUUID(), subject: "user.beta" };
+    await usage.reserve(abandoned);
+    await usage.submit(abandoned.requestId, abandoned.subject, 140);
+    await usage.finish(abandoned.requestId);
+    await pool.query(`UPDATE cloud_model_requests SET active_until = now() - interval '61 minutes'
+      WHERE request_id = $1`, [abandoned.requestId]);
+    await Promise.all([usage.recoverExpired(), usage.recoverExpired()]);
+    assert.equal((await usage.overview()).today.reservedTokens, 0);
+    await Promise.all([usage.finish(timedOut[1], actual), usage.finish(abandoned.requestId, actual)]);
+    await assert.rejects(usage.reserve(lostSubmission), { code: "model_request_replayed" });
+    assert.equal((await usage.overview("user.beta")).today.reservedTokens, 0);
+    assert.equal((await usage.overview("user.beta")).today.totalTokens, 0);
+    assert.equal((await usage.overview()).today.reservedTokens, 0);
+    assert.equal((await usage.overview()).today.totalTokens, 132);
+    assert.deepEqual(await counters(), [{ pending_requests: 0, confirmed_requests: 1 }]);
     const audit = await pool.query("SELECT count(*)::integer AS count FROM audit_events WHERE action = 'cloud_model_quota_updated'");
     assert.equal(audit.rows[0].count, 2);
     await adjust("user.alpha", 0, 2);
@@ -159,31 +196,26 @@ test("upgrades existing accounts and keeps new usage, old pending holds and long
     for (const name of readdirSync(migrations).filter((entry) => /^(00\d|0[1-3]\d)_/.test(entry))) {
       copyFileSync(new URL(name, migrations), join(history, name));
     }
-    for (const name of ["040_unified_model_usage.sql", "041_chat_model_reasoning_effort.sql", "042_ai_task_diagnostics.sql", "043_visualization_feedback.sql", "044_ai_task_stages.sql", "045_paper_variables.sql"]) {
-      copyFileSync(new URL(name, migrations), join(history, name));
-    }
-    copyFileSync(new URL("046_model_usage_capabilities.sql", migrations), join(history, "046_model_usage_capabilities.sql"));
-    copyFileSync(new URL("047_identity_account_directory.sql", migrations), join(history, "047_identity_account_directory.sql"));
     await owner.query(`CREATE SCHEMA ${schema}`);
     await migratePostgres(pool, { directory: history });
     const start = new Date(Date.now() - 40 * 86_400_000).toISOString();
     await pool.query("INSERT INTO visualization_entitlements(subject_id) VALUES ('legacy.user')");
-    const day = (await pool.query("SELECT ($1::timestamptz AT TIME ZONE 'Asia/Shanghai')::date::text AS day", [start])).rows[0].day;
+    const day = (await pool.query("SELECT (($1::timestamptz AT TIME ZONE 'Asia/Shanghai')::date - 1)::text AS day", [start])).rows[0].day;
     await pool.query("INSERT INTO cloud_model_platform_days(usage_day, input_tokens, reserved_tokens) VALUES ($1, 47, 200)", [day]);
     await pool.query("INSERT INTO cloud_model_user_days(subject_id, usage_day, input_tokens, reserved_tokens) VALUES ('legacy.user', $1, 47, 200)", [day]);
     const old = randomUUID();
     await pool.query(`INSERT INTO cloud_model_requests(request_id, subject_id, usage_day, reserved_tokens, state, active_until, created_at)
-      VALUES ($1, 'legacy.user', $2, 200, 'pending', now(), $3::timestamptz - interval '1 minute')`, [old, day, start]);
-    const applied = await migratePostgres(pool, { directory: history, statisticsStart: start });
-    assert.equal((await pool.query("SELECT to_regclass('cloud_model_capability_days') AS table_name")).rows[0].table_name, "cloud_model_capability_days");
+      VALUES ($1, 'legacy.user', $2, 200, 'pending', now(), $3::timestamptz - interval '24 hours')`, [old, day, start]);
+    const { applied } = await migratePostgres(pool, { statisticsStart: start });
+    assert.equal(applied[0], "040_unified_model_usage.sql");
     assert.equal((await pool.query("SELECT to_regclass('cloud_model_capability_days') AS table_name")).rows[0].table_name, "cloud_model_capability_days");
     assert.equal((await pool.query("SELECT to_regclass('identity_directory_accounts') AS table_name")).rows[0].table_name, "identity_directory_accounts");
     assert.deepEqual((await migratePostgres(pool)).applied, []);
 
     const usage = new PostgresCloudModelUsageRepository(pool, { meteringEnabled: true });
     const repository = new PostgresVisualizationRepository(pool, { cloudModelUsage: usage });
-    assert.equal((await repository.getEntitlement("legacy.user")).revision, 1);
-    assert.equal((await repository.getEntitlement("legacy.user")).allowedModalities.length, 0);
+    assert.equal((await repository.getEntitlement("legacy.user")).revision, 2);
+    assert.equal((await repository.getEntitlement("legacy.user")).allowedModalities.length, 10);
     assert.equal((await repository.getEntitlement("zero.user")).allowed, true);
     const auditInput = { grantedBy: "admin", idempotencyKey: randomUUID(), traceId: "trace-test", reason: "Explicit disable",
       allowed: false, expectedRevision: 0, explicitRequestsAllowed: false, allowedModalities: [] };

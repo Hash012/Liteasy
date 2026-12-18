@@ -132,3 +132,44 @@ test("validates and accounts for images before forwarding them", async () => {
   await assert.rejects(service().instance.generate(body({ images: [image] }), context), { code: "model_images_unsupported" });
   assert.deepEqual(inputs, [[image], [image]]);
 });
+
+test("variable analysis caps output independently of the hold and settles underestimated input once", async () => {
+  const actual = { inputTokens: 5568, outputTokens: 1211, cachedTokens: 0 };
+  const { events, instance } = service({
+    repository: { async reserve() { return { reservedTokens: 40000 }; } },
+    provider: { async countInput() { return 1910; }, async generateMetered(input) {
+      assert.equal(input.outputLimit, 4096);
+      await new Promise(resolve => setImmediate(resolve));
+      return { answer: "complete", usage: actual, complete: true };
+    } }
+  });
+  await instance.generate(body({ capability: "paper_variables" }), context);
+  assert.deepEqual(events, [["submit", 18294], ["finish", actual]]);
+});
+
+test("a variable timeout never triggers a second generation or a fabricated usage receipt", async () => {
+  let attempts = 0;
+  const { events, instance } = service({ provider: { async generateMetered() {
+    attempts++;
+    throw new ModelUpstreamError("model_provider_timeout", 504);
+  } } });
+  await assert.rejects(instance.generate(body({ capability: "paper_variables" }), context), { code: "model_provider_timeout" });
+  assert.equal(attempts, 1);
+  assert.deepEqual(events.at(-1), ["finish", undefined]);
+});
+
+test("a lost settlement acknowledgement retries the same receipt without regenerating", async () => {
+  const receipts = [];
+  const { instance, events } = service({ repository: {
+    async finish(requestId, actual) {
+      receipts.push({ requestId, actual });
+      if (receipts.length === 1) throw new Error("connection lost after commit");
+    }
+  } });
+  await assert.rejects(instance.generate(body({ capability: "paper_variables" }), context), {
+    code: "model_accounting_unavailable"
+  });
+  const receipt = { requestId: context.requestId, actual: usage };
+  assert.deepEqual(receipts, [receipt, receipt]);
+  assert.equal(events.filter(event => event[0] === "generate").length, 1);
+});

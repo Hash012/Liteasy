@@ -19,14 +19,32 @@ function requestSignal(signal, timeoutMs) {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-async function readBody(response, maximumBytes = maximumUpstreamBodyBytes) {
+function transportError(error, signal) {
+  if (signal?.aborted) {
+    return new ModelUpstreamError("model_request_aborted", 499, "client request aborted");
+  }
+  if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+    return new ModelUpstreamError("model_provider_timeout", 504, String(error));
+  }
+  return new ModelUpstreamError("model_provider_unavailable", 503, String(error));
+}
+
+async function readChunk(reader, signal) {
+  try {
+    return await reader.read();
+  } catch (error) {
+    throw transportError(error, signal);
+  }
+}
+
+async function readBody(response, signal, maximumBytes = maximumUpstreamBodyBytes) {
   if (!response.body) return "";
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let byteLength = 0;
   let text = "";
   while (true) {
-    const { done, value } = await reader.read();
+    const { done, value } = await readChunk(reader, signal);
     if (done) break;
     byteLength += value.byteLength;
     if (byteLength > maximumBytes) {
@@ -66,23 +84,17 @@ async function fetchUpstream(fetchImpl, url, init, signal, timeoutMs) {
       signal: requestSignal(signal, timeoutMs)
     });
   } catch (error) {
-    if (signal?.aborted) {
-      throw new ModelUpstreamError("model_request_aborted", 499, "client request aborted");
-    }
-    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
-      throw new ModelUpstreamError("model_provider_timeout", 504, String(error));
-    }
-    throw new ModelUpstreamError("model_provider_unavailable", 503, String(error));
+    throw transportError(error, signal);
   }
   if (!response.ok) {
-    const detail = (await readBody(response, 16 * 1024)).replace(/\s+/g, " ").slice(0, 16 * 1024);
+    const detail = (await readBody(response, signal, 16 * 1024)).replace(/\s+/g, " ").slice(0, 16 * 1024);
     throw statusError(response, detail);
   }
   return response;
 }
 
-async function jsonPayload(response) {
-  const text = await readBody(response);
+async function jsonPayload(response, signal) {
+  const text = await readBody(response, signal);
   try {
     return JSON.parse(text);
   } catch {
@@ -133,7 +145,7 @@ function openAiBody(input, model, stream) {
   };
 }
 
-async function* ssePayloads(response) {
+async function* ssePayloads(response, signal) {
   if (!response.body) {
     throw new ModelUpstreamError("model_provider_response_invalid", 502, "upstream stream has no body");
   }
@@ -154,7 +166,7 @@ async function* ssePayloads(response) {
 
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readChunk(reader, signal);
       if (done) break;
       byteLength += value.byteLength;
       if (byteLength > maximumUpstreamBodyBytes) {
@@ -207,19 +219,19 @@ function createOpenAiProvider(config, options) {
     async countInput(input) {
       const { input: content, model, text, reasoning } = openAiBody({ ...input, reasoningEffort: config.reasoningEffort }, config.model, false);
       const response = await request("responses/input_tokens", { input: content, model, text, reasoning, truncation: "disabled" }, input.signal);
-      const payload = await jsonPayload(response);
+      const payload = await jsonPayload(response, input.signal);
       if (!Number.isSafeInteger(payload?.input_tokens) || payload.input_tokens < 1) {
         throw new ModelUpstreamError("model_provider_response_invalid", 502);
       }
       return payload.input_tokens;
     },
     async generateMetered(input) {
-      const payload = await jsonPayload(await request("responses", meteredBody(input, false), input.signal));
+      const payload = await jsonPayload(await request("responses", meteredBody(input, false), input.signal), input.signal);
       return { answer: outputTextFromOpenAi(payload), usage: openAiUsage(payload), complete: payload?.status === "completed" };
     },
     async *streamMetered(input) {
       const response = await request("responses", meteredBody(input, true), input.signal);
-      for await (const payload of ssePayloads(response)) {
+      for await (const payload of ssePayloads(response, input.signal)) {
         if (payload?.type === "response.output_text.delta" && typeof payload.delta === "string") {
           yield { delta: payload.delta };
         } else if (["response.completed", "response.incomplete", "response.failed"].includes(payload?.type)) {
