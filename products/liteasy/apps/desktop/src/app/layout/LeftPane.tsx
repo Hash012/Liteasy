@@ -65,7 +65,7 @@ export type LeftPaneProps = {
   artifactCatalogLoadState: ArtifactCatalogLoadState;
   accountSession: AccountSession | null;
   cloudEndpoint: string;
-  cloudTreeRevision?: number;
+  cloudTreeRevisions?: { collection: number; organization: number };
   documentMetadataSyncMessage?: string;
   documentMetadataSyncResult: DocumentMetadataSyncResult | null;
   artifactBackupPanel?: import("react").ReactNode;
@@ -229,7 +229,7 @@ export function LeftPane({
   artifactCatalogLoadState,
   accountSession,
   cloudEndpoint,
-  cloudTreeRevision,
+  cloudTreeRevisions,
   documentMetadataSyncMessage,
   documentMetadataSyncResult,
   artifactBackupPanel,
@@ -460,7 +460,7 @@ export function LeftPane({
             activePaperId={activePaperId}
             canOpenOrganizationWorkspace={canOpenOrganizationWorkspace}
             cloudEndpoint={cloudEndpoint}
-            cloudTreeRevision={cloudTreeRevision}
+            cloudTreeRevisions={cloudTreeRevisions}
             importJobs={importJobs}
             loadLegacyLibraryRoots={loadLegacyLibraryRoots}
             localLibraryError={localLibraryError}

@@ -141,7 +141,7 @@ type LibraryPaneProps = {
   activePaperId?: string | null;
   canOpenOrganizationWorkspace: boolean;
   cloudEndpoint: string;
-  cloudTreeRevision?: number;
+  cloudTreeRevisions?: { collection: number; organization: number };
   importJobs: Record<string, ImportJob>;
   onCancelPaperProcessing?: (paper: Paper) => void;
   onSetPaperProcessingPolicy?: (paper: Paper, policy: Paper["processingPolicy"]) => void;
@@ -489,7 +489,7 @@ function LibraryPaneContent({
   localRecommendations = false,
   activePaperId,
   cloudEndpoint,
-  cloudTreeRevision,
+  cloudTreeRevisions,
   localLibrarySnapshot,
   localLibraryError,
   literatureHydration,
@@ -554,14 +554,14 @@ function LibraryPaneContent({
   const collection = useCloudLibraryTree({
     enabled: cloudCollectionEnabled && accountSessionAvailable && Boolean(collectionScope.scopeId),
     endpoint: cloudEndpoint,
-    refreshKey: cloudTreeRevision,
+    refreshKey: cloudTreeRevisions?.collection,
     scopeId: collectionScope.scopeId,
     scopeType: "user"
   });
   const organization = useCloudLibraryTree({
     enabled: accountSessionAvailable && Boolean(organizationScope),
     endpoint: cloudEndpoint,
-    refreshKey: cloudTreeRevision,
+    refreshKey: cloudTreeRevisions?.organization,
     scopeId: organizationScope?.scopeId,
     scopeType: "organization"
   });
@@ -857,7 +857,6 @@ function LibraryPaneContent({
     try {
       const plan = await confirmAndTransfer(source, target);
       setMessage(plan.action === "move" ? "资源已移到目标位置。" : "资源已复制到目标位置。");
-      await Promise.all([collection.refresh(), organization.refresh()]);
     } catch (error) {
       if (generation === getAccountSessionGeneration() && cloudEndpoint === transferContext.current.cloudEndpoint) setMessage(error instanceof Error ? error.message : "资源操作失败。");
     }
@@ -1887,7 +1886,7 @@ function LibraryPaneContent({
                 onSave={(item) => void saveRecommendation(item)} onDismiss={onDismissRecommendation} />
             )}
             {recommendationItems.length > 0 && !recommendationPending && recommendationMessage && recommendationStatus !== "error" ? <p role="status" className="recommendation-interaction-hint">{recommendationMessage}</p> : null}
-            {recommendationStatus === "error" ? <ErrorState message={recommendationMessage} /> : null}
+            {recommendationStatus === "error" && recommendationItems.length > 0 && !recommendationPending ? <ErrorState message={recommendationMessage} /> : null}
           </div>
         ) : null}
       </section>

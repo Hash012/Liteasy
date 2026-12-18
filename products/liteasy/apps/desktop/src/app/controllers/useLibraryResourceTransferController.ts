@@ -39,7 +39,7 @@ type Input = {
   onOperation?: (event: TransferOperationEvent) => void;
   confirmTransfer?: (plan: LibraryResourceTransferPlan) => Promise<boolean>;
   onRecommendationSaved: (recommendation: RecommendationItem) => void | Promise<void>;
-  refreshCloudTrees: () => void | Promise<void>;
+  refreshCloudTrees: (area?: "collection" | "organization") => void | Promise<void>;
   refreshLocalLibrary: () => void | Promise<void>;
   transport?: ModelTransport;
 };
@@ -54,6 +54,10 @@ function requireExpectedRevision(target: LibraryResourceTransferTarget) {
     throw new Error("目标文献库状态已过期，请刷新后重试。");
   }
   return target.expectedRevision!;
+}
+
+function cloudTreeArea(area: LibraryResourceTransferTarget["area"]): "collection" | "organization" | undefined {
+  return area === "collection" || area === "organization" ? area : undefined;
 }
 
 export function useLibraryResourceTransferController(input: Input) {
@@ -185,7 +189,7 @@ export function useLibraryResourceTransferController(input: Input) {
         }));
       }
       if (target.area === "collection") await guarded(() => input.onRecommendationSaved(source.recommendation));
-      await guarded(() => input.refreshCloudTrees());
+      await guarded(() => input.refreshCloudTrees(cloudTreeArea(target.area)));
       return;
     }
 
@@ -201,7 +205,7 @@ export function useLibraryResourceTransferController(input: Input) {
             expectedRevision: requireExpectedRevision(target),
             parentFolderId: target.folderId ?? null
           }));
-          await guarded(() => input.refreshCloudTrees());
+          await guarded(() => input.refreshCloudTrees(cloudTreeArea(target.area)));
           return;
         }
       }
@@ -354,7 +358,7 @@ export function useLibraryResourceTransferController(input: Input) {
         }
         throw error;
       }
-      await guarded(() => input.refreshCloudTrees());
+      await guarded(() => input.refreshCloudTrees(cloudTreeArea(target.area)));
       return;
     }
 
@@ -379,7 +383,7 @@ export function useLibraryResourceTransferController(input: Input) {
           scope
         });
       }
-      await guarded(() => input.refreshCloudTrees());
+      await guarded(() => input.refreshCloudTrees(cloudTreeArea(target.area)));
       return;
     }
 
@@ -425,14 +429,16 @@ export function useLibraryResourceTransferController(input: Input) {
         target: { ...targetScope, folderId: target.folderId }
       }));
     }
-    await guarded(() => input.refreshCloudTrees());
+    const sourceArea = cloudTreeArea(source.area);
+    const targetArea = cloudTreeArea(target.area);
+    await guarded(() => input.refreshCloudTrees(sourceArea === targetArea ? targetArea : undefined));
       })();
       input.onOperation?.({ ...operation, phase: cancelled ? "cancelled" : "completed" });
     } catch (error) {
       const status = (error as { status?: number })?.status;
       const phase = error instanceof Error && error.message === "已取消资料转移。" ? "cancelled" : status && status >= 400 && status < 500 ? "failed" : "unknown";
       if (pdfUploadRequested && phase === "unknown") {
-        await guarded(input.refreshCloudTrees).catch(() => undefined);
+        await guarded(() => input.refreshCloudTrees(cloudTreeArea(target.area))).catch(() => undefined);
       }
       input.onOperation?.({ ...operation, error, phase });
       throw error;

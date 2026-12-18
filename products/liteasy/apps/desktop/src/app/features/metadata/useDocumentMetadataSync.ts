@@ -105,13 +105,20 @@ export function useDocumentMetadataSync({
         syncDocumentId: await buildAccountScopedSyncDocumentId(accountIdentity, document.id),
         title: document.title
       };
-    })).then((sanitizedDocuments) => client({
-      documents: sanitizedDocuments,
-      sessionId: accountSession.sessionId,
-      workspaceRevision
     }))
-      .then((result) => {
+      .then((sanitizedDocuments) => {
+        // A newer workspace or account can replace this effect while hashes are pending.
         if (!active) {
+          return;
+        }
+        return client({
+          documents: sanitizedDocuments,
+          sessionId: accountSession.sessionId,
+          workspaceRevision
+        });
+      })
+      .then((result) => {
+        if (!active || !result) {
           return;
         }
 
@@ -135,7 +142,7 @@ export function useDocumentMetadataSync({
     return () => {
       active = false;
     };
-  }, [accountSession?.sessionId, controlPlaneEndpoint, documentCacheKey, enabled, retryCount, transport, workspaceRevision]);
+  }, [accountSession?.sessionId, controlPlaneEndpoint, documentCacheKey, enabled, retryCount, transport]);
 
   return {
     lastResult,

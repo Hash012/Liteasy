@@ -437,7 +437,7 @@ export function AppShell({
     localDevCloudEnv
   );
   const [importJobsByDocumentId, setImportJobsByDocumentId] = useState<Record<string, ImportJob>>({});
-  const [cloudTreeRevision, setCloudTreeRevision] = useState(0);
+  const [cloudTreeRevisions, setCloudTreeRevisions] = useState({ collection: 0, organization: 0 });
   const savedMineruResourcesRef = useRef<Record<string, PaperMineruResources>>({});
   const [analysisHint, setAnalysisHint] = useState(
     "从顶栏 AI 工作台选择论文和能力，或在阅读页点击 AI 薄读。"
@@ -1598,7 +1598,9 @@ export function AppShell({
         setAnalysisHint("文献已保存到收藏；偏好反馈暂未同步，可稍后继续使用。");
       }
     },
-    refreshCloudTrees: () => setCloudTreeRevision((current) => current + 1),
+    refreshCloudTrees: (area) => setCloudTreeRevisions((current) => area
+      ? { ...current, [area]: current[area] + 1 }
+      : { collection: current.collection + 1, organization: current.organization + 1 }),
     refreshLocalLibrary,
     transport: modelTransport
   });
@@ -2013,7 +2015,7 @@ export function AppShell({
     artifactCatalogLoadState,
     accountSession,
     cloudEndpoint: externalKnowledgeEndpoint,
-    cloudTreeRevision,
+    cloudTreeRevisions,
     documentMetadataSyncMessage,
     documentMetadataSyncResult: documentMetadataSyncResult ?? null,
     documentMetadataSyncStatus,

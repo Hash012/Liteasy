@@ -604,3 +604,8 @@ test("cloud trash keeps the scope and revision and reports delayed restore error
   expect(button).toBeEnabled();
   expect(refresh).not.toHaveBeenCalled();
 });
+
+test("shows one recommendation failure when the library has no cached recommendations", () => {
+  renderLibraryPane({ accountSessionAvailable: true, recommendationStatus: "error", recommendationMessage: "推荐请求未完成" });
+  expect(screen.getAllByText("推荐请求未完成")).toHaveLength(1);
+});

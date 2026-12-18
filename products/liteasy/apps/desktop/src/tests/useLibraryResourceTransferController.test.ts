@@ -418,7 +418,7 @@ test("stops when the organization policy changed before submission", async () =>
 });
 
 test("uploads a local PDF as a portable File using the bounded file reader", async () => {
-  const { result } = renderController();
+  const { result, refreshCloudTrees } = renderController();
   await act(() => result.current({
     area: "local",
     entry: {
@@ -441,6 +441,7 @@ test("uploads a local PDF as a portable File using the bounded file reader", asy
   }));
   expect(local.createLocalLibraryPdfFile).toHaveBeenCalledWith("/library/Paper.pdf", "Paper.pdf", expect.any(Function));
   expect(local.readLocalLibraryPdf).not.toHaveBeenCalled();
+  expect(refreshCloudTrees).toHaveBeenCalledWith("collection");
 });
 
 test("refreshes the same cloud library once when a PDF upload loses its response", async () => {
@@ -453,10 +454,11 @@ test("refreshes the same cloud library once when a PDF upload loses its response
   await expect(result.current(source, matrixTargets.collection)).rejects.toThrow("Failed to fetch");
   expect(cloud.uploadDocument).toHaveBeenCalledTimes(1);
   expect(refreshCloudTrees).toHaveBeenCalledTimes(1);
+  expect(refreshCloudTrees).toHaveBeenCalledWith("collection");
 });
 
 test("cross-organization copies check source export and target upload before copying", async () => {
-  const { result } = renderController();
+  const { result, refreshCloudTrees } = renderController();
   await act(() => result.current({
     area: "organization",
     entry: documentEntry(),
@@ -474,6 +476,7 @@ test("cross-organization copies check source export and target upload before cop
     source: organizationScope("org-source"),
     target: expect.objectContaining(organizationScope("org-target"))
   }));
+  expect(refreshCloudTrees).toHaveBeenCalledWith("organization");
 });
 
 test("same-organization moves reject members even when upload and export are open", async () => {
