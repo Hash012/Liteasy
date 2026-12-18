@@ -1,0 +1,32 @@
+.variable-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+}
+
+.variable-results article {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  background: var(--bg-canvas-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 14px 16px;
+  line-height: 1.55;
+}
+
+.variable-results h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.variable-results .variable-symbol { padding-inline: 2px; }
+.variable-results p, .variable-definition { overflow-x: auto; overscroll-behavior-x: contain; }
+.variable-results p .katex, .variable-definition .katex { font-size: 1.08em; }
+.variable-results small { color: var(--text-secondary); font-size: 12px; }
+.variable-results p { margin: 8px 0; white-space: pre-wrap; }
+.variable-results article > div { display: flex; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.variable-results article > div button { color: var(--accent-primary); }
