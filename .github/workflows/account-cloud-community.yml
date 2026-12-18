@@ -135,6 +135,10 @@ jobs:
       - name: Install independent client dependencies
         working-directory: products/liteasy/apps/${{ matrix.client }}
         run: npm ci --no-audit --no-fund
+      - name: Install dependencies for desktop renderers imported by admin
+        if: matrix.client == 'admin'
+        working-directory: products/liteasy/apps/desktop
+        run: npm ci --no-audit --no-fund
       - name: Verify required client contracts
         env:
           ACCOUNT_CLIENT: ${{ matrix.client }}
