@@ -1,7 +1,7 @@
 import type { ArtifactTab } from "../artifacts/artifact.types";
 import { createArtifactSourceMarkdown } from "../artifacts/artifactDocumentExport";
 import type { UIDslNode } from "../generative-ui/generativeUi.types";
-import { authoredArtifactMarkdown, validateKnowledgeOutline } from "../artifact-workflow/authoredArtifact";
+import { validateKnowledgeOutline } from "../artifact-workflow/authoredArtifact";
 import { paperAnchorsForArtifact } from "../paper-anchors/paperAnchorAdapters";
 import { formatPaperAnchorText } from "../paper-anchors/paperAnchorEntity";
 import type { AgentAssetService } from "../resource-filesystem/agentAssetService";
@@ -61,11 +61,7 @@ export async function compileArtifactDocument(tab: ArtifactTab, input: { options
   let extra = "";
   let authoritative = false;
   if (frozen.authoredArtifact) {
-    const evidence = new Map((frozen.analysis?.evidence ?? []).map(item => [item.id, item]));
-    extra = authoredArtifactMarkdown(frozen.authoredArtifact, ids => ids.map(id => {
-      const item = evidence.get(id);
-      return item ? `${item.paperTitle} · 第 ${item.page} 页` : "来源未找到";
-    }).join("；"));
+    // createArtifactSourceMarkdown renders the canonical body before its evidence appendix.
     authoritative = true;
   } else if (frozen.mindmapArtifact) {
     const seen = new Set<string>();
@@ -82,7 +78,8 @@ export async function compileArtifactDocument(tab: ArtifactTab, input: { options
     const labels = new Map(frozen.intuitionGraph.nodes.map(node => [node.id, node.label]));
     extra += "\n\n## 关系\n\n" + frozen.intuitionGraph.edges.map(edge => `- ${literal(labels.get(edge.sourceNodeId) ?? "缺失节点")} → ${literal(labels.get(edge.targetNodeId) ?? "缺失节点")}：${literal(edge.label ?? edge.kind)}`).join("\n");
     authoritative = true;
-  } else if (frozen.uiDsl) {
+  } else if (frozen.uiDsl && frozen.type !== "comparison_table") {
+    // A comparison table's body is its validated Markdown answer; the canvas DSL only holds preview rows.
     if (frozen.uiDsl.dataSources.length) throw new Error("生成式 Canvas 包含尚未冻结的数据绑定，不能将当前界面当作完整来源导出。");
     extra = uiDslMarkdown(frozen.uiDsl.root, diagnostics); authoritative = true;
   }
@@ -105,7 +102,7 @@ export async function compileArtifactDocument(tab: ArtifactTab, input: { options
     if (entries.some(([, node]) => node.childIds.some((id: string) => !frozen.thinReadingDocument!.nodes[id]))) diagnostics.push({ code: "missing_node", severity: "warning", message: "薄读包含尚未生成或缺失的子节点，导出仅包含已保存正文。" });
     if (entries.some(([, node]) => node.visualizations.some((visual: { modality: string }) => visual.modality !== "source_figure"))) diagnostics.push({ code: "visual_static_description", severity: "warning", message: "部分科学可视化尚无固定静态图，保留语义说明及来源，不能替代原生交互产物。" });
   }
-  if (!authoritative && frozen.type !== "thin_reading" && !frozen.markdown?.trim() && !frozen.answer?.trim() && !frozen.outlineNodes?.length && !frozen.outlineMarkdown?.trim()) throw new Error("产物没有完整已保存正文，不能用预览代替全文导出。");
+  if (!authoritative && frozen.type !== "thin_reading" && !frozen.variables && !frozen.markdown?.trim() && !frozen.answer?.trim() && !frozen.outlineNodes?.length && !frozen.outlineMarkdown?.trim()) throw new Error("产物没有完整已保存正文，不能用预览代替全文导出。");
   const projection = authoritative ? { ...frozen, outlineNodes: [], outlineMarkdown: "", preview: undefined, answer: "" } : frozen;
   const anchors = paperAnchorsForArtifact(frozen);
   const markdown = createArtifactSourceMarkdown(projection, { ...options, includeExportedAt: false }) + (extra ? `\n\n${formatPaperAnchorText(extra, anchors)}` : "");

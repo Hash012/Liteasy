@@ -11,7 +11,7 @@ async function prepare(page: import("@playwright/test").Page, label: string) {
   await dialog.getByRole("button", { name: "生成预览" }).click();
   await expect(dialog.getByRole("button", { name: "生成预览" })).toBeEnabled();
   const consent = dialog.getByRole("checkbox", { name: "我已了解缺失资源与格式降级，继续导出" });
-  if (await consent.isVisible()) { await consent.check(); await dialog.getByRole("button", { name: "生成预览" }).click(); }
+  if (await consent.isVisible()) await consent.check();
   return dialog;
 }
 test("shared dialog downloads portable Markdown, standalone HTML and editable DOCX with honest browser receipts", async ({ page }) => {

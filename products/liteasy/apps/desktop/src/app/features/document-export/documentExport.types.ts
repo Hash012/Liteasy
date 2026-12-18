@@ -64,6 +64,12 @@ export const documentFormats: Record<DocumentFormat, { extension: string; mimeTy
   html: { extension: "html", mimeType: "text/html;charset=utf-8" },
   docx: { extension: "docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
 };
+export function diagnosticMessages(diagnostics: ExportDiagnostic[]) {
+  const counts = new Map<string, number>();
+  for (const { message } of diagnostics) counts.set(message, (counts.get(message) ?? 0) + 1);
+  return Array.from(counts, ([message, count]) => count > 1 ? `${message}（${count} 处）` : message);
+}
+
 export function safeDocumentStem(value: string) {
   let stem = value.normalize("NFKC").replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "-").replace(/\s+/g, " ").trim().replace(/[. ]+$/g, "");
   stem = Array.from(stem).slice(0, 80).join("").replace(/[. ]+$/g, "");

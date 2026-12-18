@@ -1,3 +1,7 @@
+import { variableMathParts } from "../paper-variables/variableMath";
+import { comparisonResult, invalidComparison } from "./comparisonResult";
+import { authoredArtifactMarkdown, parseAuthoredArtifact } from "../artifact-workflow/authoredArtifact";
+import { paperAnchorLabel } from "../paper-anchors/paperAnchorEntity";
 import { researchDocumentMarkdown } from "../research-skills/researchDocument";
 import { researchMarkdownParser } from "../markdown/researchParser";
 import { documentFormats } from "../document-export/documentExport.types";
@@ -243,6 +247,30 @@ function thinReadingToMarkdown(tab: ArtifactTab, anchors: readonly PaperAnchorEn
   return { markdown: lines.join("\n").trim(), isV2: false };
 }
 
+function variableMarkdown(value: string) {
+  return variableMathParts(value).map(({ text, math }) => {
+    const content = text.trim();
+    if (!content) return text.replace(/[\r\n]+/g, " ");
+    const rendered = math && !/[\r\n$]/.test(text) ? `$${content}$` : safeMarkdownText(content);
+    return text.replace(content, () => rendered).replace(/[\r\n]+/g, " ");
+  }).join("");
+}
+
+export function variableResultMarkdown(result: NonNullable<ArtifactTab["variables"]>) {
+  const pages = new Map(result.evidence.map(row => [row.id, row.page]));
+  return result.items.map(item => {
+    const sourcePages = [...new Set(item.evidenceIds.map(id => pages.get(id)))].filter((page): page is number => page !== undefined);
+    const fields = [item.category, item.role, item.scope, item.unit, item.interpretationSource].filter(Boolean);
+    return [
+      `### ${variableMarkdown(item.symbol)}${item.name ? ` · ${safeMarkdownText(item.name)}` : ""}`,
+      fields.map(value => safeMarkdownText(value)).join(" · "),
+      variableMarkdown(item.definition || "原文未明确说明"),
+      item.calculation && `计算方式：${variableMarkdown(item.calculation)}`,
+      sourcePages.length ? `原文：第 ${sourcePages.join("、")} 页` : "来源页码未记录"
+    ].filter(Boolean).join("\n\n");
+  }).join("\n\n") || "未找到有证据支持的变量。";
+}
+
 export function createArtifactSourceMarkdown(tab: ArtifactTab, options: Partial<ExportOptions> & { includeExportedAt?: boolean } = {}) {
   if (tab.researchDocument) return researchDocumentMarkdown(tab.researchDocument);
   const anchors = paperAnchorsForArtifact(tab);
@@ -260,11 +288,40 @@ export function createArtifactSourceMarkdown(tab: ArtifactTab, options: Partial<
   lines.push("");
 
   let isV2ThinReading = false;
-  if (tab.type === "thin_reading") {
+  if (tab.type === "paper_variables" && tab.variables) {
+    lines.push(variableResultMarkdown(tab.variables));
+  } else if (tab.type === "thin_reading") {
     const thinReadingMarkdown = thinReadingToMarkdown(tab, anchors, options);
     lines.push(thinReadingMarkdown.markdown);
     if ((!options.scope || options.scope === "full_saved") && tab.answer?.trim()) lines.push("", "## Agent 分析", "", removeInternalEvidenceIds(tab.answer, anchors));
     isV2ThinReading = thinReadingMarkdown.isV2;
+  } else if (tab.authoredArtifact) {
+    // The stored source owns the content. The library owns its current display name.
+    const source = parseAuthoredArtifact(tab.authoredArtifact);
+    const labels = new Map<string, string>();
+    const bindings = new Map<string, string>();
+    for (const anchor of anchors) {
+      const identity = JSON.stringify([anchor.source, anchor.locator, anchor.snapshot]);
+      for (const id of anchor.evidenceIds) {
+        if (bindings.has(id) && bindings.get(id) !== identity) {
+          labels.set(id, "来源待关联");
+          bindings.set(id, "");
+        } else {
+          labels.set(id, safeMarkdownText(paperAnchorLabel(anchor)));
+          bindings.set(id, identity);
+        }
+      }
+    }
+    tab.sourceContextRefs?.forEach((ref, index) => {
+      const id = "objectId" in ref ? `${ref.objectId}@${ref.revision}` : `context-${index + 1}`;
+      if (!labels.has(id)) labels.set(id, `来源资源 ${index + 1}`);
+    });
+    lines.push(authoredArtifactMarkdown(source, ids =>
+      [...new Set(ids.map(id => labels.get(id) ?? "来源待关联"))].join("；"), { includeTitle: false }), "");
+  } else if (tab.type === "comparison_table" && tab.answer?.trim()) {
+    const table = comparisonResult(tab.answer, tab.papers?.length);
+    if (!table) throw new Error(invalidComparison);
+    lines.push(removeInternalEvidenceIds(table, anchors), "");
   } else {
     const outline = tab.outlineNodes?.length
       ? outlineToMarkdown(tab.outlineNodes, anchors)
@@ -276,10 +333,15 @@ export function createArtifactSourceMarkdown(tab: ArtifactTab, options: Partial<
     }
   }
 
-  if (tab.analysis?.evidence.length && tab.type !== "mindmap" && tab.type !== "layered_graph" && !isV2ThinReading && (!options.scope || options.scope === "full_saved")) {
+  if (tab.analysis?.evidence.length && (tab.authoredArtifact || (tab.type !== "mindmap" && tab.type !== "layered_graph")) && !isV2ThinReading && (!options.scope || options.scope === "full_saved")) {
     lines.push("## 证据索引", "");
     tab.analysis.evidence.forEach((evidence, index) => {
-      lines.push(`${index + 1}. **${safeMarkdownText(evidence.paperTitle)} · 第 ${evidence.page} 页**`, `   > ${safeMarkdownText(evidence.quote)}`, "");
+      lines.push(`${index + 1}. **${safeMarkdownText(evidence.paperTitle)} · 第 ${evidence.page} 页**`);
+      if (options.evidenceMode !== "references") {
+        const quote = options.evidenceMode === "excerpts" ? compactMarkdownEvidenceQuote(evidence.quote) : evidence.quote;
+        lines.push(...quote.split(/\r?\n/).map(line => `   > ${safeMarkdownText(line)}`));
+      }
+      lines.push("");
     });
   }
   const markdown = lines.join("\n").trim();

@@ -1,17 +1,29 @@
 import { exportImageDimensions } from "./exportImage";
 import {
-  Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, HeadingLevel,
+  BuilderElement, MathSquareBrackets, Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, HeadingLevel,
   ImageRun, ExternalHyperlink, Header, Footer, PageNumber, AlignmentType, WidthType,
   FootnoteReferenceRun, LevelFormat, Math as WordMath, MathRun, MathFraction, MathRadical, MathSuperScript, MathSubScript, MathSubSuperScript, MathRoundBrackets, MathSum, MathIntegral,
   type MathComponent, type ParagraphChild, type IRunOptions,
 } from "docx";
-import type { DocumentNode, ExportDocument } from "./documentExport.types";
+import { diagnosticMessages, type DocumentNode, type ExportDocument } from "./documentExport.types";
+
+const symbols: Record<string, string> = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", theta: "θ", lambda: "λ", mu: "μ", pi: "π", sigma: "σ", omega: "ω", infty: "∞", times: "×", cdot: "·", leq: "≤", geq: "≥", neq: "≠", pm: "±",
+  xi: "ξ", zeta: "ζ", epsilon: "ϵ", sim: "∼", mid: "∣", dagger: "†", in: "∈", ldots: "…",
+  top: "⊤", Vert: "‖", lVert: "‖", rVert: "‖", to: "→", ne: "≠", approx: "≈", propto: "∝", quad: "\u2003",
+};
+
+function styledMathRun(text: string, script?: string): MathComponent {
+  const properties = [new BuilderElement({ name: "m:sty", attributes: { val: { key: "m:val", value: "p" } } })];
+  if (script) properties.unshift(new BuilderElement({ name: "m:scr", attributes: { val: { key: "m:val", value: script } } }));
+  const content = new BuilderElement({ name: "m:t", attributes: { space: { key: "xml:space", value: "preserve" } } });
+  content.addChildElement(text);
+  return new BuilderElement({ name: "m:r", children: [new BuilderElement({ name: "m:rPr", children: properties }), content] });
+}
 
 /** Deliberately bounded subset; an unrecognized TeX command is never silently dropped. */
 export function texToWordMath(source: string): MathComponent[] {
   if (source.length > 8000) throw new Error("公式超过编辑支持范围");
   let offset = 0;
-  const symbols: Record<string, string> = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", theta: "θ", lambda: "λ", mu: "μ", pi: "π", sigma: "σ", omega: "ω", infty: "∞", times: "×", cdot: "·", leq: "≤", geq: "≥", neq: "≠", pm: "±" };
   const bound = (depth: number) => { if (depth > 24) throw new Error("公式嵌套过深"); };
   const requiredGroup = (depth: number): MathComponent[] => {
     while (source[offset] === " ") offset++;
@@ -47,8 +59,39 @@ export function texToWordMath(source: string): MathComponent[] {
     if (char === "(") { const children = sequence(depth + 1, ")"); if (source[offset++] !== ")") throw new Error("公式括号不完整"); return [new MathRoundBrackets({ children })]; }
     if (char !== "\\") return [new MathRun(char)];
     const match = /^[a-zA-Z]+/.exec(source.slice(offset));
-    if (!match) throw new Error("不支持的公式转义");
+    if (!match) {
+      const escapes: Record<string, string> = { "|": "‖", "{": "{", "}": "}", "%": "%", " ": "\u2004", ",": "\u2009" };
+      const escaped = source[offset++];
+      if (escaped && Object.hasOwn(escapes, escaped)) return [new MathRun(escapes[escaped])];
+      throw new Error("不支持的公式转义");
+    }
     const command = match[0]; offset += command.length;
+    if (["arg", "min", "max", "ln", "exp"].includes(command)) return [styledMathRun(command)];
+    if (command === "bar") {
+      const base = new BuilderElement({ name: "m:e", children: atom(depth + 1) });
+      const position = new BuilderElement({ name: "m:pos", attributes: { val: { key: "m:val", value: "top" } } });
+      return [new BuilderElement({ name: "m:bar", children: [new BuilderElement({ name: "m:barPr", children: [position] }), base] })];
+    }
+    if (command === "left") {
+      const open = source[offset++];
+      if (open !== "(" && open !== "[") throw new Error("未支持的定界符");
+      const close = open === "(" ? ")" : "]";
+      const children = sequence(depth + 1, "\\right" + close);
+      if (!source.startsWith("\\right" + close, offset)) throw new Error("定界符不完整");
+      offset += "\\right".length + 1;
+      return [open === "(" ? new MathRoundBrackets({ children }) : new MathSquareBrackets({ children })];
+    }
+    if (["mathrm", "mathbb", "mathcal", "text", "operatorname"].includes(command)) {
+      const group = /^\s*\{((?:[^{}\\^_$&#%~]|\\text\{-\})+)\}/.exec(source.slice(offset));
+      if (!group) throw new Error("未支持的公式文本");
+      offset += group[0].length;
+      const text = group[1].replaceAll("\\text{-}", "-");
+      if (command === "mathbb" || command === "mathcal") {
+        if (!/^[A-Z]+$/.test(text)) throw new Error("未支持的数学字体字符");
+        return [styledMathRun(text, command === "mathbb" ? "double-struck" : "script")];
+      }
+      return [styledMathRun(command === "text" ? text : text.replace(/\s/g, ""))];
+    }
     if (command === "frac") return [new MathFraction({ numerator: requiredGroup(depth), denominator: requiredGroup(depth) })];
     if (command === "sqrt") {
       let degree: MathComponent[] | undefined;
@@ -62,7 +105,7 @@ export function texToWordMath(source: string): MathComponent[] {
       const children = withScripts(depth + 1);
       return [command === "sum" ? new MathSum({ children, ...limits }) : new MathIntegral({ children, ...limits })];
     }
-    if (symbols[command]) return [new MathRun(symbols[command])];
+    if (Object.hasOwn(symbols, command)) return [new MathRun(symbols[command])];
     throw new Error("公式包含未支持的命令");
   };
   const sequence = (depth: number, end?: string): MathComponent[] => {
@@ -70,7 +113,7 @@ export function texToWordMath(source: string): MathComponent[] {
     const children: MathComponent[] = [];
     while (offset < source.length) {
       while (/\s/.test(source[offset] ?? "")) offset++;
-      if (offset === source.length || source[offset] === end) break;
+      if (offset === source.length || (end && source.startsWith(end, offset))) break;
       children.push(...withScripts(depth));
     }
     return children;
@@ -169,7 +212,7 @@ export async function renderDocumentDocx(document: ExportDocument): Promise<Uint
     return [new Paragraph({ children: inline(node), heading: heading ? [HeadingLevel.TITLE, HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5][heading - 1] : undefined, keepNext: Boolean(heading), style: quoted ? "Quote" : undefined, indent: quoted ? { left: 360, right: 360 } : undefined, widowControl: true, numbering: list, spacing: { after: 120, line: 352 } })];
   });
   const children = blocks(document.nodes);
-  if (document.diagnostics.length) children.push(new Paragraph({ text: "导出说明", heading: HeadingLevel.HEADING_1 }), ...document.diagnostics.map(issue => new Paragraph(issue.message)));
+  if (document.diagnostics.length) children.push(new Paragraph({ text: "导出说明", heading: HeadingLevel.HEADING_1 }), ...diagnosticMessages(document.diagnostics).map(message => new Paragraph(message)));
   const footnotes = Object.fromEntries([...footnoteNodes].map(([key, node]) => [String(footnoteIds.get(key)), { children: blocks(node.children ?? []).filter((block): block is Paragraph => block instanceof Paragraph) }]));
   const result = new Document({ footnotes, title: document.title, creator: "Liteasy", styles: { paragraphStyles: [{ id: "Quote", name: "引用", basedOn: "Normal", paragraph: { indent: { left: 360, right: 360 } } }], default: { document: { run: { font: { ascii: "Calibri", hAnsi: "Calibri", eastAsia: "Microsoft YaHei" }, size: 22 }, paragraph: { spacing: { after: 120 } } } } }, numbering: { config: numberings }, sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1134, right: 1134, bottom: 1247, left: 1134 } } }, headers: { default: new Header({ children: [new Paragraph({ children: [new TextRun({ text: document.title.slice(0, 60), size: 18 })] })] }) }, footers: { default: new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ children: [PageNumber.CURRENT], size: 18 })] })] }) }, children }] });
   return new Uint8Array(await Packer.toArrayBuffer(result));

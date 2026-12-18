@@ -1,6 +1,6 @@
 import { zip, strToU8 } from "fflate";
 import { documentNodeHtml } from "./documentHtml";
-import { sha256 } from "./documentExport.types";
+import { diagnosticMessages, sha256 } from "./documentExport.types";
 import type { DocumentNode, ExportDocument } from "./documentExport.types";
 const literal = (value: string) => value.replace(/([\\`*[\]<>!|])/g, "\\$1");
 const text = (node: DocumentNode): string => (node.value ?? (node.children ?? []).map(text).join(""));
@@ -36,7 +36,7 @@ export function documentNodeMarkdown(node: DocumentNode): string {
       const lines = documentNodeMarkdown(child).trimEnd().split("\n");
       return marker + lines[0] + lines.slice(1).map(line => `\n${" ".repeat(marker.length)}${line}`).join("") + "\n";
     }).join("") + "\n";
-    case "li": return value;
+    case "li": return value.trim();
     case "a": return node.properties?.href ? `[${value}](${String(node.properties.href).replace(/[()\s]/g, char => encodeURIComponent(char))})` : value;
     case "img": return `![${literal(String(node.properties?.alt ?? "图片"))}](${node.properties?.src})`;
     case "table": {
@@ -53,7 +53,11 @@ export function documentNodeMarkdown(node: DocumentNode): string {
   }
 }
 export function renderDocumentMarkdown(document: ExportDocument) {
-  return document.nodes.map(documentNodeMarkdown).join("").trimEnd() + (document.diagnostics.length ? `\n\n## 导出说明\n\n${[...new Set(document.diagnostics.map(issue => issue.message))].map(message => `- ${literal(message)}`).join("\n")}\n` : "\n");
+  // HTML parsing can move table whitespace into a text node before the table.
+  const body = document.nodes
+    .filter(node => node.type !== "text" || node.value?.trim())
+    .map(documentNodeMarkdown).join("").trimEnd();
+  return body + (document.diagnostics.length ? `\n\n## 导出说明\n\n${diagnosticMessages(document.diagnostics).map(message => `- ${literal(message)}`).join("\n")}\n` : "\n");
 }
 export async function renderMarkdownPackage(document: ExportDocument) {
   const markdown = renderDocumentMarkdown(document);

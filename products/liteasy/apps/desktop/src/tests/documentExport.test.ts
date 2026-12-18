@@ -108,3 +108,31 @@ describe("unified document export", () => {
     expect(safeDocumentStem("CON")).toBe("Liteasy-CON"); expect(safeDocumentStem("文档. ")).toBe("文档");
   });
 });
+
+test("summarizes repeated formula warnings in exported files while retaining each source location", async () => {
+  const formula = String.raw`\widehat{XYZ}`;
+  const document = await compileDocument({ title: "公式", markdown: `$${formula}$\n\n$${formula}$`, options: { acceptDegradations: true } });
+  const files = unzipSync(await renderDocumentDocx(document));
+  const xml = strFromU8(files["word/document.xml"]);
+  const warnings = document.diagnostics.filter(issue => issue.code === "math_not_editable");
+  expect(new Set(warnings.map(issue => issue.nodeId)).size).toBe(2);
+  expect(xml.split(formula)).toHaveLength(3);
+  for (const output of [xml, renderDocumentHtml(document)]) {
+    expect(output.split(warnings[0].message)).toHaveLength(2);
+    expect(output).toContain(`${warnings[0].message}（2 处）`);
+  }
+});
+
+
+test("exports styled variable formulas as editable Word math", async () => {
+  const formula = String.raw`\mathbb{E}\left[\bar W\mid M^{(\mathrm{ref})}\right]+\mathcal{N}+\|z\|_2+\text{事实总数}`;
+  const document = await compileDocument({ title: "变量", markdown: `$${formula}$` });
+  const xml = strFromU8(unzipSync(await renderDocumentDocx(document))["word/document.xml"]);
+  expect(xml).toContain('<m:scr m:val="double-struck"');
+  expect(xml).toContain('<m:scr m:val="script"');
+  expect(xml).toContain("<m:bar>");
+  expect(xml).toContain("ref</m:t>");
+  expect(xml).toContain("事实总数</m:t>");
+  expect(xml).toContain("<m:t>‖</m:t>");
+  expect(xml).not.toContain("公式源码");
+});

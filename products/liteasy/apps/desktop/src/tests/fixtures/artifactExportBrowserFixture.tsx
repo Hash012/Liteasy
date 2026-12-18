@@ -10,14 +10,9 @@ import type { ArtifactTab } from "../../app/features/artifacts/artifact.types";
 const artifact: ArtifactTab = {
   answer: "QVLA 使用动作空间敏感度来识别对视觉控制最关键的区域。\n\n" + mixedResearch.replace("../probe/input.png", orientationImage),
   artifactId: "artifact-export-browser-fixture",
-  outlineNodes: [{
-    id: "root",
-    kind: "root",
-    label: "QVLA 思维导图"
-  }],
   papers: [{ id: "paper-qvla", title: "QVLA" }],
   title: "QVLA 导出测试",
-  type: "mindmap"
+  type: "research_document"
 };
 
 export default function ArtifactExportBrowserFixture() {

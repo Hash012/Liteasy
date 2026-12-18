@@ -4,7 +4,7 @@ import { Checkbox, Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent
 import { isTauri } from "@tauri-apps/api/core";
 import type { ArtifactExportOutcome, ArtifactExportPayload } from "../artifacts/artifactExport.types";
 import { renderDocumentHtml } from "./documentHtml";
-import { type DocumentFormat, type ExportDocument, type ExportOptions } from "./documentExport.types";
+import { diagnosticMessages, type DocumentFormat, type ExportDocument, type ExportOptions } from "./documentExport.types";
 import { cancelExportJob, createExportJob, exportJobBusy, notifyExportJob, prepareExportJob, publishExportJob, restoreExportJob, retainExportJob } from "./documentExportJob";
 import "./documentExport.css";
 const ExportPdfPreview = lazy(() => import("./ExportPdfPreview").then(module => ({ default: module.ExportPdfPreview })));
@@ -60,7 +60,17 @@ export function DocumentExportDialog({ title, open, sourceIdentity, jobScope, in
     </section><section className="document-export-preview" aria-label="本次文档预览" data-export-job={job.id}>
     {busy ? <Spinner label={busy} /> : null}{job.error ? <p role="alert">{job.error}</p> : null}
     {job.outcome && job.outcome.status !== "cancelled" ? <p role="status">{job.outcome.status === "saved" ? "本次文档已保存。" : "本次文档已交给浏览器下载。"}</p> : null}
-    {document ? <><p>已固定 {document.sources.length} 个来源、{document.assets.length} 个附件。</p>{document.diagnostics.length ? <><ul>{document.diagnostics.map((issue, index) => <li key={`${issue.nodeId}-${issue.code}-${index}`}>{issue.message}</li>)}</ul><Checkbox label="我已了解缺失资源与格式降级，继续导出" disabled={Boolean(busy)} checked={accepted} onChange={(_, data) => { job.accepted = Boolean(data.checked); if (!data.checked) { job.payload = undefined; job.status = "review"; } notifyExportJob(job); }} /></> : null}
+    {document ? <><p>已固定 {document.sources.length} 个来源、{document.assets.length} 个附件。</p>{document.diagnostics.length ? <><ul>{diagnosticMessages(document.diagnostics).map((message, index) => <li key={index}>{message}</li>)}</ul>
+      <Checkbox label="我已了解缺失资源与格式降级，继续导出" disabled={Boolean(busy)} checked={accepted} onChange={(_, data) => {
+        job.accepted = Boolean(data.checked);
+        if (job.accepted) {
+          void prepare();
+        } else {
+          job.payload = undefined;
+          job.status = "review";
+          notifyExportJob(job);
+        }
+      }} /></> : null}
       {payload?.format === "pdf" ? <Suspense fallback={<Spinner label="正在读取 PDF…" />}><ExportPdfPreview payload={payload} /></Suspense> : <><p>{structurePreview}</p><iframe className="document-export-structure" ref={frame} title="导出文档结构预览" sandbox="allow-same-origin allow-modals" srcDoc={renderDocumentHtml(document)} /></>}
     </> : !busy ? <p>选择范围后生成预览。来源或选项变化后需要重新生成。</p> : null}
   </section></DialogContent><DialogActions className="document-export-actions">

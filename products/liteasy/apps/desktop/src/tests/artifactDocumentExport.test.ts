@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { compileArtifactDocument } from "../app/features/document-export/artifactExportAdapter";
+import { renderDocumentHtml } from "../app/features/document-export/documentHtml";
+import { renderDocumentMarkdown } from "../app/features/document-export/documentMarkdown";
+import { generateCenterArtifactUIDslDocument } from "../app/features/generative-ui/uiDslGenerator";
 import {
   artifactMarkdownToHtml,
   createArtifactHtml,
@@ -26,7 +30,7 @@ const artifactTypes: ArtifactType[] = [
 
 function createTab(type: ArtifactType): ArtifactTab {
   const base: ArtifactTab = {
-    answer: "核心结论来自论文证据。",
+    answer: type === "comparison_table" ? "| 维度 | 甲 | 乙 |\n|---|---|---|\n| 方法 | 检索 | 记忆 |" : "核心结论来自论文证据。",
     artifactId: `artifact-${type}`,
     outlineNodes: [{
       evidenceIds: ["evidence-private-123"],
@@ -424,4 +428,72 @@ describe("artifact document export", () => {
     expect(payload.fileName).toBe("mindmap 导出样例.pdf");
     expect(atob(payload.content).slice(0, 8)).toBe("%PDF-1.7");
   });
+});
+
+test("exports the saved slides and notes exactly once ahead of any stale generated outline", () => {
+  const tab: ArtifactTab = { ...createTab("ppt"), title: "重命名后的演示",
+    authoredArtifact: { kind: "slides", version: "liteasy.authored-artifact/v1", title: "旧标题",
+      slides: [{ id: "intro", title: "研究结果", markdown: "正确的演示内容", notes: "讲解这幅图", evidenceIds: [] }] } };
+  const markdown = createArtifactMarkdown(tab);
+  for (const value of ["重命名后的演示", "正确的演示内容", "讲解这幅图"]) expect(markdown.split(value)).toHaveLength(2);
+  expect(markdown).not.toMatch(/旧标题|核心结构/);
+});
+
+test("exports the saved comparison instead of the derived outline", () => {
+  const markdown = createArtifactMarkdown(createTab("comparison_table"));
+  expect(markdown).toContain("| 方法 | 检索 | 记忆 |");
+  expect(markdown).not.toContain("核心结构");
+});
+
+test("exports the saved comparison instead of the preview canvas beside it", async () => {
+  const tab = createTab("comparison_table");
+  const papers = [
+    { id: "paper-1", title: "Larimar: Large Language Models with Episodic Memory Control" },
+    { id: "paper-2", title: "Attention Is All You Need" }
+  ];
+  const answer = "| 维度 | Larimar | Attention Is All You Need |\n|---|---|---|\n| 方法 | 外部记忆控制 | Transformer |";
+  const withCanvas: ArtifactTab = {
+    ...tab,
+    answer,
+    papers,
+    uiDsl: generateCenterArtifactUIDslDocument({
+      artifactId: tab.artifactId,
+      artifactType: "comparison_table",
+      importedChunksByPaperId: {},
+      selectedPapers: papers,
+      title: tab.title
+    })
+  };
+  const document = await compileArtifactDocument(withCanvas);
+  const html = renderDocumentHtml(document);
+  const markdown = renderDocumentMarkdown(document);
+  expect(markdown).toContain("| 方法 | 外部记忆控制 | Transformer |");
+  expect(markdown).not.toMatch(/\n{4,}\| 维度/);
+  expect(html).toContain("外部记忆控制");
+  expect(html).toContain("Transformer");
+  expect(html).not.toContain("关注点");
+  expect(html).not.toContain("等待导入后补全证据摘要");
+  expect(html).not.toContain("核心结构");
+  await expect(compileArtifactDocument({ ...withCanvas, answer: "## 工具与产品规则\n" + tab.answer })).rejects.toThrow("未能验证文献对比表");
+});
+
+test.each(["## 工具与产品规则\n", "```text\n", "## 输出格式\n"])("blocks prompt export %s", prefix => {
+  const tab = createTab("comparison_table");
+  expect(() => createArtifactMarkdown({ ...tab, answer: prefix + tab.answer })).toThrow(/未能验证/);
+});
+
+test("variable export preserves delimited probability comparisons and bare equations", async () => {
+  const tab = createTab("paper_variables");
+  const definition = "统计满足 $P[o^{*}]>P[o_c]$ 的案例比例。";
+  const calculation = String.raw`\sum_{k=1}^{K}w_k=1`;
+  tab.variables = { revision: "saved", evidence: [{ id: "a", page: 16, text: "source" }], items: [{
+    id: "x", name: "权重", symbol: "w_k", category: "数学符号", role: "", definition, calculation,
+    scope: "", unit: "", interpretationSource: "原文明示", evidenceIds: ["a"]
+  }] };
+  const document = await compileArtifactDocument(tab);
+  const markdown = renderDocumentMarkdown(document);
+  expect(markdown).toContain(definition);
+  expect(markdown).toContain(`计算方式：$${calculation}$`);
+  expect(markdown).toContain("### $w_k$");
+  expect(document.diagnostics.map(issue => issue.code)).not.toContain("math_source_fallback");
 });

@@ -1,6 +1,6 @@
 import { spatialAtlasHtml } from "./spatialAtlas";
 import katex from "katex";
-import type { DocumentNode, ExportDocument } from "./documentExport.types";
+import { diagnosticMessages, type DocumentNode, type ExportDocument } from "./documentExport.types";
 
 export const printCss = `
 @page{size:A4;margin:20mm 20mm 22mm}
@@ -56,6 +56,6 @@ export function documentNodeHtml(node: DocumentNode, document?: ExportDocument):
 export function renderDocumentHtml(document: ExportDocument) {
   const atlas = document.spatialAtlas ? spatialAtlasHtml(document.spatialAtlas, document) : "";
   const atlasCss = document.spatialAtlas ? `@page{size:${document.options.paperSize ?? "A4"} ${document.options.orientation ?? "portrait"}}@page atlas{size:${document.options.paperSize ?? "A4"} ${document.options.orientation ?? "portrait"};margin:20mm}.atlas-page{page:atlas;break-after:page}.atlas-page p{font-size:9pt}.atlas-viewport{position:relative;overflow:hidden}.atlas-viewport>svg{position:absolute;inset:0}.atlas-card{position:absolute;overflow:hidden;border:1px solid #bbc9c5;background:white;padding:6px;box-sizing:border-box;font-size:14px;line-height:1.6}.atlas-card h1,.atlas-card h2,.atlas-card h3{font-size:16px}.atlas-card>strong{display:block;font-size:12px}` : "";
-  const issues = document.diagnostics.length ? `<aside class="export-diagnostics"><h2>导出说明</h2><ul>${document.diagnostics.map(issue => `<li>${escapeDocumentHtml(issue.message)}</li>`).join("")}</ul></aside>` : "";
+  const issues = document.diagnostics.length ? `<aside class="export-diagnostics"><h2>导出说明</h2><ul>${diagnosticMessages(document.diagnostics).map(message => `<li>${escapeDocumentHtml(message)}</li>`).join("")}</ul></aside>` : "";
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; script-src 'none'"><title>${escapeDocumentHtml(document.title)}</title><style>${printCss}${atlasCss}</style></head><body>${atlas}<main>${document.nodes.map(node => documentNodeHtml(node, document)).join("\n")}${issues}</main></body></html>`;
 }

@@ -107,10 +107,12 @@ describe("export production component lifecycle", () => {
   });
   test("accepted degradation never authorizes a new source/options job", async () => {
     const doc = await compileDocument({ title: "Warning", markdown: "![Missing](missing.png)" });
+    doc.diagnostics.push({ ...doc.diagnostics[0], nodeId: "second" });
     render(<DocumentExportDialog title="Warning" initialFormat="markdown" open compile={async () => doc} publish={async () => ({ status: "cancelled" })} onClose={() => undefined} onOutcome={() => undefined} />);
     fireEvent.click(screen.getByRole("button", { name: "生成预览" }));
     const acceptance = await screen.findByRole("checkbox", { name: "我已了解缺失资源与格式降级，继续导出" });
-    fireEvent.click(acceptance); fireEvent.click(screen.getByRole("button", { name: "生成预览" }));
+    expect(screen.getByText(`${doc.diagnostics[0].message}（2 处）`)).toBeVisible();
+    fireEvent.click(acceptance);
     await waitFor(() => expect(screen.getByRole("button", { name: "保存本次文档" })).not.toBeDisabled());
     await userEvent.click(screen.getByRole("combobox", { name: "证据篇幅" }));
     await userEvent.click(screen.getByRole("option", { name: "来源索引" }));
