@@ -592,7 +592,6 @@
       "batch": "M5",
       "owner": "M5 surface owner / shared UI review",
       "symbols": [
-        "getFallbackPreview",
         "mermaidBlocks",
         "normalizeThinReadingDocument",
         "ArtifactTabs",
@@ -2059,6 +2058,7 @@
       "owner": "M6 surface owner / shared UI review",
       "symbols": [
         "text",
+        "slideOptionLabel",
         "SlideDeckView"
       ],
       "interactions": [],
@@ -2332,7 +2332,9 @@
       "symbols": [
         "layout",
         "nodeLabel",
-        "ObsidianLikeGraphCanvas"
+        "ObsidianLikeGraphCanvas",
+        "GraphCanvas",
+        "updateGeometry"
       ],
       "interactions": [
         "button"
@@ -4331,8 +4333,9 @@
       "batch": "M6",
       "owner": "M6 surface owner / shared UI review",
       "symbols": [
-        "VariableSymbol",
-        "PaperVariablesPanel"
+        "resumeFailureView",
+        "PaperVariablesPanel",
+        "resumeTask"
       ],
       "interactions": [
         "Dialog",
@@ -4342,10 +4345,63 @@
         "DialogSurface",
         "DialogTitle"
       ],
+      "styles": [],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
+      "path": "src/app/features/paper-variables/VariableResultView.tsx",
+      "batch": "M6",
+      "owner": "M6 surface owner / shared UI review",
+      "symbols": [
+        "VariableResultView"
+      ],
+      "interactions": [],
+      "styles": [
+        "./variableResultView.css"
+      ],
+      "migration": "existing-Fluent-adapter",
+      "disclosure": {
+        "contextualActions": false,
+        "semanticSection": false,
+        "infoPopover": false,
+        "filterPopover": false,
+        "optionPicker": false,
+        "commandMenu": false,
+        "ownership": "Primary actions, active values and risk states remain host-owned; secondary controls use explicit disclosure",
+        "runtimeAcceptance": "Requires per-surface browser evidence; static inventory is not acceptance"
+      },
+      "themeOwner": "ApplicationThemeProvider + productPrimitives.css",
+      "retainedContracts": "Existing controller, storage, authorization, ContentView and ExportDocument ownership unchanged",
+      "reviewGate": "scripts/check-ui-boundaries.mjs exact AST/CSS exceptions; browser surface matrix",
+      "releaseReview": "QAU-10; current platform results recorded separately, migration marker is not visual acceptance"
+    },
+    {
+      "path": "src/app/features/paper-variables/VariableSymbol.tsx",
+      "batch": "M6",
+      "owner": "M6 surface owner / shared UI review",
+      "symbols": [
+        "VariableSymbol",
+        "VariableExplanation"
+      ],
+      "interactions": [],
       "styles": [
         "katex/dist/katex.min.css"
       ],
-      "migration": "existing-Fluent-adapter",
+      "migration": "inherited-semantic-surface",
       "disclosure": {
         "contextualActions": false,
         "semanticSection": false,
