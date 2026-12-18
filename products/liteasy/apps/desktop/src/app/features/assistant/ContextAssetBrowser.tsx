@@ -95,6 +95,11 @@ function ContextAssetBrowserContent({ suggestions, contextTokens = [], initialQu
   const [recommendationRevision, setRecommendationRevision] = useState(0);
   const resultList = useRef<HTMLElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (purpose !== "reference") return;
+    const frame = requestAnimationFrame(() => searchInput.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [purpose]);
   const lifetime = useRef(new AbortController());
   const close = () => { lifetime.current.abort(); onClose(); };
   const [busy, setBusy] = useState(false);
@@ -164,7 +169,17 @@ function ContextAssetBrowserContent({ suggestions, contextTokens = [], initialQu
   const addedIds = new Set(contextTokens.map(token => token.id));
   for (const [id, tokenId] of resolvedIdentities.current) if (addedIds.has(tokenId) || acceptedTokens.current.some(token => token.id === tokenId)) addedIds.add(id);
 
-  useEffect(() => { mounted.current = true; return () => { clearTimeout(scrollTimer.current); mounted.current = false; lifetime.current.abort(); }; }, []);
+  useEffect(() => {
+    // StrictMode replays setup after cleanup while retaining the same refs.
+    if (lifetime.current.signal.aborted) lifetime.current = new AbortController();
+    const controller = lifetime.current;
+    mounted.current = true;
+    return () => {
+      clearTimeout(scrollTimer.current);
+      mounted.current = false;
+      controller.abort();
+    };
+  }, []);
   useEffect(() => { setNoteText(""); }, [previewId]);
 
 

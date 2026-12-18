@@ -52,10 +52,11 @@ export function useRecommendationFeed(input: FeedInput) {
   const [runState, setRunState] = useState({ identity, active: false });
   const running = runState.identity === identity && runState.active;
   const operation = useRef<{ identity: string; token: symbol }>();
-  const begin = () => {
+  const begin = (showProgress = true) => {
     if (operation.current?.identity === identity) return undefined;
     const token = Symbol("recommendation-operation");
-    operation.current = { identity, token }; setRunState({ identity, active: true });
+    operation.current = { identity, token };
+    if (showProgress) setRunState({ identity, active: true });
     return token;
   };
   const finish = (token: symbol) => {
@@ -197,9 +198,11 @@ export function useRecommendationFeed(input: FeedInput) {
   };
   const refresh = async (reason: "initial" | "manual_check" | "scheduled" | "explicit_seed") => {
     if (!latest.current.enabled || latest.current.pending) return;
-    const token = begin();
+    // A schedule check may finish without starting a search. Keep the sidebar stable until admitted.
+    const scheduled = reason === "scheduled";
+    const token = begin(!scheduled);
     if (!token) return;
-    if (mounted.current) setState(current => ({ ...current, error: undefined }));
+    if (!scheduled && mounted.current) setState(current => ({ ...current, error: undefined }));
     try {
       if (!input.seedId && !input.preferences.externalTopics.length && !(await coordinator.read()).current) {
         let legacy: RecommendationItem[] = [];
@@ -212,7 +215,13 @@ export function useRecommendationFeed(input: FeedInput) {
           .map(item => ({ ...item, reason: "", reasonState: "legacy" as const, researchReason: undefined, contextEvidence: undefined, keywordScores: undefined, relatedDocumentTitle: "", relatedDocumentTitles: undefined }));
         await coordinator.seedLegacy(publicLegacy);
       }
-      await coordinator.refresh(reason, run); await read();
+      await coordinator.refresh(reason, task => {
+        if (scheduled && mounted.current && identityRef.current === identity) {
+          setRunState({ identity, active: true });
+        }
+        return run(task);
+      });
+      await read();
     }
     catch (error) { if (mounted.current && identityRef.current === identity) setState(current => ({ ...current, identity, error: String(error) })); }
     finally { finish(token); }

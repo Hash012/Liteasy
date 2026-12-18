@@ -34,6 +34,29 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+test("a scheduled check without an eligible search never flashes the library loading indicator", async () => {
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  try {
+    const input = setup();
+    const pending: boolean[] = [];
+    const view = renderHook(() => {
+      const feed = useRecommendationFeed(input);
+      pending.push(feed.recommendationPending);
+      return feed;
+    });
+    await waitFor(() => expect(view.result.current.recommendationPending).toBe(false));
+    const scheduled = intervals.mock.calls.find(([, delay]) => delay === 60_000)?.[0];
+    if (typeof scheduled !== "function") throw new Error("missing recommendation schedule");
+    pending.length = 0;
+    discover.mockClear();
+    act(() => scheduled());
+    expect(pending).not.toContain(true);
+    expect(discover).not.toHaveBeenCalled();
+  } finally {
+    intervals.mockRestore();
+  }
+});
+
 test("an empty feed can discover, read introductions and publish a persistent AI selection in one explicit action", async () => {
   discover.mockResolvedValueOnce([]);
   const input = setup(), hook = renderHook(() => useRecommendationFeed(input));

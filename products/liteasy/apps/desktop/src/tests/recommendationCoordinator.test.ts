@@ -5,6 +5,14 @@ import { RECOMMENDATION_AI_BUDGET as budget } from "../app/features/recommendati
 import { RecommendationFeedCoordinator, isRecommendationHidden } from "../app/features/recommendations/recommendationCoordinator";
 const item = { id: "a", title: "Attention mechanisms", relevanceScore: .9, relevanceBand: "high" as const, source: "crossref", reason: "Metadata", discoveredAt: "2026-10-14", relatedDocumentTitle: "Attention", facetId: "facet-a" };
 function setup() { const scope = crypto.randomUUID(); const storage = createObjectStorage(scope, () => scope); return { storage, scope, key: "feed", provider: "provider", now: () => Date.now() }; }
+test("distinguishes native connection failures from validation and hides unknown native details", async () => {
+  const coordinator = new RecommendationFeedCoordinator(setup());
+  const failure = (reason: unknown) => coordinator.refresh("manual_check", () => Promise.reject(reason));
+  expect((await failure("论文服务连接失败，请检查网络或代理。")).message).toContain("论文服务连接失败");
+  expect((await failure("internal details")).message).toContain("未能完成推荐请求");
+  expect((await failure(Object.assign(new Error(), { name: "ZodError" }))).message).toContain("未通过校验");
+});
+
 test("fresh snapshots skip discovery and models, including independent coordinators", async () => {
   const options = setup(), run = vi.fn(async () => [item]);
   const first = new RecommendationFeedCoordinator(options);

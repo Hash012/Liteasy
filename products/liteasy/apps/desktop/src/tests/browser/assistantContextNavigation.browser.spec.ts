@@ -5,6 +5,10 @@ test("drags a saved thin-reading entry into chat, sends its body, and scrolls a 
   test.setTimeout(90_000);
   const prompts: string[] = [];
   const answer = Array.from({ length: 60 }, (_, index) => `第 ${index + 1} 段：结合上下文解释注意力与归一化，这是用于验证长回答可浏览的段落。`).join("\n\n");
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    return url.hostname === "127.0.0.1" || url.hostname === "localhost" ? route.continue() : route.abort();
+  });
   await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.route("https://api.openai.com/v1/chat/completions", async (route) => {
     const body = route.request().postDataJSON();
@@ -22,6 +26,7 @@ test("drags a saved thin-reading entry into chat, sends its body, and scrolls a 
   });
   await page.setViewportSize({ width: 1700, height: 950 });
   await page.goto("/?pdf-highlight-fixture#importable");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   await expect(page.locator(".assistant-pane")).toBeVisible();
   await page.evaluate(async () => {
     const modulePath = "/src/app/features/artifacts/localArtifactResultClient.ts";
@@ -35,25 +40,28 @@ test("drags a saved thin-reading entry into chat, sends its body, and scrolls a 
   });
   await page.reload();
   await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
-  await page.getByLabel("AI 接入方式").selectOption("direct");
+  await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "AI 与助手", exact: true }).click();
+  await page.getByLabel("AI 接入方式").click();
+  await page.getByRole("option", { name: /^自备 API key/ }).click();
   await page.getByLabel("模型 ID", { exact: true }).fill("browser-context-model");
   await page.getByLabel("API key", { exact: true }).fill("browser-only-key");
   await page.getByRole("button", { name: "保存并测试", exact: true }).click();
   await expect(page.getByLabel("测试响应")).toHaveValue("连接测试响应。");
   await page.getByRole("button", { name: "文献库", exact: true }).click();
-  await page.getByRole("button", { name: "展开 das24a.pdf 的 1 个附件", exact: true }).click();
+  await page.getByRole("button", { name: "展开 das24a.pdf 的1 项关联内容", exact: true }).click();
   const source = page.getByRole("button", { name: "打开论文文件：注意力薄读", exact: true });
   await expect(source).toBeVisible();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   const input = page.getByPlaceholder("输入你的问题或命令");
   await input.fill("往 里面写入 hello");
-  await input.evaluate((element: HTMLTextAreaElement) => { element.setSelectionRange(2, 2); });
+  await input.focus();
+  await input.evaluate((element: HTMLTextAreaElement) => { element.setSelectionRange(2, 2); element.dispatchEvent(new Event("select", { bubbles: true })); });
   await source.dragTo(page.locator(".assistant-input-wrap"));
-  await expect(page.getByRole("button", { name: "移除上下文：注意力薄读", exact: true })).toBeVisible();
   await expect(input).toHaveValue("往 注意力薄读 里面写入 hello");
   await expect.poll(() => input.evaluate((element: HTMLTextAreaElement) => element.selectionStart)).toBe(8);
   const inlineName = page.locator(".assistant-input-highlight .assistant-inline-context");
   await expect(inlineName).toHaveText("注意力薄读");
-  await expect(inlineName).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(inlineName).toHaveCSS("background-color", "rgb(238, 242, 255)");
   const lightColor = await inlineName.evaluate((element) => getComputedStyle(element).color);
   await page.screenshot({ path: testInfo.outputPath("inline-context-light.png"), animations: "disabled" });
   await page.emulateMedia({ colorScheme: "dark" });
@@ -79,6 +87,7 @@ test("drags a saved thin-reading entry into chat, sends its body, and scrolls a 
   await expect(page.getByText(/第 1 段：/).first()).toBeInViewport();
   await page.getByPlaceholder("输入你的问题或命令").fill("@注意力薄读");
   await page.getByPlaceholder("输入你的问题或命令").press("Enter");
+  await page.locator(".assistant-input-highlight").getByRole("link", { name: "注意力薄读", exact: true }).click();
   await expect(page.getByRole("button", { name: "移除上下文：注意力薄读", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "移除上下文：注意力薄读", exact: true }).click();
   await page.evaluate(async () => {
@@ -103,7 +112,9 @@ test("drags a saved thin-reading entry into chat, sends its body, and scrolls a 
   await input.press("ArrowLeft");
   await expect(page.getByRole("button", { name: /review.md.*context-paths\/project-a/ })).toBeVisible();
   await page.getByPlaceholder("输入你的问题或命令").press("Enter");
+  await page.locator(".assistant-input-highlight").getByRole("link", { name: "review.md", exact: true }).click();
   await expect(page.getByRole("button", { name: "移除上下文：review.md", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(input).toHaveValue("请根据 review.md 解释方法笔记");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.getByText("已读取目录甲文件。", { exact: true })).toBeVisible();

@@ -63,7 +63,7 @@ export function AssistantModelPicker({ settingsStore, onSettingsChanged, disable
         </Button>
       </Tooltip>
     </PopoverTrigger>
-    <PopoverSurface aria-label="选择对话模型" className="assistant-model-popover">
+    <PopoverSurface tabIndex={-1} aria-label="选择对话模型" className="assistant-model-popover">
       <strong>选择模型</strong>
       <div className="assistant-model-options" role="group" aria-label="云端模型">
         <Button appearance={direct ? "subtle" : "secondary"} disabled={switching || disabled} aria-pressed={!direct}

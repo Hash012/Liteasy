@@ -32,6 +32,9 @@ test("explicit selection exploration waits for identity and uses the confirmed t
   expect(request).not.toHaveBeenCalled();
   await act(async () => finish(confirmed));
   await waitFor(() => expect(request).toHaveBeenCalledOnce(), { timeout: 3000 });
+  const fields = (request.mock.calls[0][0] as unknown as URL).searchParams.get("select")?.split(",");
+  expect(fields).toEqual(expect.arrayContaining(["title", "DOI", "abstract", "link", "is-referenced-by-count"]));
+  expect(fields).not.toContain("reference");
   expect((request.mock.calls[0][0] as unknown as URL).searchParams.get("query.bibliographic")).toBe(title);
 });
 

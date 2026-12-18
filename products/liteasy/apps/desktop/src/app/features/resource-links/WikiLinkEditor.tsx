@@ -19,7 +19,7 @@ export function WikiLinkEditor({ raw, target, onChange, onFinish, onHistory }: {
   const [candidate, setCandidate] = useState<ReferenceCandidate>(), [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const parsed = useMemo(() => splitReference(raw), [raw]);
-  useEffect(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(raw.length, raw.length); }, []);
+  useEffect(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(raw.length, raw.length); }, [browser]);
   useEffect(() => {
     if (!references || browser) return;
     const abort = new AbortController(); setCandidate(undefined); setError(""); setMatches([]); setLoading(true);
@@ -38,8 +38,11 @@ export function WikiLinkEditor({ raw, target, onChange, onFinish, onHistory }: {
   }, [references?.service, parsed.target, source, browser]);
   if (!references) return null;
   const choose = (asset: ReferenceCandidate, fragment = "") => onFinish(references.service.link(asset, fragment));
-  return <>
-    <Popover open={!browser} onOpenChange={(_, data) => { if (!data.open && !browser) onFinish(raw); }}
+  // Unmount the popover before the modal takes focus so its exit animation cannot reclaim focus.
+  if (browser) return <ContextAssetBrowser purpose="reference" targetDraftId={`reference:${source ?? "editor"}`} suggestions={references.suggestions} initialQuery={parsed.target.startsWith("liteasy://") ? "" : parsed.target}
+    onClose={() => setBrowser(false)} onChooseReference={choose} />;
+  return (
+    <Popover open onOpenChange={(_, data) => { if (!data.open) onFinish(raw); }}
       positioning={{ target, position: "below", align: "start", offset: 4 }} trapFocus={false}>
       <PopoverSurface className="wiki-link-editor" aria-label="编辑文件引用" onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;
@@ -75,7 +78,5 @@ export function WikiLinkEditor({ raw, target, onChange, onFinish, onHistory }: {
         <p className="reference-hint">Enter 完成 · 标题用 #标题 · 行范围用 #L1:3</p>
       </PopoverSurface>
     </Popover>
-    {browser ? <ContextAssetBrowser purpose="reference" targetDraftId={`reference:${source ?? "editor"}`} suggestions={references.suggestions} initialQuery={parsed.target.startsWith("liteasy://") ? "" : parsed.target}
-      onClose={() => { setBrowser(false); }} onChooseReference={choose} /> : null}
-  </>;
+  );
 }

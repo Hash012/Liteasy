@@ -70,6 +70,7 @@ test("wiki authoring shares the AI picker, persists source syntax, previews frag
   await expect(preview.getByText("not selected", { exact: true })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("wiki-hover-preview.png"), animations: "disabled" });
   await preview.getByRole("button", { name: "关闭引用预览" }).click();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   await page.getByRole("button", { name: "添加上下文", exact: true }).click();
   await browser.getByRole("button", { name: "全部资产", exact: true }).click();
   await browser.getByRole("button", { name: "预览 CicN.md", exact: true }).click();

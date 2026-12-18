@@ -62,6 +62,10 @@ async function fetchProviderRecommendations(config: PaperServiceConfig, queries:
     const url = new URL(config.endpoint.replace(/\/+$/, "") + (config.provider === "semantic-scholar" ? "/paper/search" : "/works"));
     if (config.provider === "crossref") {
       url.searchParams.set("query.bibliographic", query); url.searchParams.set("rows", "30");
+      // Exclude bulky reference lists while retaining fields used for ranking and PDF links.
+      if (url.origin === "https://api.crossref.org") {
+        url.searchParams.set("select", "DOI,title,author,published,published-online,published-print,issued,abstract,subject,container-title,link,URL,is-referenced-by-count");
+      }
       if (style === "classic") { url.searchParams.set("sort", "is-referenced-by-count"); url.searchParams.set("order", "desc"); }
       if (style === "frontier") url.searchParams.set("filter", `from-pub-date:${new Date().getUTCFullYear() - 2}-01-01`);
     } else if (config.provider === "openalex") {

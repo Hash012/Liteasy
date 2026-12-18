@@ -30,6 +30,7 @@ test("configures a personal API and generates a chat answer without signing in",
         : JSON.stringify({ choices: [{ message: { content: answer }, finish_reason: "stop" }] })
     });
   });
+  await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
   await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
   await page.getByRole("button", { name: "AI 与助手", exact: true }).click();
@@ -40,6 +41,7 @@ test("configures a personal API and generates a chat answer without signing in",
   await page.getByRole("button", { name: "保存并测试", exact: true }).click();
   await expect(page.getByLabel("测试响应")).toHaveValue("连接测试响应。");
   await expect(page.getByLabel("API key", { exact: true })).toHaveValue("");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   await page.getByPlaceholder("输入你的问题或命令").fill("你好，请简单介绍你如何帮助阅读论文。");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.getByRole("article", { name: "AI 回复" }).getByText("这是未登录直连生成的浏览器测试回答。", { exact: false })).toBeVisible({ timeout: 20_000 });
@@ -54,6 +56,7 @@ test("configures a personal API and generates a chat answer without signing in",
   // Non-secret configuration survives refresh; browser-only keys intentionally do not.
   await page.evaluate(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "false"));
   await page.reload();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   await expect(page.getByRole("article", { name: "AI 回复" }).getByText("这是未登录直连生成的浏览器测试回答。", { exact: false })).toBeVisible();
   await expect(page.getByPlaceholder("输入你的问题或命令")).toHaveValue("请继续解释论文方法");
   expect(workspaceRequests()).toHaveLength(requestCount);
@@ -85,6 +88,7 @@ test("composer expands thinking control and switches between separately verified
   });
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   await expect(page.getByRole("slider", { name: "思考深度" })).toHaveCount(0);
   await page.getByRole("button", { name: "调整思考深度：均衡" }).click();
   const slider = page.getByRole("slider", { name: "思考深度" });
@@ -113,7 +117,14 @@ test("composer expands thinking control and switches between separately verified
   await expect(page.getByRole("group", { name: "云端模型" }).getByRole("button", { name: "云端模型", exact: true })).toBeVisible();
   const models = page.getByRole("group", { name: "自设 API" });
   await expect(models.getByRole("button")).toHaveCount(2);
-  await page.getByLabel("选择对话模型").screenshot({ path: testInfo.outputPath("model-picker.png") });
+  const picker = page.getByRole("dialog", { name: "选择对话模型" });
+  await expect(picker).toBeFocused();
+  await expect(models.getByRole("button", { name: /research-careful/ })).toHaveAttribute("aria-pressed", "true");
+  await picker.screenshot({ path: testInfo.outputPath("model-picker.png") });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "切换模型：research-careful" })).toBeFocused();
+  await page.getByRole("button", { name: "切换模型：research-careful" }).click();
+  await expect(picker).toBeVisible();
   await models.getByRole("button", { name: /research-fast/ }).click();
   await expect(page.getByRole("button", { name: "切换模型：research-fast" })).toBeVisible();
   await page.getByPlaceholder("输入你的问题或命令").fill("请介绍一下你能如何帮助阅读论文。");
@@ -127,6 +138,7 @@ test("composer expands thinking control and switches between separately verified
   expect(chat.some((request) => request.prompt.includes("思考深度：快速"))).toBe(true);
   expect(await page.evaluate(() => localStorage.getItem("liteasy.verified-models.v1"))).not.toContain("browser-only");
   await page.reload();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   await page.getByRole("button", { name: "切换模型：research-fast" }).click();
   await expect(page.getByText(/暂无已验证模型/)).toBeVisible();
   await page.getByRole("group", { name: "云端模型" }).getByRole("button", { name: "云端模型", exact: true }).click();

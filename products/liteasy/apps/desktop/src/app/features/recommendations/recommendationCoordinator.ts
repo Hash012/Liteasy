@@ -29,6 +29,21 @@ export async function updateRecommendationRow<T>(storage: ObjectStorage, key: st
   }
   throw new Error("推荐状态繁忙，请稍后重试。");
 }
+function recommendationFailure(error: unknown) {
+  if (error instanceof Error) {
+    if (error.name === "ZodError") return "返回内容未通过校验，请重试。";
+    return error.message.slice(0, 180);
+  }
+  // Native paper-service commands reject with strings. Only surface known public messages.
+  if (typeof error === "string" && [
+    "论文服务连接失败，请检查网络或代理。",
+    "论文服务连接中断，可重试。",
+    "响应超过大小限制。",
+    "读取凭据失败。"
+  ].includes(error)) return error;
+  return "未能完成推荐请求，请稍后重试。";
+}
+
 export class RecommendationFeedCoordinator {
   private controller?: AbortController;
   private readonly key: string;
@@ -179,7 +194,7 @@ export class RecommendationFeedCoordinator {
       return await this.edit(value => value.epoch !== state.epoch || value.lease?.id !== id || sourceRevision !== this.options.sourceRevision?.() ? value : { ...value, lease: undefined, usage: counts,
         ...(!value.current || manual ? { current: snapshot, pending: undefined, ...(reason === "ai_curate" ? { previous: value.current } : {}) } : { pending: snapshot }) });
     } catch (error) {
-      return await this.edit(value => value.epoch !== state.epoch || value.lease?.id !== id ? value : { ...value, lease: undefined, usage: counts, message: controller.signal.aborted ? timedOut ? "推荐服务响应较慢，本次已超时。已有结果保留，可重试或检查服务连接。" : "更新已取消，保留上次推荐。" : `更新暂不可用，保留上次推荐。${error instanceof Error && error.name !== "ZodError" ? error.message.slice(0, 180) : "返回内容未通过校验，请重试。"}` });
+      return await this.edit(value => value.epoch !== state.epoch || value.lease?.id !== id ? value : { ...value, lease: undefined, usage: counts, message: controller.signal.aborted ? timedOut ? "推荐服务响应较慢，本次已超时。已有结果保留，可重试或检查服务连接。" : "更新已取消，保留上次推荐。" : `更新暂不可用，保留上次推荐。${recommendationFailure(error)}` });
     } finally { clearTimeout(timeout); clearInterval(heartbeat); if (this.controller === controller) this.controller = undefined; }
   }
 }
