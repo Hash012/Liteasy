@@ -59,6 +59,7 @@ type UseWorkspaceActionsInput = {
   processingRecipe?: () => string;
   processingStorage?: import("../objects/objectStorage").ObjectStorage;
   processingScope?: string;
+  getReaderPaper?: (id: string) => Paper | undefined;
   processingActive?: () => boolean;
   extractPaperChunks?: (paper: Paper) => Promise<RetrievalChunk[]>;
   extractPaperIndex?: (paper: Paper) => Promise<{
@@ -103,6 +104,7 @@ export function buildImportJobsByDocumentId(workspaceStore: WorkspaceStore, impo
 }
 
 export function useWorkspaceActions({
+  getReaderPaper,
   processingPolicy = () => "on-open", processingReady, processingRecipe = () => "local-pdfjs/v2", processingStorage, processingScope = "local", processingActive = () => true,
   extractPaperChunks,
   extractPaperIndex,
@@ -463,7 +465,8 @@ export function useWorkspaceActions({
     const matches = (paper: Paper, job?: ImportJob) => job?.sourcePath === (paper.sourcePath ?? "") && job.taskKey === taskKey(paper);
     const valid = (paper: Paper) => {
       const current = workspaceStore.getState();
-      const live = current.papers.find(item => item.id === paper.id);
+      const live = current.papers.find(item => item.id === paper.id && item.sourcePath === paper.sourcePath)
+        ?? getReaderPaper?.(paper.id);
       return processingActive() && processingRecipe() === recipe && current.workspaceSource.rootPath === source.rootPath && current.workspaceSource.type === source.type &&
         Boolean(live && live.sourcePath === paper.sourcePath && live.contentHash === paper.contentHash);
     };
@@ -506,7 +509,7 @@ export function useWorkspaceActions({
         void importDocument?.(sourcePath).catch(() => {});
         const result = await resolvePaperResources(paper, signal); checkCurrent();
         if (!result.chunks.length) throw new Error("未提取到正文；扫描文档可先使用区域批注，再手动准备 OCR。");
-        if (result.pages?.length) { checkCurrent(); await persistExtractedPaperArtifacts(paper, result.pages); checkCurrent(); }
+        if (result.pages?.length && workspaceStore.getState().papers.some(item => item.id === paper.id && item.sourcePath === sourcePath)) { checkCurrent(); await persistExtractedPaperArtifacts(paper, result.pages); checkCurrent(); }
         return { chunks: result.chunks, figures: result.figures };
       })          .then(async ({ chunks, figures }) => {
             if (!valid(paper)) throw new DOMException("解析结果已过期", "AbortError");

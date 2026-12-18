@@ -218,5 +218,15 @@
 .artifact-library-row-copy { flex: 1; text-align: left; }
 .artifact-library-meta { font-weight: 400; }
 
+@container artifact-library (max-width: 310px) {
+  .artifact-library-filters { padding-inline: 4px; }
+  .artifact-library-results { padding-inline: 0; }
+  .artifact-library-group .fui-AccordionPanel { margin-inline: 0; }
+  .artifact-library-row { padding-inline: 2px; }
+  .artifact-library-row-main .fui-Button__icon { display: none; }
+  .artifact-library-meta { white-space: normal; overflow-wrap: anywhere; }
+  .artifact-library-search-row .artifact-library-search input { min-width: 0; }
+}
+
 /* Filters belong to the library pane, which may be narrow in a wide window. */
 @container artifact-library (max-width: 400px) { .artifact-library-filter-row { grid-template-columns: minmax(0, 1fr); } }

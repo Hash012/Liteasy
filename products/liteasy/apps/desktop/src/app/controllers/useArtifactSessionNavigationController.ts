@@ -10,12 +10,16 @@ export function useArtifactSessionNavigationController(input: {
 }) {
   const [requested, setRequested] = useState<{ scopeId: string; request: ArtifactSessionOpenRequest }>();
   const canOpenTaskDetails = (taskId: string) => input.tasks.some((task) => task.id === taskId);
+  function requestTask(taskId: string) {
+    setRequested({ scopeId: input.scopeId, request: { requestId: crypto.randomUUID(), taskId } });
+  }
   return {
+    requestTask,
     request: requested?.scopeId === input.scopeId ? requested.request : undefined,
     canOpenTaskDetails,
     openTaskDetails(taskId: string) {
       if (!canOpenTaskDetails(taskId)) return;
-      setRequested({ scopeId: input.scopeId, request: { requestId: crypto.randomUUID(), taskId } });
+      requestTask(taskId);
       input.openAssistant();
     },
   };

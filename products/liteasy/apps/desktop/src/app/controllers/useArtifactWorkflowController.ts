@@ -1,3 +1,5 @@
+import { parseMultimodalVisualizationCapability } from "../features/account/accountCapabilitiesClient";
+import { redactDiagnostic } from "../features/context/objectContext";
 import { beginAiOperation, AiDiagnosticError, type AiOperation, type AiDiagnosticAttempt } from "../features/ai-diagnostics/aiDiagnostics";
 import { scheduleGeneration } from "../features/artifacts/generationScheduler";
 import { artifactMetadataIssueCount } from "../features/artifacts/artifactMetadataProjection";
@@ -245,10 +247,8 @@ export function useArtifactWorkflowController({
     }
     persistenceQueueRef.current = persistenceQueueRef.current
       .then(() => repository.replace(catalog))
-      .catch((error) => {
-        onAnalysisHint(
-          `本地产物记录保存失败：${error instanceof Error ? error.message : String(error)}`
-        );
+      .catch(() => {
+        onAnalysisHint("本地产物目录未能保存，请检查磁盘空间和写入权限。");
       });
   }
 
@@ -282,14 +282,14 @@ export function useArtifactWorkflowController({
       if (task.type === "research_document" || task.type === "skill_doc") continue;
       const previous = diagnostics.current.get(task.id);
       if (task.status === "completed" && previous?.status !== "completed" && task.operationId &&
-          (task.type === "tree" || task.type === "ppt")) {
+          ["tree", "ppt", "mindmap", "layered_graph"].includes(task.type)) {
         const key = "authoring:" + JSON.stringify([task.operationId, task.id]);
         void loadDurableEntries("artifact-tasks").then(entries =>
           entries[key] ? putDurableEntry("artifact-tasks", key, undefined) : undefined
         ).catch(() => onAnalysisHint("产物已保存，暂时无法清理分段草稿。"));
       }
       const rawStage = task.failure?.failedStage ?? task.stage;
-      const stage = rawStage.includes("sav") ? "save" : rawStage.includes("valid") || rawStage.includes("verif") ? "validate"
+      const stage = rawStage.includes("sav") ? "save" : rawStage === "auditing_answer" || rawStage.includes("valid") || rawStage.includes("verif") ? "validate"
         : /import|parsing|preparing/.test(rawStage) ? "sources" : rawStage === "completed" ? "complete" : "generate";
       if (previous?.status === task.status && previous.stage === stage) continue;
       if (!previous && task.status !== "queued" && task.status !== "running") continue;
@@ -300,7 +300,7 @@ export function useArtifactWorkflowController({
         diagnostics.current.set(task.id, { operation, attempt, stage, status: task.status });
         const outcome = { queued: "created", running: "started", completed: "succeeded", cancelled: "cancelled", failed: "failed" } as const;
         operation.lifecycle(attempt, outcome[task.status], task.failure && task.status === "failed"
-          ? new AiDiagnosticError("", task.failure.code ?? "unknown", undefined, task.failure.traceId) : undefined, stage);
+          ? new AiDiagnosticError("", task.failure.diagnosticCode ?? task.failure.code ?? "unknown", undefined, task.failure.traceId) : undefined, stage);
       } catch {
         // Telemetry must never prevent a checkpoint or UI update.
       }
@@ -324,9 +324,9 @@ export function useArtifactWorkflowController({
         const checkpoint = { scopeKey, tasks: checkpointTasks };
         lastTaskCheckpointRef.current = checkpoint;
         checkpointWrite.current = putDurableEntry("artifact-tasks", scopeKey, checkpointTasks);
-        void checkpointWrite.current.catch((error) => {
+        void checkpointWrite.current.catch(() => {
           if (lastTaskCheckpointRef.current === checkpoint) lastTaskCheckpointRef.current = undefined;
-          onAnalysisHint(`恢复快照保存失败：${String(error)}`);
+          onAnalysisHint("进度未能保存，退出后可能无法续传。请检查磁盘空间和写入权限。");
         });
       }
     }
@@ -379,19 +379,23 @@ export function useArtifactWorkflowController({
     setVisualizationPreference: setMultimodalVisualizationPreference
   });
 
+  const visualizationCapability = parseMultimodalVisualizationCapability(getMultimodalVisualizationCapability?.());
+  const visualizationReady = visualizationCapability?.allowed && visualizationCapability.enabled && visualizationCapability.serviceAvailable;
   useEffect(() => {
     if (artifactCatalogLoadState.status !== "ready" || !artifactResultScopeKey ||
       !pendingThinReadingVisualizations || !resumeThinReadingVisualization ||
       visualizationRecoveryScopesRef.current.has(artifactResultScopeKey)) {
       return;
     }
+    // Account capabilities can arrive after the local catalog. Recovery must not cancel a live job during startup.
+    if (!visualizationReady) return;
     const pending = pendingThinReadingVisualizations();
     if (pending.length === 0) return;
     visualizationRecoveryScopesRef.current.add(artifactResultScopeKey);
     pending.forEach((request) => {
       void thinReadingVisualization.resumePendingVisualization(request);
     });
-  }, [artifactCatalogLoadState.status, artifactResultScopeKey, artifactLibraryKey, pendingThinReadingVisualizations, resumeThinReadingVisualization]);
+  }, [artifactCatalogLoadState.status, artifactResultScopeKey, artifactLibraryKey, visualizationReady, pendingThinReadingVisualizations, resumeThinReadingVisualization]);
 
   const artifactActions = useArtifactActions({
     artifactStore,
@@ -439,7 +443,8 @@ export function useArtifactWorkflowController({
     const scopeChanged = catalogScopeRef.current !== scopeId;
     catalogScopeRef.current = scopeId;
     const entriesBeforeRefresh = new Map(artifactStore.getCatalog().map((entry) => [entry.artifactId, entry]));
-    setArtifactCatalogLoadState((previous) => scopeChanged ? { status: "loading" } : { ...previous, status: "loading" });
+    const catalogLocation = !artifactResultScopeKey && loadLocalArtifactResults ? { deviceLocal: true } : {};
+    setArtifactCatalogLoadState(previous => ({ ...(scopeChanged ? {} : previous), ...catalogLocation, status: "loading" }));
     persistenceReadyRef.current = false;
     if (scopeChanged) {
       diagnostics.current.clear();
@@ -492,10 +497,11 @@ export function useArtifactWorkflowController({
         }),
         { replace: true }
       );
-      setArtifactCatalogLoadState({ status: "ready", ...(readStatus?.issueCount ? readStatus : {}) });
+      setArtifactCatalogLoadState({ status: "ready", ...catalogLocation, ...(readStatus?.issueCount ? readStatus : {}) });
     } catch (error) {
       if (!current()) return;
-      const message = error instanceof Error ? error.message : String(error);
+      const message = catalogLocation.deviceLocal ? "无法读取本机产物，请检查资料库访问权限后重试。"
+        : redactDiagnostic(error instanceof Error ? error.message : String(error)).slice(0, 240);
       setArtifactCatalogLoadState((previous) => ({ ...previous, message, status: "error" }));
       onAnalysisHint(artifactResultScopeKey && !artifactLibraryKey ? `同步 Agent 产物服务失败：${message}` : `加载本地产物记录失败：${message}`);
     }
@@ -533,6 +539,9 @@ export function useArtifactWorkflowController({
           ...task,
           thinReadingBranchRecovery: undefined
         });
+        // Variable segments use the model proxy, which cannot replay accepted
+        // requests. Wait for explicit consent before spending quota again.
+        if (task.type === "paper_variables" && task.status === "running") return;
         if ("recovery" in task && task.recovery && !task.pendingResult && !task.thinReadingBranchRecovery &&
           ((task.status === "queued" && !task.agentRunId) || (task.status === "running" && (task as ArtifactTask).recovery?.options?.idempotencyKey))) {
           void artifactActions.resumeArtifactTask(task.id).catch(() => onAnalysisHint("任务恢复失败，请检查原始资料。"));
@@ -550,7 +559,7 @@ export function useArtifactWorkflowController({
       artifactActions.syncArtifacts();
     }
 
-    void restoreArtifacts().catch((error) => { if (active) onAnalysisHint(`读取任务恢复快照失败：${String(error)}`); });
+    void restoreArtifacts().catch(() => { if (active) onAnalysisHint("无法读取已保存的任务进度，请先核对产物库再决定是否重新生成。"); });
     return () => {
       active = false;
       catalogRequestRef.current += 1;
@@ -610,7 +619,7 @@ export function useArtifactWorkflowController({
       syncThinReadingAnnotations: artifactActions.syncThinReadingAnnotations
     },
     model: {
-      artifactCatalog,
+      artifactCatalog: catalogScopeRef.current === (artifactLibraryKey ?? resourceScope.id) ? artifactCatalog : [],
       artifactCatalogLoadState,
       artifactTabs,
       artifactTasks,

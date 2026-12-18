@@ -66,7 +66,8 @@ import type {
 import {
   applyAgentActivityEvent,
   completeAgentActivity,
-  createAgentActivity
+  createAgentActivity,
+  toUserVisibleAgentActivityText
 } from "../../features/assistant/agentActivity";
 import { formatAgentRuntimeError } from "../../features/agent-runtime/runtimeObservability";
 import type { FrontendAgentClient } from "../../features/agent-api/frontendAgentClient";
@@ -2717,6 +2718,9 @@ export function AssistantSessionController({
   const taskFailure = selectedTaskStatus === "failed" ? [...taskMessages].reverse().find(message => message.role === "assistant" && message.content.trim())?.content : undefined;
   const selectedFailureTask = artifactTasks.find(task => task.id === selectedTaskRun?.taskId || (!selectedTaskRun && task.id === activeSession?.artifactTaskId));
   const taskDiagnostic = selectedTaskRun?.diagnostic ?? (selectedFailureTask && (!selectedTaskRun || selectedFailureTask.agentRunId === selectedTaskRun.id) ? artifactDiagnostic(selectedFailureTask) : undefined);
+  const failedReading = taskDiagnostic && selectedTaskStatus === "failed" && selectedFailureTask?.type === "thin_reading"
+    && selectedFailureTask.status === "failed" && (!selectedTaskRun || selectedTaskRun.id === activeSession?.taskRuns?.at(-1)?.id)
+    ? selectedFailureTask : undefined;
   const selectedTaskResultRefs = selectedTaskRun?.status === "completed" ? selectedTaskRun.resultRefs : activeSession?.taskBinding?.resultRefs;
   const taskHasSavedResult = !!activeSession && (!!activeSession.taskBinding?.resultRefs.length || activeSession.taskRuns?.some((run) => run.status === "completed" && run.artifactId) || activeSession.status === "completed");
   const activeSessionRunning = activeSession?.kind === "artifact_generation"
@@ -2857,7 +2861,7 @@ export function AssistantSessionController({
         <Button appearance="subtle" onClick={() => navigateView({ kind: "task-list" })}>返回任务列表</Button>
         <h3>{activeSession.title}</h3>
         <p>{({ idle: "可继续", running: "运行中", completed: "已完成", failed: "本次失败", cancelled: "已终止", interrupted: "运行已中断", unknown: "状态待核对" } as const)[selectedTaskStatus]}{taskHasSavedResult ? " · 已保存结果可用" : " · 尚无已保存结果"}</p>
-        {taskHasSavedResult ? <p>结果版本：{selectedTaskResultRefs?.length ? "已固定保存的结果" : "旧版结果，版本待核对"}</p> : null}
+        {taskHasSavedResult ? <p>结果版本：{selectedTaskResultRefs?.length ? "已固定保存的结果" : "版本待核对"}</p> : null}
         {developerDiagnostics && selectedTaskResultRefs?.length ? <p>技术版本：<code>{selectedTaskResultRefs.map(ref => ref.revision).join(" · ")}</code></p> : null}
         {activeSession.artifactType === "research_document" && activeSession.artifactTaskId ? <div>
           {artifactTasks.find(task => task.id === activeSession.artifactTaskId)?.pendingResult && selectedTaskStatus === "failed" ? <Button onClick={() => void onResumeArtifactTask?.(activeSession.artifactTaskId!).catch(error => setContextDropMessage(String(error)))}>重试保存已有结果</Button> : null}
@@ -2865,6 +2869,12 @@ export function AssistantSessionController({
         </div> : null}
         {activeSession.taskRuns?.length ? <div><span>运行记录</span><OptionPicker aria-label="选择运行记录" density="compact" value={selectedTaskRun?.id ?? ""} onValueChange={(runId) => navigateView({ kind: "task-detail", taskId: activeSession.id, runId })} options={activeSession.taskRuns.map((run, index) => ({ value: run.id, label: `第 ${index + 1} 次 · ${({ idle: "可继续", running: "运行中", completed: "已完成", failed: "失败", cancelled: "已终止", interrupted: "已中断", unknown: "待核对" } as const)[run.status]}` }))} /></div> : null}
         {selectedTaskStatus === "failed" ? taskDiagnostic ? <ArtifactFailurePanel diagnostic={taskDiagnostic} onAnalyze={() => analyzeTaskFailure(taskDiagnostic)} /> : <p role="alert">{taskFailure?.split("\n")[0].replace(/^薄读未完成：/, "") || "这次运行未完成。旧记录未保留具体原因，请重新运行以获取诊断日志。"}</p> : null}
+        {failedReading?.partialAnswer ? <DisclosureSection title="正文草稿"><p>{toUserVisibleAgentActivityText(failedReading.partialAnswer)}</p></DisclosureSection> : null}
+        {failedReading && onResumeArtifactTask && (failedReading.pendingResult || failedReading.recovery || failedReading.thinReadingBranchRecovery) ? (
+          <Button onClick={() => void onResumeArtifactTask(failedReading.id).catch(error => setContextDropMessage(String(error)))}>
+            {failedReading.pendingResult ? "重试保存已有结果" : "继续薄读"}
+          </Button>
+        ) : null}
       </section> : null}
       {view.kind === "conversation" || view.kind === "task-detail" && !taskDiagnostic ? <AssistantTranscript task={view.kind === "task-detail"} details={view.kind === "task-detail" && activeSession ? <div className="assistant-run-origin"><p>来源：{activeSession.origin?.kind === "conversation_action" ? "从对话发起" : activeSession.origin?.kind === "workflow_entry" ? "AI 工作台" : "旧版来源未记录"}</p>{developerDiagnostics && selectedTaskRun ? <p>技术关联：<code>{selectedTaskRun.id}</code></p> : null}<h4>运行日志</h4></div> : undefined}>
       <AssistantMessageList

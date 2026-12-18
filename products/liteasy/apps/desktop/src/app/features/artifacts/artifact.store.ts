@@ -136,6 +136,11 @@ export function createArtifactStore(taskNamespace = "") {
       task.status = "failed";
     },
     restoreInterruptedTask(task: Pick<ArtifactTask, "operationId" | "generationKey" | "researchInvocation" | "origin" | "pendingResult" | "agentRunId" | "artifactId" | "id" | "message" | "progress" | "thinReadingBranchRecovery" | "type" | "recovery" | "publicReasoning" | "partialAnswer" | "partialOutlineNodes"> & Partial<Pick<ArtifactTask, "status" | "failure">>) {
+      const variableWarning = task.type === "paper_variables" && task.status === "running" && !task.pendingResult
+        ? task.recovery
+          ? "变量解析已中断，原请求结果未知。继续将重新请求未保存的分段，可能消耗额度。"
+          : "变量解析已中断，缺少恢复快照。请核对原请求状态后重新选择论文，重新解析可能消耗额度。"
+        : undefined;
       const recovered: ArtifactTask = {
         operationId: task.operationId,
         generationKey: task.generationKey,
@@ -147,12 +152,12 @@ export function createArtifactStore(taskNamespace = "") {
         ...(task.thinReadingBranchRecovery ? { thinReadingBranchRecovery: task.thinReadingBranchRecovery } : {}),
         failure: task.status === "failed" && task.failure ? task.failure : {
           failedStage: "failed",
-          message: task.pendingResult ? "已生成结果尚未保存，可以重试保存，无需重新生成。" : task.type === "research_document" ? "生成已中断；原模型请求不会自动重放，请检查资料后重新发起。" : "应用在生成期间重启，请检查原任务状态后继续。",
+          message: task.pendingResult ? "已生成结果尚未保存，可以重试保存，无需重新生成。" : task.type === "research_document" ? "生成已中断；原模型请求不会自动重放，请检查资料后重新发起。" : variableWarning ?? "应用在生成期间重启，请检查原任务状态后继续。",
           occurredAt: new Date().toISOString(),
           recovery: [task.pendingResult ? "重试保存已有结果" : task.type === "research_document" ? "检查资料后重新发起" : task.type === "thin_reading" ? "继续薄读" : "检查原任务后继续"]
         },
         id: task.id,
-        message: task.status === "failed" && task.failure ? task.message : task.pendingResult ? "已有结果等待保存。" : "生成已中断，草稿与上下文已保留。",
+        message: task.status === "failed" && task.failure ? task.message : task.pendingResult ? "已有结果等待保存。" : variableWarning ?? "生成已中断，草稿与上下文已保留。",
         progress: Math.max(0, Math.min(100, task.progress)),
         recoveredAfterRestart: task.status !== "failed" && task.status !== "cancelled",
         stage: "failed",

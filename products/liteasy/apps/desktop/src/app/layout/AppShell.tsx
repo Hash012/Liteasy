@@ -450,7 +450,12 @@ export function AppShell({
     onSettingsChanged: (nextSettings) => setSettingsState(cloneSettingsState(nextSettings)),
     settingsStore: settingsStoreRef.current
   });
+  const readerSources = useRef<Pick<ReturnType<typeof useExternalPaperController>, "cachedReaderPapers" | "originalReaderPapers" | "loadPdfSource"> | null>(null);
   const loadPaperPdfBytes = useCallback(async (sourcePath: string) => {
+    const reader = readerSources.current;
+    if (reader && [...reader.originalReaderPapers, ...reader.cachedReaderPapers].some(paper => paper.sourcePath === sourcePath)) {
+      return reader.loadPdfSource(sourcePath);
+    }
     const hasTauriInvoke = typeof window !== "undefined" &&
       typeof (window as Window & { __TAURI_INTERNALS__?: { invoke?: unknown } }).__TAURI_INTERNALS__?.invoke === "function";
     const endpoint = resolveCloudEndpoint(
@@ -494,6 +499,8 @@ export function AppShell({
   const pdfProcessing = usePdfProcessingController(settingsStoreRef.current, workspaceStoreRef.current, setWorkspaceState);
   const workspaceActions = useWorkspaceActions({
     ...pdfProcessing,
+    getReaderPaper: (id) => readerSources.current?.originalReaderPapers.find(paper => paper.id === id)
+      ?? readerSources.current?.cachedReaderPapers.find(paper => paper.id === id),
     importStore: importStoreRef.current,
     loadPdfSource: loadPaperPdfBytes,
     moveLocalLibraryResource,
@@ -596,8 +603,12 @@ export function AppShell({
         provider
       };
     },
-    getPaperById: (paperId) =>
-      workspaceStoreRef.current.getState().papers.find((paper) => paper.id === paperId),
+    getPaperById: (paperId) => resolveReaderPaper({
+      paperId,
+      originalPapers: readerSources.current?.originalReaderPapers,
+      cachedPapers: readerSources.current?.cachedReaderPapers ?? [],
+      libraryPapers: workspaceStoreRef.current.getState().papers
+    }) ?? undefined,
     getSelectedDocumentSet: () => workspaceStoreRef.current.getSelectedDocumentSet(),
     getSelectedPapers: workspaceActions.getSelectedPapers,
     isAgentModelAccessAvailable: () => Boolean(settingsStoreRef.current.getState()["models.connection_mode"] === "direct" || modelTransport || cloudAccessTokenRef.current),
@@ -893,6 +904,7 @@ export function AppShell({
     setOpenReaderPaperIds,
     transport: effectiveModelTransport
   });
+  readerSources.current = externalPapers;
   const { cachedReaderPapers, originalReaderPapers } = externalPapers;
   if (assistantHistoryScopeRef.current !== assistantScopeId) {
     assistantHistoryScopeRef.current = assistantScopeId;
@@ -988,7 +1000,7 @@ export function AppShell({
     }
   }, [activeReaderPaperId, cachedReaderPapers, openReaderPaperIds, originalReaderPapers, workspaceState.papers]);
   const importedChunksByPaperId = Object.fromEntries(
-    workspaceState.papers.map((paper) => [
+    [...workspaceState.papers, ...cachedReaderPapers, ...originalReaderPapers].map((paper) => [
       paper.id,
       importStoreRef.current.getParsedChunksByDocumentId(paper.id)
     ])
@@ -1455,7 +1467,7 @@ export function AppShell({
     profileEnabled: profileSamplingEnabled,
     responsePreferences: profileActions.responsePreferences,
     onConversationCompleted: (turn) => { void profileActions.memory.observeTurn(turn); },
-    getAllPapers: () => workspaceStoreRef.current.getState().papers,
+    getAllPapers: () => [...cachedReaderPapers, ...workspaceStoreRef.current.getState().papers, ...originalReaderPapers],
     getArtifactTasks: () => artifactStore.getTasks(),
     getImportedChunksByPaperId: workspaceActions.getImportedChunksByPaperId,
     getImportedChunksForPaperId: (paperId) =>
@@ -2584,6 +2596,7 @@ export function AppShell({
         variableAnalysis={{
           paper, chunks: importedChunksByPaperId[paper.id] ?? [], window: settingsState["assistant.context_window"],
           tasks: artifactTasks, catalog: artifactCatalog,
+          prepare: () => workspaceActions.ensurePapersImported([paper]),
           start: (previous) => artifactWorkflow.actions.startAnalysisWithReceipt("paper_variables", [paper], { regeneratedFromArtifactId: previous }),
           resume: id => artifactWorkflow.actions.resumeArtifactTask(id),
           graph: (context) => artifactWorkflow.actions.startAnalysisWithReceipt("layered_graph", [paper], { supplementalContext: context })
@@ -2978,6 +2991,7 @@ export function AppShell({
     papers: workspaceState.papers,
     openedPapers: openReaderPapers,
     activePaperId: openReaderPapers.find((paper) => `pdf-${paper.id}` === workspaceShell.activeSurfaceId)?.id ?? activeReaderPaper?.id,
+    onTaskStarted: artifactSessionNavigation.requestTask,
     startAnalysis: artifactWorkflow.actions.startAnalysisWithReceipt
   });
 

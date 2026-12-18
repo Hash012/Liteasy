@@ -1,3 +1,5 @@
+import { comparisonRequest, renderComparison } from "../artifacts/comparisonMatrix";
+import { comparisonResult, invalidComparison } from "../artifacts/comparisonResult";
 import { evidenceReportFromAnchors } from "../evidence/evidenceAdapters";
 import { paperAnchorsFromCitations } from "../paper-anchors/paperAnchorEntity";
 import { agentContextLimit, modelInputTokens, withModelContextBudget, type ModelContextUsage } from "../context/modelContextBudget";
@@ -4484,7 +4486,7 @@ async function generateAssistantAnswerInternal({
     return baseGateway.generateAnswer({ ...request, capability: request.capability ?? (artifactPromptTask(artifactType) as import("../models/modelGateway").GenerateAnswerInput["capability"]), prompt: withGenerationPrompt(request.prompt, getGenerationPrompt(artifactPromptTask(artifactType), settings)), onReasoningDelta: (delta, accumulated) => {
       request.onReasoningDelta?.(delta, accumulated);
       publicReasoning[index] = accumulated;
-      onReasoningDelta?.(delta, publicReasoning.filter(Boolean).join("\n\n"));
+      if (artifactType !== "comparison_table") onReasoningDelta?.(delta, publicReasoning.filter(Boolean).join("\n\n"));
     } });
   } };
 
@@ -4701,7 +4703,7 @@ async function generateAssistantAnswerInternal({
   if (authorFromEvidence && (artifactType === "tree" || artifactType === "ppt" || artifactType === "mindmap" || artifactType === "layered_graph")) {
     if (!preparedAnalysis?.evidence.length) throw new Error("未找到可引用的原文，请检查论文解析结果。");
     onProgress?.({ phase: "structuring_artifact", progress: 55,
-      summary: artifactType === "tree" ? "正在生成提纲" : "正在生成幻灯片" });
+      summary: { tree: "正在生成提纲", mindmap: "正在生成思维导图", layered_graph: "正在生成分层关系图", ppt: "正在生成幻灯片" }[artifactType] });
     const evidence = preparedAnalysis.evidence;
     const authored = await authorFromEvidence(
       evidence.map(item => `[${item.id}] ${item.paperTitle} · 第 ${item.page} 页\n${item.quote}`).join("\n\n"),
@@ -4717,7 +4719,7 @@ async function generateAssistantAnswerInternal({
       uiDsl: generateEvidenceUIDslDocument({ answer, citations, confidence, mode, question }) };
   }
   let parallelAnalysis = "";
-  if (artifactType && preparedAnalysis) {
+  if (artifactType && artifactType !== "comparison_table" && preparedAnalysis) {
     onProgress?.({
       phase: "analyzing_sections",
       progress: 44,
@@ -4732,7 +4734,9 @@ async function generateAssistantAnswerInternal({
       signal
     });
   }
-  const prompt = [
+  const comparison = artifactType === "comparison_table" && preparedAnalysis
+    ? comparisonRequest(question, selectedPapers, preparedAnalysis.evidence) : null;
+  const prompt = comparison?.prompt ?? [
     /*
      * Agent core 上下文放在问题和证据前面，作用类似稳定的 system prefix：
      * - agent.md 约束回答边界。
@@ -4741,7 +4745,7 @@ async function generateAssistantAnswerInternal({
      *
      * 这里仍然把文献片段作为明确“参考片段”传入，避免 memory 抢过证据优先级。
      */
-    agentCoreContext ? `Agent核心上下文：\n${formatAgentCorePromptContext(agentCoreContext)}` : "",
+    artifactType !== "comparison_table" && agentCoreContext ? `Agent核心上下文：\n${formatAgentCorePromptContext(agentCoreContext)}` : "",
     `问题：${question}`,
     `参考文献：${selectedPapers.map((paper) => paper.title).join("；")}`,
     artifactType ? `目标产物模态：${artifactType}` : "",
@@ -4766,8 +4770,9 @@ async function generateAssistantAnswerInternal({
   });
   const generation = await gateway.generateAnswer({
     model,
-    onDelta,
-    prompt: `${prompt}\n${formatAssistantConversationContext(conversationHistory, Math.max(0,
+    ...comparison,
+    onDelta: artifactType === "comparison_table" ? () => {} : onDelta,
+    prompt: artifactType === "comparison_table" ? prompt : `${prompt}\n${formatAssistantConversationContext(conversationHistory, Math.max(0,
       agentContextLimit(settings["assistant.context_window"]) - Math.min(4096, Math.floor(agentContextLimit(settings["assistant.context_window"]) / 4))
       - modelInputTokens({ prompt: withGenerationPrompt(prompt, getGenerationPrompt(artifactPromptTask(artifactType), settings)) }) - 100))}`,
     provider,
@@ -4776,7 +4781,13 @@ async function generateAssistantAnswerInternal({
   if (signal?.aborted) {
     throw new Error("Assistant answer generation was cancelled");
   }
-  const generatedAnswerText = generation.answer;
+  let generatedAnswerText: string | null = generation.answer;
+  if (comparison && preparedAnalysis) {
+    generatedAnswerText = renderComparison(generation.answer, selectedPapers, preparedAnalysis.evidence);
+  } else if (artifactType === "comparison_table") {
+    generatedAnswerText = comparisonResult(generation.answer, selectedPapers.length);
+  }
+  if (generatedAnswerText === null) throw new Error(invalidComparison);
   onProgress?.({
     phase: "auditing_answer",
     progress: 78,

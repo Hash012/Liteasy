@@ -45,6 +45,8 @@ test("submits modal analysis through the public Agent client", async () => {
     }
   );
   expect(send.mock.calls[0][0].message).not.toContain("总节点不超过 60");
+  expect(send.mock.calls[0][0].message).toContain("以 parentId 表达层级");
+  expect(send.mock.calls[0][0].message).not.toContain("Markdown unordered list");
 });
 
 test("reuses the persisted idempotency key when replaying a recovered generation", async () => {

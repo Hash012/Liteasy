@@ -58,6 +58,15 @@ describe("ArtifactLibraryPane", () => {
     expect(screen.queryByRole("button", { name: /打开产物/ })).not.toBeInTheDocument();
   });
 
+  test("opens device results without a session and hides them when the catalog scope changes", async () => {
+    const input = { ...props(), accountAvailable: false };
+    const { rerender } = render(<ArtifactLibraryPane {...input} artifactCatalogLoadState={{ status: "ready", deviceLocal: true }} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "打开产物：Other Paper Map" }));
+    expect(input.onOpenArtifact).toHaveBeenCalledWith("artifact-other-map");
+    rerender(<ArtifactLibraryPane {...input} artifactCatalogLoadState={{ status: "loading" }} />);
+    expect(screen.queryByRole("button", { name: /打开产物/ })).not.toBeInTheDocument();
+  });
+
   test("shows accessible loading, error, and empty saved states", async () => {
     const { rerender } = render(
       <ArtifactLibraryPane

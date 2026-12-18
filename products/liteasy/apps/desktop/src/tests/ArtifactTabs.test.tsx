@@ -1259,3 +1259,34 @@ test("regenerated artifacts describe the relationship without exposing the paren
   expect(screen.getByText("已为原产物补充资料并重新生成")).toBeInTheDocument();
   expect(screen.queryByText(/opaque-parent-artifact-key/)).not.toBeInTheDocument();
 });
+
+test("an open result only shows its own task, even while another paper is being analyzed", () => {
+  render(<ArtifactTabs analysisHint="" canStartAnalysis onStartAnalysis={vi.fn()} selectedCount={1} selectionLocked
+    tabs={[{ artifactId: "saved", title: "当前结果", type: "tree", answer: "已保存的内容" }]}
+    tasks={[
+      { id: "other", type: "ppt", stage: "generating_answer", status: "running", message: "另一篇论文", progress: 42 },
+      { id: "matching", artifactId: "saved", type: "tree", stage: "completed", status: "completed", message: "已保存", progress: 100 }
+    ]} />);
+  expect(screen.getByRole("heading", { name: "当前结果" })).toBeVisible();
+  expect(screen.getByText("已完成")).toBeVisible();
+  expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  expect(screen.queryByText("另一篇论文")).not.toBeInTheDocument();
+});
+
+test("opens the saved comparison before any generated excerpt matrix", () => {
+  const tab: ArtifactTab = { artifactId: "compare", title: "论文对比表", type: "comparison_table",
+    answer: "| 维度 | 甲 | 乙 |\n|---|---|---|\n| 方法 | 检索 | 记忆 |",
+    uiDsl: { actions: [], audit: { createdAt: "2026-07-05T00:00:00.000Z", generatedBy: "rule", traceId: "trace" },
+      dataSources: [], id: "ui", intentPlanId: "plan", root: { component: "ComparisonTable", id: "fallback", props: { title: "首页摘录", rows: [] } }, surface: "center_artifact", version: "liteasy-ui-dsl/v1" } };
+  render(<ArtifactTabs analysisHint="" canStartAnalysis onStartAnalysis={vi.fn()} selectedCount={2} selectionLocked tabs={[tab]} tasks={[]} />);
+  expect(screen.getByText("检索")).toBeVisible();
+  expect(screen.queryByText("首页摘录")).not.toBeInTheDocument();
+});
+
+test("hides a saved comparison prompt even when it contains a table example", () => {
+  const tab: ArtifactTab = { artifactId: "old", type: "comparison_table", title: "文献对比",
+    answer: "```text\n## 工具与产品规则\n内部指令\n## 输出格式\n| 维度 | 甲 | 乙 |\n|---|---|---|\n```" };
+  render(<ArtifactTabs analysisHint="" canStartAnalysis onStartAnalysis={vi.fn()} selectedCount={2} selectionLocked tabs={[tab]} tasks={[]} />);
+  expect(screen.getByText(/未能验证文献对比表/)).toBeVisible();
+  expect(screen.queryByText(/内部指令/)).not.toBeInTheDocument();
+});

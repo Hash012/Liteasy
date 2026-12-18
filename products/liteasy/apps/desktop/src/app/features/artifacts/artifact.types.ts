@@ -131,6 +131,7 @@ export type ArtifactFailureCode =
   | "service_unavailable";
 
 export type ArtifactTaskFailure = {
+  diagnosticCode?: string;
   code?: ArtifactFailureCode;
   endpoint?: string;
   failedStage: ArtifactTaskStage;
@@ -149,6 +150,7 @@ export type ArtifactPreview = {
 };
 
 export type ArtifactCatalogLoadState = {
+  deviceLocal?: boolean;
   issueCount?: number;
   readOnly?: boolean;
   message?: string;

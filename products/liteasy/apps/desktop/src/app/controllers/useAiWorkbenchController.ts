@@ -7,6 +7,7 @@ type Input = {
   papers: Paper[];
   openedPapers: Paper[];
   activePaperId?: string;
+  onTaskStarted?: (taskId: string) => void;
   startAnalysis(type: ArtifactType, papers: Paper[], options?: import("../features/artifacts/useArtifactActions").AgentArtifactGenerationOptions): { message: string; taskIds: string[] };
 };
 
@@ -47,6 +48,7 @@ export function useAiWorkbenchController(input: Input) {
           const receipt = systemPrompt || supplementalContext
             ? input.startAnalysis(type, group, { systemPrompt, supplementalContext })
             : input.startAnalysis(type, group);
+          if (type !== "thin_reading" && receipt.taskIds[0]) input.onTaskStarted?.(receipt.taskIds[0]);
           return receipt.taskIds.length ? [] : [`《${group[0].title}》：${receipt.message}`];
         });
         if (failures.length) setMessage(failures.join("\n"));

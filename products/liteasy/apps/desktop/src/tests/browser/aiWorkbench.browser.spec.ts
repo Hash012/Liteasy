@@ -9,9 +9,9 @@ test("launches AI from the top bar with current, opened, and directory papers in
   await page.goto("/?pdf-highlight-fixture#ai-workbench");
   const top = page.getByRole("toolbar", { name: "工作区命令栏" });
   const ai = top.getByRole("button", { name: "AI 工作台" });
+  await expect(top).toBeVisible({ timeout: 20_000 });
   await expect(ai).toHaveText("AI");
-  // The fixture starts with opened papers but deliberately leaves AI's task selection empty.
-  await expect(page.getByRole("button", { name: "AI 薄读", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "PDF 页面预览" }).getByRole("button", { name: "AI 薄读", exact: true })).toBeVisible();
   await expect(page.locator(".floating-modality-launcher")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "锁定选中文献集", exact: true })).toHaveCount(0);
   await ai.click();

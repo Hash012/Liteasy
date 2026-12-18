@@ -43,6 +43,7 @@ function cloneWorkspaceState(state: WorkspaceState): WorkspaceState {
 function renderWorkspaceActions(
   papers: Paper[] = [],
   options: {
+    getReaderPaper?: (id: string) => Paper | undefined;
     extractPaperChunks?: (paper: Paper) => Promise<RetrievalChunk[]>;
     extractPaperIndex?: (paper: Paper) => Promise<{
       chunks: RetrievalChunk[];
@@ -74,6 +75,7 @@ function renderWorkspaceActions(
   const onWorkspaceChanged = vi.fn();
   const hook = renderHook(() =>
     useWorkspaceActions({
+      getReaderPaper: options.getReaderPaper,
       extractPaperChunks: options.extractPaperIndex
         ? undefined
         : options.extractPaperChunks ?? ((paper) => new Promise((resolve) => {
@@ -110,6 +112,26 @@ describe("useWorkspaceActions", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  test("parses a live original without importing it and rejects a closed source", async () => {
+    const paper = { id: "original", title: "Sample", sourcePath: "/original/sample.pdf" };
+    const savePaperArtifact = vi.fn();
+    let open = true;
+    const { result, importStore, workspaceStore } = renderWorkspaceActions([], {
+      getReaderPaper: id => open && id === paper.id ? paper : undefined,
+      extractPaperIndex: async () => ({ chunks: buildTestChunks(paper), pages: [{ page: 1, text: "Sample" }] }),
+      savePaperArtifact
+    });
+    result.current.queueImportForPapers([paper]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(importStore.getLatestJobByDocumentId(paper.id)?.status).toBe("parsed");
+    expect(workspaceStore.getState().papers).toEqual([]);
+    expect(savePaperArtifact).not.toHaveBeenCalled();
+    open = false;
+    result.current.queueImportForPapers([{ ...paper, sourcePath: "/different.pdf" }]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(importStore.getLatestJobByDocumentId(paper.id)?.status).toBe("failed");
   });
 
   test("does not replace a manual title when PDF extraction finishes later", async () => {

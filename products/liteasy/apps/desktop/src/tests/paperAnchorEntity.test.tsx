@@ -131,7 +131,7 @@ describe("paper anchor entities", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(24);
   });
 
-  test("routes a slide's persisted reference through the canvas to its original paper anchor", () => {
+  test("keeps a slide's persisted reference collapsed until requested, then routes it to the original paper anchor", () => {
     const anchor = paperAnchorFromEvidence(evidence);
     const onOpen = vi.fn();
     render(<DynamicCanvas onAction={vi.fn()} onOpenPaperAnchor={onOpen} paperAnchors={[anchor]} document={{
@@ -141,9 +141,17 @@ describe("paper anchor entities", () => {
         title: "Findings", slides: [{ id: "slide-1", title: "Attention", markdown: `Claim [${evidence.id}].`, evidenceIds: [evidence.id] }],
       } },
     }} />);
-    expect(screen.getByText("本页引用原文")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Findings" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "选择幻灯片" })).toHaveAttribute("title", "1. Attention");
     expect(screen.getByText("Claim 〔Attention Paper · 第 3 页〕.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "打开原文证据 1：Attention Paper 第 3 页" }));
+    const references = screen.getByRole("button", { name: "本页引用原文" });
+    expect(references).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "打开原文证据 1：Attention Paper 第 3 页" })).not.toBeInTheDocument();
+    fireEvent.click(references);
+    expect(references).toHaveAttribute("aria-expanded", "true");
+    const openSource = screen.getByRole("button", { name: "打开原文证据 1：Attention Paper 第 3 页" });
+    expect(openSource).toBeVisible();
+    fireEvent.click(openSource);
     expect(onOpen).toHaveBeenCalledWith(anchor);
   });
 });

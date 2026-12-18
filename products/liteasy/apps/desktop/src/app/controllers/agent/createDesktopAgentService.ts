@@ -1,4 +1,4 @@
-import { beginAiOperation } from "../../features/ai-diagnostics/aiDiagnostics";
+import { AiDiagnosticError, beginAiOperation } from "../../features/ai-diagnostics/aiDiagnostics";
 import { evidenceReportFromAnchors } from "../../features/evidence/evidenceAdapters";
 import { executeWorkspaceWriteConfirmation, WORKSPACE_WRITE_ACTION } from "./workspaceWriteConfirmation";
 import { formatAssistantConversationContext } from "../../features/assistant/assistantConversationContext";
@@ -194,8 +194,18 @@ async function executeKnowledgeTurn(
       const task = environment.activity?.artifactTasks.find(item =>
         item.recovery?.options?.idempotencyKey === request.idempotencyKey);
       const result = await runArtifactAuthoring({ artifactType, instruction: question, source, evidenceIds, signal,
-        checkpoint: task && environment.assetScopeId && !images?.length ? {
-          scope: task.operationId ?? environment.assetScopeId, taskId: task.id,
+        onSegment(index, total, purpose) {
+          const repair = purpose === "repair";
+          const part = total > 1 ? `第 ${index}/${total} 段` : "";
+          const target = { tree: "提纲", ppt: "幻灯片", mindmap: "思维导图", layered_graph: "分层关系图" }[artifactType];
+          reportProgress({
+            phase: repair ? "repairing_artifact" : "generating_answer",
+            progress: 56 + Math.floor(32 * (index - 1 + (repair ? 0.5 : 0)) / total),
+            summary: repair ? `${part}${target}未通过校验，正在修复` : `正在生成${part}${target}`
+          });
+        },
+        checkpoint: task && (task.operationId || environment.assetScopeId) && !images?.length ? {
+          scope: task.operationId ?? environment.assetScopeId!, taskId: task.id,
           settings: JSON.stringify([task.generationKey, getGenerationPrompt(artifactPromptTask(artifactType), settings)])
         } : undefined,
         availableSourceTokens: (prompt, schema) => limit - Math.min(4096, Math.floor(limit / 4)) - 768 - modelInputTokens({
@@ -209,8 +219,8 @@ async function executeKnowledgeTurn(
               const operation = beginAiOperation("other", getModelForSettings(settings) === "liteasy-cloud" ? "cloud" : "direct",
                 { capability: artifactType, operationId: task.operationId });
               const attempt = operation.start();
-              return (outcome: "failed" | "succeeded" | "cancelled") => {
-                try { operation.lifecycle(attempt, outcome, undefined, purpose); } catch { /* optional telemetry */ }
+              return (outcome: "failed" | "succeeded" | "cancelled", error?: unknown) => {
+                try { operation.lifecycle(attempt, outcome, error instanceof AiDiagnosticError ? error : undefined, purpose); } catch { /* optional telemetry */ }
               };
             } catch { return; }
           })();
@@ -219,7 +229,7 @@ async function executeKnowledgeTurn(
             report?.("succeeded");
             return response;
           } catch (error) {
-            report?.(signal?.aborted ? "cancelled" : "failed");
+            report?.(signal?.aborted ? "cancelled" : "failed", error);
             throw error;
           }
         }

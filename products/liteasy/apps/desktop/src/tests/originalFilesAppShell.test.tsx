@@ -12,6 +12,14 @@ import { saveDockLayout } from "../app/features/dock/dockLayout.storage";
 
 // Only native transport and the PDF canvas are substitutes. AppShell, the open
 // controller, content identities, reader resolution, and Dock lifecycle are real.
+const agentScope = vi.hoisted(() => ({ papers: () => [] as Paper[] }));
+vi.mock("../app/controllers/agent/useAssistantAgentController", async (load) => {
+  const actual = await load<typeof import("../app/controllers/agent/useAssistantAgentController")>();
+  return { ...actual, useAssistantAgentController(input: Parameters<typeof actual.useAssistantAgentController>[0]) {
+    agentScope.papers = input.getAllPapers ?? (() => []);
+    return actual.useAssistantAgentController(input);
+  } };
+});
 const native = vi.hoisted(() => ({
   choose: vi.fn(), read: vi.fn(), release: vi.fn(), drain: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn(),
   pending: [] as OriginalFileDescriptor[],
@@ -94,6 +102,7 @@ test("opens a queued original over another center view, retains its non-library 
   expect(reader.getAttribute("data-paper-id")).toMatch(/^paper-[a-f0-9]{64}$/);
   expect(within(library).getByText("本地文献库为空")).toBeInTheDocument();
   expect(within(library).queryByRole("button", { name: "Outside manual", exact: true })).not.toBeInTheDocument();
+  expect(agentScope.papers().map(paper => paper.id)).toContain(reader.getAttribute("data-paper-id"));
   expect(native.release).not.toHaveBeenCalled();
 
   await user.click(screen.getByRole("button", { name: "关闭 Outside manual", exact: true }));
@@ -101,6 +110,7 @@ test("opens a queued original over another center view, retains its non-library 
   await waitFor(() => expect(native.release).toHaveBeenCalledWith(file));
   expect(screen.queryByRole("tab", { name: "Outside manual", exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "原文件 PDF 阅读器替身" })).not.toBeInTheDocument();
+  expect(agentScope.papers().map(paper => paper.sourcePath)).not.toContain(file.path);
   expect(emptyLibrary.entries).toEqual([]);
 });
 

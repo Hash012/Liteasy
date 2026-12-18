@@ -78,9 +78,10 @@ export function validateKnowledgeOutline(artifact: Extract<AuthoredArtifact, { k
   }
 }
 
-export function authoredArtifactMarkdown(artifact: AuthoredArtifact, referenceLabel?: (ids: readonly string[]) => string): string {
+export function authoredArtifactMarkdown(artifact: AuthoredArtifact, referenceLabel?: (ids: readonly string[]) => string, options: { includeTitle?: boolean } = {}): string {
+  const title = options.includeTitle === false ? [] : [`# ${artifact.title}`];
   if (artifact.kind === "slides") {
-    return [`# ${artifact.title}`, ...artifact.slides.map((slide) =>
+    return [...title, ...artifact.slides.map((slide) =>
       `## ${slide.title}\n\n${slide.markdown}${slide.notes ? `\n\n### 演讲备注\n\n${slide.notes}` : ""}${slide.evidenceIds.length && referenceLabel ? `\n\n**出处：** ${referenceLabel(slide.evidenceIds)}` : ""}`
     )].join("\n\n---\n\n");
   }
@@ -93,7 +94,7 @@ export function authoredArtifactMarkdown(artifact: AuthoredArtifact, referenceLa
     }
     siblings.push(node);
   }
-  const lines = [`# ${artifact.title}`, ""];
+  const lines = title.length ? [...title, ""] : [];
   const visit = (parent: string | null, depth: number) => {
     for (const node of children.get(parent) ?? []) {
       lines.push(`${"  ".repeat(depth)}- ${node.label}${node.evidenceIds.length && referenceLabel ? `（出处：${referenceLabel(node.evidenceIds)}）` : ""}`);

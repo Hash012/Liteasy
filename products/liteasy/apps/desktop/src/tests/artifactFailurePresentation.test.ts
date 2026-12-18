@@ -36,6 +36,10 @@ test.each([
   ["文档校验失败，未保存：引文无法定位", "结构或引用检查"],
   ["timeout", "等待超时"],
   ["disk full", "重试保存"],
+  ["长文献分段结果超过 40 页", "减少幻灯片页数"],
+  ["长文献分段结果超过 1200 个大纲节点", "减少大纲节点"],
+  ["未找到有效正文", "重新解析论文"],
+  ["提示词和图片已超过上下文预算", "减少资料"],
   ["context_length exceeded", "减少资料"],
 ])("explains %s in actionable language", (message, expected) => {
   const view = presentArtifactFailure({ failedStage: "generating_answer", message, occurredAt: "2026-10-15", recovery: [] });
@@ -50,4 +54,25 @@ test("diagnostic context retains a bounded redacted cause and exact identity", a
   expect(value.context.message).toContain("chosen-model");
   expect(value.context.message).toContain("original-run");
   expect(value.context.message).not.toMatch(/abcdef-secret|private-key|password|token=secret/);
+});
+
+test.each([
+  ["云端已受理该分段，无法重复获取结果。继续解析将重新请求未保存的分段，可能消耗额度。（trace_example）", "可能消耗额度"],
+  ["变量解析已中断，原请求结果未知。继续将重新请求未保存的分段，可能消耗额度。", "原请求结果未知"],
+  ["第 2/3 段修复后仍未通过校验，尚未保存。原因：不是有效 JSON", "第 2/3 段"],
+  ["图节点缺少有效的论文证据，请重试。", "论文证据"],
+  ["无法核对原任务状态，未重复提交。请返回原会话检查。", "未重复提交"]
+])("keeps actionable recovery information for %s", (message, expected) => {
+  const view = presentArtifactFailure({ failedStage: "generating_answer", message: message + " secret-payload", occurredAt: "2026-12-17", recovery: [] });
+  expect(view.message).toContain(expected);
+  expect(view.message).not.toContain("secret-payload");
+});
+
+test("explains an invalid comparison table and keeps its recovery guidance", () => {
+  const message = "未能验证文献对比表，已隐藏原始回答。请重新生成。";
+  expect(resolveArtifactFailureCode(message, "generating_answer")).toBe("artifact_verification_failed");
+  const view = presentArtifactFailure({ failedStage: "generating_answer", message: message + " secret-payload", occurredAt: "2026-12-18", recovery: [] });
+  expect(view.code).toBe("artifact_verification_failed");
+  expect(view.message).toBe(message);
+  expect(view.message).not.toContain("secret-payload");
 });

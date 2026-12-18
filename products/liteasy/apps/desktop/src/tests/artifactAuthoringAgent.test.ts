@@ -135,6 +135,8 @@ describe("object-context PPT through the public Agent service", () => {
       expect.objectContaining({ type: "manager.activity", label: "演示文稿子任务已返回", status: "completed" })
     ]));
     expect(run.data.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "progress.started", phase: "generating_answer", summary: "正在生成幻灯片", progress: 56 }),
+      expect.objectContaining({ type: "progress.started", phase: "repairing_artifact", summary: "幻灯片未通过校验，正在修复", progress: 72 }),
       expect.objectContaining({ type: "run.failed" }),
       expect.objectContaining({ type: "manager.activity", label: "内容生成未完成", status: "failed" })
     ]));

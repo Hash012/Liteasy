@@ -21,10 +21,10 @@ const papers: Paper[] = [
 ];
 const opened = papers.slice(0, 2);
 const snapshot = { entries: [], folders: [{ name: "Research", path: "D:\\Library\\Research", parentPath: null }], rootPath: "D:\\Library", libraryId: "library", revision: 1, trashEntries: [] };
-function Harness({ start, scopeId = "account", available = papers }: { start(type: ArtifactType, papers: Paper[]): {message: string; taskIds: string[]}; scopeId?: string; available?: Paper[] }) {
+function Harness({ start, onTaskStarted, scopeId = "account", available = papers }: { onTaskStarted?: (id: string) => void; start(type: ArtifactType, papers: Paper[]): {message: string; taskIds: string[]}; scopeId?: string; available?: Paper[] }) {
   const [active, setActive] = useState("current");
   const restoreFocus = useRestoreFocusTarget();
-  const model = useAiWorkbenchController({ scopeId, papers: available, openedPapers: opened, activePaperId: active, startAnalysis: start });
+  const model = useAiWorkbenchController({ scopeId, papers: available, openedPapers: opened, activePaperId: active, onTaskStarted, startAnalysis: start });
   return <FluentProvider theme={webLightTheme}>
     <button {...restoreFocus} onClick={model.show}>AI 工作台</button><button onClick={() => setActive("recent")}>切换阅读页</button>
     <AiWorkbenchDialog open={model.open} papers={model.papers} openedPapers={opened} activePaperId={active} snapshot={snapshot}
@@ -37,7 +37,8 @@ function Harness({ start, scopeId = "account", available = papers }: { start(typ
 // Await accessible controls rather than querying during a transient aria-hidden state.
 test("defaults to the current paper, confirms task-local sources, and freezes the selection on submit", async () => {
   const user = userEvent.setup(), start = vi.fn(() => ({ message: "正在生成产物。", taskIds: ["1"] }));
-  render(<Harness start={start} />);
+  const onTaskStarted = vi.fn();
+  render(<Harness start={start} onTaskStarted={onTaskStarted} />);
   await user.click(await screen.findByRole("button", { name: "AI 工作台" }));
   expect(await screen.findByRole("checkbox", { name: /Current Paper/ })).toBeChecked();
   expect(await screen.findByRole("checkbox", { name: /Recent Paper/ })).not.toBeChecked();
@@ -45,6 +46,7 @@ test("defaults to the current paper, confirms task-local sources, and freezes th
   await user.click(await screen.findByRole("button", { name: "生成 PPT" }));
   await user.click(await screen.findByRole("button", { name: /^开始生成/ }));
   expect(start).toHaveBeenCalledExactlyOnceWith("ppt", [papers[0]]);
+  expect(onTaskStarted).toHaveBeenCalledExactlyOnceWith("1");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await user.click(await screen.findByRole("button", { name: "AI 工作台" }));
   await user.click(await screen.findByRole("checkbox", { name: /Recent Paper/ }));

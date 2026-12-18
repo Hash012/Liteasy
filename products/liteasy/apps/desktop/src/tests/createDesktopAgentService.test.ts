@@ -400,7 +400,7 @@ test("lets the manager invoke the existing multimodal workflow as a specialist t
   let observedDesignerToolName = "";
   let observedSpecialistName = "";
   let observedSuccessfulRuns: unknown;
-  const answer = "先按作者假设、对应实验和支持程度生成对比结构。";
+  const answer = "| 维度 | 甲 | 乙 |\n|---|---|---|\n| 方法 | 检索 | 记忆 |";
   const workflowDesigner = createWorkflowDesignerRuntime({
     now: () => new Date("2026-07-26T00:00:00.000Z")
   });

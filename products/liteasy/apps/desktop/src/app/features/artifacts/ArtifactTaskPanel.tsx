@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Button, ProgressBar } from "@fluentui/react-components";
 import { getGenerationCapability } from "../ai-workbench/generationCapabilities";
+import { artifactTypeLabels } from "./artifactLibraryIndex";
 import type { ArtifactTask } from "./artifact.types";
 
 export type ArtifactTaskPanelProps = {
@@ -46,7 +47,7 @@ export function ArtifactTaskPanel({ tasks, focusId, onOpenTask, onOpenConversati
     {!tasks.length ? <p>生成任务会显示在这里，可随时回来查看进度或恢复失败的任务。</p> : null}
     {groups.map(([title, items]) => items.length ? <section key={title} aria-label={title}>
       <h3>{title}</h3>{items.map((task) => <article ref={task === match ? target : undefined} tabIndex={-1} aria-current={task === match || undefined} className="artifact-task-row" key={task.id}>
-        <strong>{getGenerationCapability(task.type)?.label ?? task.type} · {sourceTitles(task)}</strong>
+        <strong>{getGenerationCapability(task.type)?.label ?? artifactTypeLabels[task.type]} · {sourceTitles(task)}</strong>
         <p>{task.status === "failed" ? task.failure?.message ?? "任务失败，资料已保留。" : taskStage(task)}</p>
         {task.message && task.message !== taskStage(task) ? <small>{task.message}</small> : null}
         {task.status === "running" ? task.progress > 0 ? <ProgressBar value={task.progress / 100} /> : <ProgressBar /> : null}

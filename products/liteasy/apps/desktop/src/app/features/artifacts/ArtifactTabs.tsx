@@ -1,3 +1,7 @@
+import { comparisonResult, invalidComparison } from "./comparisonResult";
+import { VariableResultView } from "../paper-variables/VariableResultView";
+import { artifactTypeLabels } from "./artifactLibraryIndex";
+import { DeleteRegular, ArrowSyncRegular } from "@fluentui/react-icons";
 import { ResearchDocumentDetails } from "../research-skills/ResearchDocumentDetails";
 import { DisclosureSection } from "../../shared/ui/productPrimitives";
 import { GenerationPromptEditor } from "../ai-prompts/GenerationPromptEditor";
@@ -100,34 +104,6 @@ export type ArtifactEvidenceOpenRequest = {
   paperId: string;
   quote: string;
 };
-
-function getFallbackPreview(type: ArtifactType) {
-  if (type === "mindmap") {
-    return {
-      nodes: ["核心概念", "系统结构", "应用场景"],
-      rootLabel: "Literature Paper"
-    };
-  }
-
-  if (type === "tree") {
-    return {
-      nodes: ["方法动机", "模型组成", "实验结论"],
-      rootLabel: "总体结构"
-    };
-  }
-
-  if (type === "comparison_table") {
-    return {
-      nodes: ["研究对象", "方法差异", "实验指标"],
-      rootLabel: "论文对比表"
-    };
-  }
-
-  return {
-    nodes: ["研究背景", "核心方法", "结果与局限"],
-    rootLabel: "演示文稿"
-  };
-}
 
 const taskStatusLabels: Record<ArtifactTask["status"], string> = {
   cancelled: "已终止",
@@ -242,10 +218,16 @@ export function ArtifactTabs({
   const [deletingArtifact, setDeletingArtifact] = useState(false);
   const [graphMode, setGraphMode] = useState(false);
   const [graphView, setGraphView] = useState(defaultGraphViewState);
-  const activeTab = tabs.find((tab) => tab.artifactId === activeArtifactId) ?? tabs[0] ?? null;
+  const selectedTab = tabs.find((tab) => tab.artifactId === activeArtifactId) ?? tabs[0] ?? null;
+  const comparison = useMemo(() => selectedTab?.type === "comparison_table" && selectedTab.answer?.trim()
+    ? comparisonResult(selectedTab.answer, selectedTab.papers?.length) : undefined, [selectedTab]);
+  const activeTab = comparison !== undefined && selectedTab
+    ? { ...selectedTab, answer: comparison ?? invalidComparison } : selectedTab;
   const paperAnchors = useMemo(() => activeTab ? paperAnchorsForArtifact(activeTab) : [], [activeTab]);
-  const activePreview = activeTab ? (activeTab.preview ?? getFallbackPreview(activeTab.type)) : null;
-  const activeTask = tasks[0] ?? null;
+  const activePreview = activeTab?.preview;
+  const activeTask = activeTab
+    ? tasks.find(task => task.artifactId === activeTab.artifactId) ?? null
+    : tasks[0] ?? null;
   const activeThinReadingTask = tasks.find((task) => (
     task.type === "thin_reading" && task.artifactId === activeTab?.artifactId &&
     (task.status === "running" || task.status === "queued")
@@ -400,14 +382,14 @@ export function ArtifactTabs({
   return (
     <div className="artifact-layout">
       <div className="artifact-toolbar">
-        <span className="artifact-title">多模态产物</span>
+        <span className="artifact-title">{activeTab ? artifactTypeLabels[activeTab.type] : activeTask ? artifactTypeLabels[activeTask.type] : "产物"}</span>
         <div className="artifact-toolbar-actions">
           {activeTask && (
             <span className={`artifact-status-badge ${activeTask.status}`}>
               {taskStatusLabels[activeTask.status]}
             </span>
           )}
-          {activeTab ? <ArtifactExportMenu onExport={onExportArtifact} tab={activeTab} /> : null}
+          {activeTab && comparison !== null ? <ArtifactExportMenu onExport={onExportArtifact} tab={activeTab} /> : null}
         </div>
       </div>
 
@@ -524,7 +506,7 @@ export function ArtifactTabs({
         <div className="artifact-card skill-doc-card">
           <div className="skill-doc-header">
             <div>
-              <div className="artifact-card-title">{activeTab.title}</div>
+              <h2 className="artifact-card-title">{activeTab.title}</h2>
               {activeTab.sourcePath ? (
                 <div className="skill-doc-path">{activeTab.sourcePath}</div>
               ) : null}
@@ -539,7 +521,7 @@ export function ArtifactTabs({
         <div className="artifact-card">
           <div className="artifact-card-heading">
             <div>
-              <div className="artifact-card-title">{activeTab.title}</div>
+              <h2 className="artifact-card-title">{activeTab.title}</h2>
               {activeTab.papers && activeTab.papers.length > 0 ? (
                 <div aria-label="产物来源论文" className="artifact-source-papers">
                   <span>基于 {activeTab.papers.length} 篇论文</span>
@@ -555,40 +537,40 @@ export function ArtifactTabs({
             </div>
             <div className="artifact-card-actions">
               {activeTab.intuitionGraph ? (
-                <button
-                  className="artifact-regenerate-button"
+                <Button size="small"
+                  appearance="secondary"
                   onClick={() => setGraphMode((current) => !current)}
                   type="button"
                 >
                   {graphMode ? "查看原产物" : "星图阅读"}
-                </button>
+                </Button>
               ) : null}
               {onRegenerateArtifact && activeTab.type !== "research_document" && activeTab.type !== "paper_variables" && activeTab.papers && activeTab.papers.length > 0 ? (
-                <button
-                  className="artifact-regenerate-button"
+                <Button size="small"
+                  appearance="secondary" icon={<ArrowSyncRegular />}
                   onClick={() => { setSystemPrompt(undefined); setRegenerationOpen(true); }}
                   type="button"
                 >
                   补充资料并重新生成
-                </button>
+                </Button>
               ) : null}
               {onDeleteArtifact ? (
-                <button
+                <Button size="small"
                   aria-label={`删除产物：${activeTab.title}`}
-                  className="artifact-delete-button"
+                  appearance="subtle" icon={<DeleteRegular />}
                   disabled={deletingArtifact}
                   onClick={() => void deleteActiveArtifact()}
                   type="button"
                 >
                   {deletingArtifact ? "正在删除…" : "删除产物"}
-                </button>
+                </Button>
               ) : null}
             </div>
           </div>
           {activeTab.researchDocument ? <ResearchDocumentDetails document={activeTab.researchDocument} /> : null}
-          {activeTab.resultPath ? (
+          {activeTab.resultPath && activeTab.researchDocument ? (
             <div className="artifact-result-meta">
-              {activeTab.researchDocument ? "科研文档已保存到本机 · 固定版本 · 结论待核对" : "已由 Agent 生成并保存到当前账号"}
+              科研文档已保存到本机 · 固定版本 · 结论待核对
             </div>
           ) : null}
           {activeTab.regeneratedFromArtifactId ? (
@@ -627,40 +609,33 @@ export function ArtifactTabs({
               </ul>
             </DisclosureSection>
           ) : null}
-          {activeTab.answer ? (
-            <DisclosureSection className="artifact-agent-answer" title={<>查看原始 Agent 分析记录</>}>
-
-              <AssistantMarkdown className="artifact-agent-answer-body assistant-markdown" value={activeTab.answer} paperAnchors={paperAnchors} />
-            </DisclosureSection>
-          ) : null}
-          {activeTab.outlineMarkdown ? (
-            <DisclosureSection className="artifact-outline-markdown" title={<>查看可提交的 Markdown 大纲元数据</>}>
-
-              <AssistantMarkdown value={activeTab.outlineMarkdown} paperAnchors={paperAnchors} />
-            </DisclosureSection>
-          ) : null}
-          <PaperAnchorReferences
-            anchors={paperAnchors}
-            className="artifact-evidence-index"
-            label={`论文原文证据（${paperAnchors.length} 条）${onOpenEvidence ? " · 点击跳转 PDF" : ""}`}
-            onOpen={onOpenEvidence ? (anchor) => {
-              const request = paperAnchorOpenRequest(anchor);
-              if (request) onOpenEvidence(request);
-            } : undefined}
-          />
-          <div className="artifact-card-body">
-            {mermaidBlocks(activeTab.answer).map((code, index) => (
+          <div className="artifact-card-body" key={`body-${activeTab.artifactId}`}>
+            {!activeTab.authoredArtifact && mermaidBlocks(activeTab.answer).map((code, index) => (
               <MermaidPreview code={code} key={`${activeTab.artifactId}-mermaid-${index}`} onOpenInTab={() => onOpenVisualization?.({ code, id: `mermaid:${activeTab.artifactId}:${index}`, kind: "mermaid", title: `${activeTab.title} · 关系与流程` })} title="关系与流程" />
             ))}
-            {graphMode && activeTab.intuitionGraph ? (
+            {activeTab.type === "paper_variables" && activeTab.variables ? (
+              <VariableResultView result={activeTab.variables} paperId={activeTab.papers?.length === 1 ? activeTab.papers[0].id : undefined}
+                onOpenEvidence={onOpenEvidence} />
+            ) : graphMode && activeTab.intuitionGraph ? (
               <ObsidianLikeGraphCanvas
                 graph={activeTab.intuitionGraph}
-                onOpenInTab={() => onOpenVisualization?.({ graph: activeTab.intuitionGraph!, id: `intuition-graph:${activeTab.artifactId}`, kind: "intuition_graph", title: `${activeTab.title} · 认知图` })}
+                renderEvidence={ids => {
+                  const sources = paperAnchors.filter(anchor => anchor.evidenceIds.some(id => ids.includes(id)));
+                  return sources.length ? <PaperAnchorReferences key={JSON.stringify(ids)} anchors={sources}
+                    label={`节点原文（${sources.length}）`} open={false}
+                    onOpen={onOpenEvidence ? anchor => {
+                      const request = paperAnchorOpenRequest(anchor);
+                      if (request) onOpenEvidence(request);
+                    } : undefined} /> : null;
+                }}
+                onOpenInTab={onOpenVisualization ? () => onOpenVisualization({ graph: activeTab.intuitionGraph!, id: `intuition-graph:${activeTab.artifactId}`, kind: "intuition_graph", title: `${activeTab.title} · 认知图` }) : undefined}
                 onViewChange={setGraphView}
                 view={graphView}
               />
+            ) : activeTab.type === "comparison_table" && activeTab.answer?.trim() ? (
+              <AssistantMarkdown className="artifact-comparison-answer assistant-markdown" value={activeTab.answer} paperAnchors={paperAnchors} />
             ) : activeTab.uiDsl ? (
-              <DynamicCanvas document={activeTab.uiDsl} paperAnchors={paperAnchors}
+              <DynamicCanvas document={activeTab.uiDsl} displayedArtifactId={activeTab.authoredArtifact ? activeTab.artifactId : undefined} paperAnchors={paperAnchors}
                 onOpenPaperAnchor={onOpenEvidence ? (anchor) => {
                   const request = paperAnchorOpenRequest(anchor);
                   if (request) onOpenEvidence(request);
@@ -677,8 +652,35 @@ export function ArtifactTabs({
                   ))}
                 </div>
               </>
-            ) : null}
+            ) : activeTab.answer ? (
+              <AssistantMarkdown value={activeTab.answer} paperAnchors={paperAnchors} />
+            ) : (
+              <p>没有可显示的正文，请检查原始资料或重新生成。</p>
+            )}
           </div>
+          {activeTab.type !== "comparison_table" && activeTab.answer && (activeTab.uiDsl || activeTab.intuitionGraph || activePreview) && !activeTab.authoredArtifact && !activeTab.variables ? (
+            <DisclosureSection className="artifact-agent-answer" title={<>查看分析记录</>}>
+
+              <AssistantMarkdown className="artifact-agent-answer-body assistant-markdown" value={activeTab.answer} paperAnchors={paperAnchors} />
+            </DisclosureSection>
+          ) : null}
+          {activeTab.outlineMarkdown ? (
+            <DisclosureSection className="artifact-outline-markdown" title={<>查看文字大纲</>}>
+
+              <AssistantMarkdown value={activeTab.outlineMarkdown} paperAnchors={paperAnchors} />
+            </DisclosureSection>
+          ) : null}
+          <PaperAnchorReferences
+            key={activeTab.artifactId}
+            open={paperAnchors.length <= 3}
+            anchors={paperAnchors}
+            className="artifact-evidence-index"
+            label={`论文原文证据（${paperAnchors.length} 条）${onOpenEvidence ? " · 点击跳转 PDF" : ""}`}
+            onOpen={onOpenEvidence ? (anchor) => {
+              const request = paperAnchorOpenRequest(anchor);
+              if (request) onOpenEvidence(request);
+            } : undefined}
+          />
         </div>
       )}
 

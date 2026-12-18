@@ -504,6 +504,30 @@ describe("useArtifactWorkflowController", () => {
     expect(generateThinReadingVisualization).toHaveBeenCalledTimes(1);
   });
 
+  test("restores interrupted variable analysis without replaying a billable segment", async () => {
+    const task = {
+      id: "artifact-task-42", type: "paper_variables", status: "running", stage: "generating_answer",
+      progress: 20, sourcePaperIds: [paper.id], recovery: {
+        papers: [paper], chunks: {}, options: { idempotencyKey: "previous-attempt" }
+      }
+    };
+    localStorage.setItem("liteasy.checkpoints.v1:artifact-tasks", JSON.stringify({ device: [task] }));
+    const store = createArtifactStore();
+    const queueImportForPapers = vi.fn(() => "already_imported" as const);
+    renderHook(() => useArtifactWorkflowController({
+      artifactStore: store, artifactResultClient: artifactResultClient(),
+      getImportedChunksByPaperId: () => ({}), getSelectedDocumentSet: () => ({ documentIds: [], locked: false }),
+      getSelectedPapers: () => [], onAnalysisHint: vi.fn(), queueImportForPapers,
+      runAgentAnalysis: vi.fn(async () => completedRun())
+    }));
+    await act(async () => {
+      await vi.waitFor(() => expect(store.getTask(task.id)).toMatchObject({
+        status: "failed", recoveredAfterRestart: true, recovery: task.recovery, message: expect.stringContaining("可能消耗额度")
+      }));
+    });
+    expect(queueImportForPapers).not.toHaveBeenCalled();
+  });
+
   test("marks a persisted in-flight thin-reading task as interrupted after restart", async () => {
     window.localStorage.setItem("liteasy.artifact-task-recovery/v1", JSON.stringify([{
       artifactId: "artifact-thin-interrupted",
@@ -1149,11 +1173,12 @@ describe("useArtifactWorkflowController", () => {
       requestedArtifactCount: 1 as const
     }]);
     const resumeThinReadingVisualization = vi.fn(async () => []);
+    let loading = true;
     const common = {
       artifactResultClient: client,
       artifactStore: createArtifactStore(),
       getImportedChunksByPaperId: () => ({}),
-      getMultimodalVisualizationCapability: () => availableCapability,
+      getMultimodalVisualizationCapability: () => loading ? { ...availableCapability, allowed: false } : availableCapability,
       getSelectedDocumentSet: () => ({ documentIds: [], locked: false }),
       getSelectedPapers: () => [],
       onAnalysisHint: vi.fn(),
@@ -1175,6 +1200,10 @@ describe("useArtifactWorkflowController", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+    expect(resumeThinReadingVisualization).not.toHaveBeenCalled();
+    loading = false;
+    rerender({ scopeKey: "https://cloud.example:user-a" });
+    await act(async () => { await Promise.resolve(); });
     expect(resumeThinReadingVisualization).toHaveBeenCalledTimes(1);
     expect(resumeThinReadingVisualization.mock.calls[0]?.[0]).toEqual(expect.objectContaining({
       requestId: "visualization-recovery"
@@ -1394,6 +1423,19 @@ describe("artifact catalog refresh safety", () => {
     await act(async () => { await result.current.actions.reloadArtifactCatalog(); });
     expect(save).not.toHaveBeenCalled();
     expect(JSON.stringify(snapshot)).toBe(bytes);
+  });
+
+  test("keeps local catalog retry available when the first disk read fails", async () => {
+    const input = controllerInput();
+    const loadLocalArtifactResults = vi.fn().mockRejectedValueOnce(new Error("private-path"))
+      .mockResolvedValueOnce([persistedArtifact()]);
+    const { result } = renderHook(() => useArtifactWorkflowController({ ...input, loadLocalArtifactResults }));
+    await waitFor(() => expect(result.current.model.artifactCatalogLoadState.status).toBe("error"));
+    expect(result.current.model.artifactCatalogLoadState.deviceLocal).toBe(true);
+    expect(result.current.model.artifactCatalogLoadState.message).not.toContain("private-path");
+    await act(async () => { await result.current.actions.reloadArtifactCatalog(); });
+    expect(result.current.model.artifactCatalogLoadState).toEqual({ status: "ready", deviceLocal: true });
+    expect(result.current.model.artifactCatalog[0].artifactId).toBe("artifact-saved");
   });
 
   test("same account refresh failure retains the last usable catalog and open tabs", async () => {

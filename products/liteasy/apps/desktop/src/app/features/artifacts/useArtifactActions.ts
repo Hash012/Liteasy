@@ -1,3 +1,6 @@
+import { comparisonResult, invalidComparison } from "./comparisonResult";
+import { sha256Hex } from "../paper-identity/paperIdentity";
+import { AiDiagnosticError } from "../ai-diagnostics/aiDiagnostics";
 import { analyzeVariables, type VariablePart } from "../paper-variables/variableAnalysis";
 import { assertExternalPaperSources } from "../models/externalSourcePolicy";
 import { cancelQueuedGeneration, scheduleGeneration } from "./generationScheduler";
@@ -212,6 +215,10 @@ class ArtifactSavedOutsideCurrentScope extends Error {
   }
 }
 
+function projectAuthoredOutline(authoredArtifact: Extract<AuthoredArtifact, { kind: "outline" }>) {
+  return authoredArtifact.nodes.map((node) => ({ ...node, kind: "section" as const, parentId: node.parentId ?? undefined }));
+}
+
 function getArtifactTitle(type: ArtifactType) {
   if (type === "thin_reading") {
     return "薄读";
@@ -226,7 +233,7 @@ function getArtifactTitle(type: ArtifactType) {
   }
 
   if (type === "comparison_table") {
-    return "Literature Comparison Table";
+    return "论文对比表";
   }
 
   if (type === "layered_graph") {
@@ -586,6 +593,11 @@ export function useArtifactActions({
     return result;
   };
   const saveArtifact = async (document: Parameters<ArtifactResultClient["save"]>[0], signal?: AbortSignal) => {
+    if (document.artifactType === "comparison_table" && document.answer?.trim()) {
+      const table = comparisonResult(document.answer, document.papers?.length);
+      if (!table) throw new Error(invalidComparison);
+      document = { ...document, answer: table };
+    }
     const receipt = await resources.saveArtifact(document, { signal });
     if (!receipt.publishable) throw new ArtifactSavedOutsideCurrentScope();
     return receipt.resultPath;
@@ -826,7 +838,7 @@ export function useArtifactActions({
         const controller = new AbortController();
         const task = artifactStore.getTask(taskId)!;
         variableRequests.set(task, controller);
-        const variables = await analyzeVariables({
+        const analyze = () => analyzeVariables({
           chunks: (importedChunksByPaperId[paper.id] ?? []).filter(chunk => chunk.paperId === paper.id),
           signal: controller.signal, requestKey: generationOptions!.idempotencyKey!, settings, transport: variableTransport, check, revision: checkpoint?.revision, parts: checkpoint?.parts ?? [], diagnostics: checkpoint?.diagnostics,
           checkpoint: async (parts, revision, total, diagnostics) => {
@@ -837,6 +849,15 @@ export function useArtifactActions({
             await flushCheckpoint?.();
           }
         });
+        // Windows sharing an origin must not queue a second paid request behind the first.
+        const lockKey = "liteasy-variable-" + sha256Hex(JSON.stringify([(resourceScope ?? artifactResourceScope()).id, paper.id]));
+        const variables = navigator.locks
+          ? await navigator.locks.request(lockKey, { ifAvailable: true }, lock => {
+              if (!lock) throw new Error("其他窗口正在解析这篇论文的变量，请在原窗口查看进度。");
+              check();
+              return analyze();
+            })
+          : await analyze();
         check();
         variables.contentHash = paper.contentHash;
         const artifactId = "variables-" + crypto.randomUUID();
@@ -866,11 +887,16 @@ export function useArtifactActions({
       if (agentRun.status !== "completed") {
         throw new Error(`Agent run 未完成：${agentRun.status}`);
       }
-      const answerEvent = [...agentRun.events]
+      let answerEvent = [...agentRun.events]
         .reverse()
         .find((event) => event.type === "assistant.message");
       if (!answerEvent || answerEvent.type !== "assistant.message") {
         throw new Error("Agent run 没有返回分析结果");
+      }
+      if (artifactType === "comparison_table") {
+        const table = comparisonResult(answerEvent.message, selectedPapers.length);
+        if (!table) throw new Error(invalidComparison);
+        answerEvent = { ...answerEvent, message: table };
       }
       const metadata =
         answerEvent.metadata &&
@@ -878,7 +904,13 @@ export function useArtifactActions({
         !Array.isArray(answerEvent.metadata)
           ? answerEvent.metadata as AgentArtifactMetadata
           : {};
-      const authoredArtifact = metadata.authoredArtifact ? parseAuthoredArtifact(metadata.authoredArtifact) : undefined;
+      if (["tree", "ppt", "mindmap", "layered_graph"].includes(artifactType)) {
+        onProgress({ message: "正在核对生成内容与证据", progress: 91, stage: "auditing_answer" });
+      }
+      const authoredArtifact = metadata.authoredArtifact ? parseAuthoredArtifact(
+        metadata.authoredArtifact,
+        metadata.analysis ? new Set(metadata.analysis.evidence.map(item => item.id)) : undefined
+      ) : undefined;
       if (artifactType === "ppt" && authoredArtifact?.kind !== "slides") {
         throw new Error("演示文稿未返回可展示的幻灯片内容，尚未保存，请重试。");
       }
@@ -897,7 +929,9 @@ export function useArtifactActions({
       const artifactId = rawArtifactId
         .replace(/[^A-Za-z0-9._-]/g, "-")
         .slice(0, 120);
-      const title = authoredArtifact?.title ?? getArtifactTitle(artifactType);
+      const title = authoredArtifact?.title ?? (artifactType === "comparison_table"
+        ? `${getArtifactTitle(artifactType)} · ${selectedPapers.map(paper => paper.title).join("、")}`.slice(0, 160)
+        : getArtifactTitle(artifactType));
       const createdAt = new Date().toISOString();
       if (artifactType === "thin_reading") {
         const thinReading = requireThinReadingSeed(metadata, thinReadingContext!);
@@ -960,7 +994,7 @@ export function useArtifactActions({
         ? parseStreamingOutlineMarkdown(answerEvent.message)
         : [];
       const outlineNodes = authoredArtifact?.kind === "outline"
-        ? authoredArtifact.nodes.map((node) => ({ ...node, kind: "section" as const, parentId: node.parentId ?? undefined }))
+        ? projectAuthoredOutline(authoredArtifact)
         : generatedOutlineNodes.length >= 4 ? generatedOutlineNodes : evidenceOutlineNodes;
       const outlineMarkdown = outlineToMarkdown(outlineNodes);
       const uiDsl = generateCenterArtifactUIDslDocument({
@@ -1066,14 +1100,15 @@ export function useArtifactActions({
       const message = error instanceof Error ? error.message : String(error);
       const modelContext = getModelDiagnosticContext?.() ?? {};
       const failedStage = currentTask?.stage ?? "generating_answer";
-      const traceId = extractArtifactTraceId(message);
+      const traceId = (error instanceof AiDiagnosticError ? error.traceId : undefined) ?? extractArtifactTraceId(message);
       const failure = {
         ...modelContext,
+        ...(error instanceof AiDiagnosticError ? { diagnosticCode: error.code } : {}),
         code: resolveArtifactFailureCode(message, failedStage),
         failedStage,
         message,
         occurredAt: new Date().toISOString(),
-        recovery: buildFailureRecovery(message, failedStage),
+        recovery: currentTask?.pendingResult ? ["重试保存已有结果"] : buildFailureRecovery(message, failedStage),
         ...(traceId ? { traceId } : {})
       };
       artifactStore.failTask(taskId, failure);
@@ -1111,7 +1146,8 @@ export function useArtifactActions({
         return "任务已在界面中终止，但 Agent 终止请求发送失败。";
       }
     }
-    const message = task.type === "paper_variables" ? "变量解析已中断，已完成的分段已保留。" : task.agentRunId
+    const message = task.type === "paper_variables" ? "变量解析已中断，已完成的分段已保留。" : task.type !== "thin_reading"
+      ? "已中断生成。可在任务列表中查看进度。" : task.agentRunId
       ? "已中断生成；薄读草稿与上下文已保留，可以继续。"
       : "已中断等待中的任务；可以继续薄读。";
     onAnalysisHint(message);
@@ -1329,13 +1365,26 @@ export function useArtifactActions({
       if (options.commit !== false) { artifactStore.upsertCatalogEntry(tab); syncArtifacts(); }
       return tab;
     }
-    const outlineNodes = result.outlineNodes ?? (result.analysis
+    const outline = result.authoredArtifact?.kind === "outline" ? result.authoredArtifact : undefined;
+    const outlineNodes = outline ? projectAuthoredOutline(outline) : result.outlineNodes ?? (result.analysis
       ? buildArtifactOutline({
           analysis: result.analysis,
           papers: result.papers,
           title: result.title
         })
       : undefined);
+    let intuitionGraph = result.intuitionGraph;
+    if (!intuitionGraph && outline && result.analysis && (result.artifactType === "mindmap" || result.artifactType === "layered_graph")) {
+      try {
+        intuitionGraph = createOutlineGraph({
+          analysis: result.analysis, outline, artifactId: result.artifactId,
+          workId: result.papers.length === 1 ? `local:${result.papers[0].id}` : `selection:${result.analysis.run.id}`
+        });
+      } catch {
+        // A legacy outline with incomplete evidence must not block the rest of the catalog.
+        // Leave its graph unavailable and keep the stored document untouched.
+      }
+    }
     const uiDsl = result.authoredArtifact?.kind === "slides"
       ? generateCenterArtifactUIDslDocument({ artifactId: result.artifactId, artifactType: result.artifactType,
           authoredArtifact: parseAuthoredArtifact(result.authoredArtifact), importedChunksByPaperId: {}, selectedPapers: result.papers, title: result.title })
@@ -1352,15 +1401,16 @@ export function useArtifactActions({
     const tab: ArtifactTab = {
       agentRunId: result.agent.runId,
       analysis: result.analysis,
-      answer: result.answer,
+      answer: result.artifactType === "comparison_table" && result.answer?.trim()
+        ? comparisonResult(result.answer, result.papers?.length) ?? invalidComparison : result.answer,
       artifactId: result.artifactId,
       citations: result.citations,
       createdAt: result.createdAt,
       figures: result.figures,
       mineruTextChunks: result.mineruTextChunks,
-      intuitionGraph: result.intuitionGraph,
+      intuitionGraph,
       mindmapArtifact: result.mindmapArtifact,
-      outlineMarkdown: result.outlineMarkdown ?? (outlineNodes ? outlineToMarkdown(outlineNodes) : undefined),
+      outlineMarkdown: outline && outlineNodes ? outlineToMarkdown(outlineNodes) : result.outlineMarkdown ?? (outlineNodes ? outlineToMarkdown(outlineNodes) : undefined),
       outlineNodes,
       papers: result.papers,
       regeneratedFromArtifactId: result.regeneratedFromArtifactId,
@@ -1983,7 +2033,10 @@ export function useArtifactActions({
   }
 
   async function resumeArtifactTask(taskId: string) {
-    await activeExecutions.get(artifactStore)?.get(taskId);
+    // A click during execution must not queue a new retry if that execution fails.
+    const active = activeExecutions.get(artifactStore)?.get(taskId);
+    if (active && artifactStore.getTask(taskId)?.status === "running") return active;
+    await active;
     const task = artifactStore.getTask(taskId);
     if (!task || !["failed", "cancelled"].includes(task.status)) return;
     if (task.pendingResult) {
@@ -2007,14 +2060,20 @@ export function useArtifactActions({
     const snapshot = task.recovery;
     // A restart leaves the server outcome ambiguous, so replay the same key.
     // A user retry after a recorded failure is a new attempt and needs a new key.
-    const resumeOptions = (task.recoveredAfterRestart || snapshot.options?.reconcileOnly) && snapshot.options?.idempotencyKey
+    // Explicit variable retries keep validated parts but need a fresh proxy key.
+    const resumeOptions = task.type !== "paper_variables" && (task.recoveredAfterRestart || snapshot.options?.reconcileOnly) && snapshot.options?.idempotencyKey
       ? { ...snapshot.options, reconcileOnly: true }
       : { ...snapshot.options, idempotencyKey: undefined, reconcileOnly: undefined };
     artifactStore.updateTask(taskId, { status: "queued", failure: undefined, agentRunId: undefined, message: "正在恢复原论文与对话上下文" });
     syncArtifacts(taskId);
-    const begin = () => { void startArtifactTask(task.type, snapshot.papers,
-      snapshot.papers.every((paper) => snapshot.chunks[paper.id]?.length)
-        ? snapshot.chunks : importedChunksForPapers(snapshot.papers), taskId, resumeOptions); };
+    const begin = () => {
+      const hasSnapshot = snapshot.papers.every(paper => snapshot.chunks[paper.id]?.length);
+      const current = task.type === "paper_variables" || !hasSnapshot ? importedChunksForPapers(snapshot.papers) : undefined;
+      // A re-import can change the text without changing the PDF hash. Let the
+      // segment revision check reject obsolete checkpoints before dispatch.
+      const chunks = current && snapshot.papers.every(paper => current[paper.id]?.length) ? current : snapshot.chunks;
+      void startArtifactTask(task.type, snapshot.papers, chunks, taskId, resumeOptions);
+    };
     if (snapshot.papers.every((paper) => snapshot.chunks[paper.id]?.length)) begin();
     else {
       const status = queueImportForPapers(snapshot.papers, begin, ({ error }) => {

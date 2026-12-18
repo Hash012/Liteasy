@@ -108,7 +108,8 @@ export function ArtifactLibraryPane({
   const [closedGroups, setClosedGroups] = useState<Set<string>>(new Set());
   const searchQuery = query;
   const compiled = useMemo(() => compileSearchQuery(query), [query]);
-  const visibleCatalog = useMemo(() => accountAvailable ? artifactCatalog : [], [accountAvailable, artifactCatalog]);
+  const catalogAvailable = accountAvailable || artifactCatalogLoadState.deviceLocal === true;
+  const visibleCatalog = useMemo(() => catalogAvailable ? artifactCatalog : [], [catalogAvailable, artifactCatalog]);
   const catalogById = useMemo(() => new Map(visibleCatalog.map((artifact) => [artifact.artifactId, artifact])), [visibleCatalog]);
   const papers = useMemo(() => indexArtifactPapers(visibleCatalog), [visibleCatalog]);
   const filterActive = Boolean(searchQuery || paperFilter || typeFilter);
@@ -198,7 +199,8 @@ export function ArtifactLibraryPane({
         className="artifact-library-search" size="small"
         contentBefore={<SearchRegular aria-hidden="true" />}
         onChange={(_, data) => setQuery(data.value)}
-        placeholder="搜索名称、论文、作者或 DOI"
+        placeholder="搜索产物"
+        title="搜索名称、论文、作者或 DOI"
         type="search"
         value={query}
       />
@@ -224,14 +226,14 @@ export function ArtifactLibraryPane({
       </div>
       </div>
       <div className="artifact-library-results">
-      {accountAvailable && activeView === "saved" && artifactCatalogLoadState.issueCount ? <div role="status" className="artifact-library-inline-error">{artifactCatalogLoadState.issueCount} 项元数据问题已隔离，原始记录已保留；目录只读。</div> : null}
+      {catalogAvailable && activeView === "saved" && artifactCatalogLoadState.issueCount ? <div role="status" className="artifact-library-inline-error">{artifactCatalogLoadState.issueCount} 项元数据问题已隔离，原始记录已保留；目录只读。</div> : null}
       {activeView === "saved" ? (
         <SavedArtifactList
           closedGroups={closedGroups}
           onGroupOpenChange={(id, open) => setClosedGroups((previous) => {
             const next = new Set(previous); if (open) next.delete(id); else next.add(id); return next;
           })}
-          accountAvailable={accountAvailable}
+          catalogAvailable={catalogAvailable}
           artifacts={filteredArtifacts}
           paperFilter={paperFilter}
           onFilterPaper={setPaperFilter}
@@ -340,7 +342,7 @@ export function ArtifactLibraryPane({
 function SavedArtifactList({
   closedGroups, onGroupOpenChange,
   paperFilter, onFilterPaper, onOpenPaper, availablePaperIds,
-  accountAvailable,
+  catalogAvailable,
   artifacts,
   loadState,
   onDelete,
@@ -351,7 +353,7 @@ function SavedArtifactList({
 }: {
   closedGroups: Set<string>;
   onGroupOpenChange: (id: string, open: boolean) => void;
-  accountAvailable: boolean;
+  catalogAvailable: boolean;
   artifacts: ArtifactTab[];
   paperFilter: string;
   onFilterPaper: (paperId: string) => void;
@@ -387,7 +389,7 @@ function SavedArtifactList({
     setOpenMenuArtifactId(null);
   }
 
-  if (!accountAvailable) {
+  if (!catalogAvailable) {
     return <div className="artifact-library-empty">登录后查看账号中保存的产物</div>;
   }
   if (!artifacts.length && (loadState.status === "loading" || loadState.status === "idle")) {
@@ -446,7 +448,7 @@ function SavedArtifactList({
             onClick={() => onOpen(artifact.artifactId)}
           >
             <span className="artifact-library-row-copy">
-              <span className="artifact-library-title">{artifact.title}</span>
+              <span className="artifact-library-title" title={artifact.title}>{artifact.title}</span>
               <span className="artifact-library-meta">
                 {artifactMetadataIssueCount(artifact) > 0 ? `只读 · ${artifactMetadataIssueCount(artifact)} 项来源问题` : `${artifactTypeLabels[artifact.type]} · ${displayDate(artifact.createdAt)}`}
               </span>

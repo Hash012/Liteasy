@@ -1,3 +1,5 @@
+import { compileArtifactDocument } from "../app/features/document-export/artifactExportAdapter";
+import { renderDocumentHtml } from "../app/features/document-export/documentHtml";
 import { createSettingsStore } from "../app/features/settings/settings.store";
 import { createLocalArtifactResultClient } from "../app/features/artifacts/localArtifactResultClient";
 import { createArtifactResultClient } from "../app/features/artifacts/artifactResultClient";
@@ -271,6 +273,7 @@ function renderArtifactActions(options: {
     const run = createCompletedAgentRun();
     if (artifactType !== "mindmap" && artifactType !== "layered_graph") {
       const answer = run.events.find(event => event.type === "assistant.message");
+      if (answer?.type === "assistant.message" && artifactType === "comparison_table") answer.message = "| 维度 | 甲 | 乙 |\n|---|---|---|\n| 方法 | 检索 | 记忆 |";
       if (answer?.type === "assistant.message" && answer.metadata) delete answer.metadata.authoredArtifact;
     }
     return run;
@@ -359,6 +362,33 @@ describe("useArtifactActions", () => {
     expect(actions.runAgentAnalysis).toHaveBeenCalledTimes(1);
     expect(actions.saveArtifactResult.mock.calls[1][0]).toEqual(generated);
     expect(actions.artifactStore.getCatalog()[0].resultPath).toBe("saved-result.json");
+  });
+
+  test.each([true, false])("A02-11 suppresses duplicate saves while retry is pending (success=%s)", async success => {
+    let attempts = 0;
+    let finishSave!: () => void;
+    const actions = renderArtifactActions({ imported: true, saveArtifactResult: async () => {
+      if (++attempts !== 2) throw new Error("disk full");
+      return new Promise<string>((resolve, reject) => {
+        finishSave = () => success ? resolve("saved-result.json") : reject(new Error("disk full"));
+      });
+    } });
+    act(() => { actions.result.current.startAnalysisForPapers("tree", [paper]); });
+    await waitForArtifactTask(actions.artifactStore, "failed");
+    expect(actions.artifactStore.getTasks()[0].failure?.recovery).toEqual(["重试保存已有结果"]);
+    const generated = structuredClone(actions.saveArtifactResult.mock.calls[0][0]);
+    let retry!: Promise<void>;
+    act(() => { retry = actions.result.current.resumeArtifactTask(actions.artifactStore.getTasks()[0].id); });
+    await act(async () => { await vi.waitFor(() => expect(finishSave).toBeTypeOf("function")); });
+    let duplicate!: Promise<void>;
+    act(() => { duplicate = actions.result.current.resumeArtifactTask(actions.artifactStore.getTasks()[0].id); });
+    await act(async () => { finishSave(); await Promise.all([retry, duplicate]); });
+    expect(actions.runAgentAnalysis).toHaveBeenCalledTimes(1);
+    expect(actions.saveArtifactResult).toHaveBeenCalledTimes(2);
+    expect(actions.saveArtifactResult.mock.calls[1][0]).toEqual(generated);
+    expect(actions.artifactStore.getCatalog()).toHaveLength(success ? 1 : 0);
+    if (success) expect(actions.artifactStore.getCatalog()[0].resultPath).toBe("saved-result.json");
+    else expect(actions.artifactStore.getTasks()[0].pendingResult?.document).toEqual(generated);
   });
 
   beforeEach(() => {
@@ -1705,6 +1735,18 @@ describe("useArtifactActions", () => {
     expect(artifactStore.getTasks()).toEqual([]);
   });
 
+  test("rejects a completed comparison containing instructions before saving", async () => {
+    const actions = renderArtifactActions({ imported: true, selectedPapers: [paper, { ...paper, id: "second" }] });
+    const run = createCompletedAgentRun();
+    const event = run.events.find(item => item.type === "assistant.message");
+    if (event?.type !== "assistant.message") throw new Error("missing message");
+    event.message = "## 工具与产品规则\n内部指令\n| 维度 | 甲 | 乙 |\n|---|---|---|\n| 方法 | 检索 | 记忆 |";
+    actions.runAgentAnalysis.mockResolvedValueOnce(run);
+    act(() => { actions.result.current.startAnalysis("comparison_table"); });
+    await waitForArtifactTask(actions.artifactStore, "failed");
+    expect(actions.saveArtifactResult).not.toHaveBeenCalled();
+  });
+
   test("starts comparison-table analysis as a first-class artifact type", async () => {
     const { artifactStore, onArtifactTabsChanged, onArtifactTasksChanged, result } = renderArtifactActions({
       selectedPapers: [paper, { ...paper, id: "second-paper" }],
@@ -1722,7 +1764,7 @@ describe("useArtifactActions", () => {
     await waitForArtifactTask(artifactStore);
     expect(onArtifactTabsChanged).toHaveBeenLastCalledWith([
       expect.objectContaining({
-        title: "Literature Comparison Table",
+        title: `论文对比表 · ${paper.title}、${paper.title}`.slice(0, 160),
         type: "comparison_table",
         uiDsl: expect.objectContaining({
           root: expect.objectContaining({
@@ -1730,7 +1772,7 @@ describe("useArtifactActions", () => {
               expect.objectContaining({
                 component: "ComparisonTable",
                 props: expect.objectContaining({
-                  title: "Literature Comparison Table"
+                  title: `论文对比表 · ${paper.title}、${paper.title}`.slice(0, 160)
                 })
               }),
               expect.objectContaining({
@@ -2222,4 +2264,124 @@ test("paper variable tasks deduplicate, validate the model evidence and publish 
   expect(saveArtifactResult).toHaveBeenCalledTimes(1);
   expect(artifactStore.getCatalog()[0].variables?.items[0].symbol).toBe("x");
   expect(artifactStore.getOpenTabs()).toHaveLength(0);
+});
+
+test("explicit variable recovery uses a new proxy key after a restart and a replay rejection", async () => {
+  const keys: string[] = [];
+  const { result, artifactStore } = renderArtifactActions({ imported: true, variableTransport: async request => {
+    const key = request.headers["X-Idempotency-Key"];
+    keys.push(key);
+    if (keys.length === 1 || key === keys[0]) return { ok: false, status: 409,
+      json: async () => ({ code: "model_request_replayed", traceId: "trace_replay" }) };
+    return { ok: true, status: 200, json: async () => ({ answer: '{"variables":[]}' }) };
+  } });
+  const [id] = result.current.startAnalysisWithReceipt("paper_variables", [paper]).taskIds;
+  await vi.waitFor(() => expect(artifactStore.getTask(id)?.status).toBe("failed"));
+  expect(artifactStore.getTask(id)?.message).toContain("云端已受理该分段");
+  expect(artifactStore.getTask(id)?.message).toContain("trace_replay");
+  expect(artifactStore.getTask(id)?.failure).toMatchObject({ diagnosticCode: "model_request_replayed", traceId: "trace_replay" });
+  expect(keys).toHaveLength(1);
+  const recovery = artifactStore.getTask(id)!.recovery!;
+  artifactStore.updateTask(id, { recoveredAfterRestart: true,
+    recovery: { ...recovery, options: { ...recovery.options, reconcileOnly: true } } });
+  await Promise.all([result.current.resumeArtifactTask(id), result.current.resumeArtifactTask(id)]);
+  await vi.waitFor(() => expect(artifactStore.getTask(id)?.status).toBe("completed"));
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).not.toBe(keys[0]);
+});
+
+test.each(["mindmap", "layered_graph"] as const)("%s survives local storage with its graph, hierarchy and source references", async type => {
+  const local = createLocalArtifactResultClient(undefined, `roundtrip-${type}`);
+  const actions = renderArtifactActions({ imported: true, saveArtifactResult: doc => local.save(doc as AgentArtifactResult) });
+  actions.result.current.startAnalysisForPapers(type, [paper]);
+  await waitForArtifactTask(actions.artifactStore);
+  const [saved] = await createLocalArtifactResultClient(undefined, `roundtrip-${type}`).list();
+  expect(saved.intuitionGraph?.edges).toHaveLength(1);
+  expect(saved.intuitionGraph?.nodes[1]).toMatchObject({ label: "注意力建模序列", evidenceIds: ["e1"] });
+  expect(saved.analysis?.evidence[0]).toMatchObject({ id: "e1", page: 2, paperId: paper.id });
+  const reopened = renderArtifactActions().result.current.restoreArtifactResult(saved, { commit: false });
+  expect(reopened.intuitionGraph).toEqual(saved.intuitionGraph);
+  expect(reopened.authoredArtifact).toEqual(saved.authoredArtifact);
+  const html = renderDocumentHtml(await compileArtifactDocument(reopened));
+  expect(html).toContain("注意力建模序列");
+  expect(html).toContain("第 2 页");
+  expect(html).not.toContain("Agent generated analysis");
+  await expect(compileArtifactDocument({ ...reopened, authoredArtifact: undefined })).rejects.toThrow("缺少结构化论文内容");
+  const rebuilt = actions.result.current.restoreArtifactResult({ ...saved, outlineNodes: undefined,
+    outlineMarkdown: undefined, intuitionGraph: undefined, uiDsl: undefined }, { commit: false });
+  expect(rebuilt.outlineNodes).toEqual(reopened.outlineNodes);
+  expect(rebuilt.intuitionGraph).toEqual(reopened.intuitionGraph);
+  expect(rebuilt.outlineMarkdown).toEqual(reopened.outlineMarkdown);
+  await local.delete(saved.artifactId);
+});
+
+test("another window holding a variable lock prevents a second billable request", async () => {
+  const transport = vi.fn();
+  const request = vi.fn(async (_key, _options, callback) => callback(null));
+  const previous = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  try {
+    const actions = renderArtifactActions({ imported: true, variableTransport: transport });
+    actions.result.current.startAnalysisForPapers("paper_variables", [paper]);
+    await waitForArtifactTask(actions.artifactStore, "failed");
+    expect(request).toHaveBeenCalledWith(expect.stringMatching(/^liteasy-variable-/), { ifAvailable: true }, expect.any(Function));
+    expect(actions.artifactStore.getTasks()[0].message).toContain("其他窗口");
+    expect(transport).not.toHaveBeenCalled();
+  } finally {
+    if (previous) Object.defineProperty(navigator, "locks", previous);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
+});
+
+test("resuming a variable task checks the current import instead of replaying stale text", async () => {
+  const transport = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ answer: '{"variables":[]}' }) }));
+  const actions = renderArtifactActions({ imported: true, variableTransport: transport });
+  const old = buildImportedChunksForPaper(paper).map(chunk => ({ ...chunk, snippet: "obsolete-text-v1" }));
+  const id = actions.artifactStore.createTask("paper_variables");
+  actions.artifactStore.updateTask(id, { status: "failed", recovery: { papers: [paper], chunks: { [paper.id]: old } } });
+  await actions.result.current.resumeArtifactTask(id);
+  await waitForArtifactTask(actions.artifactStore);
+  expect(transport).toHaveBeenCalledTimes(1);
+  expect(transport).toHaveBeenCalledWith(expect.objectContaining({ body: expect.not.stringContaining("obsolete-text-v1") }));
+});
+
+test("rejects unknown tree evidence at the agent boundary before saving", async () => {
+  const actions = renderArtifactActions({ imported: true });
+  const run = createCompletedAgentRun();
+  const answer = run.events.find(event => event.type === "assistant.message");
+  if (answer?.type !== "assistant.message" || !answer.metadata) throw new Error("Missing agent fixture");
+  answer.metadata.authoredArtifact = {
+    version: "liteasy.authored-artifact/v1", kind: "outline", title: "研究提纲",
+    nodes: [{ id: "root", parentId: null, label: "结论", evidenceIds: ["unknown"] }]
+  };
+  actions.runAgentAnalysis.mockResolvedValueOnce(run);
+  actions.result.current.startAnalysisForPapers("tree", [paper]);
+  await waitForArtifactTask(actions.artifactStore, "failed");
+  expect(actions.artifactStore.getTasks()[0].failure?.message).toContain("未提供的来源");
+  expect(actions.saveArtifactResult).not.toHaveBeenCalled();
+});
+
+test("reopen and export prefer saved content over stale previews and respect the requested evidence mode", async () => {
+  const local = createLocalArtifactResultClient(undefined, "canonical-export");
+  const actions = renderArtifactActions({ imported: true, saveArtifactResult: doc => local.save(doc as AgentArtifactResult) });
+  actions.result.current.startAnalysisForPapers("mindmap", [paper]);
+  await waitForArtifactTask(actions.artifactStore);
+  const [saved] = await local.list();
+  const reopened = actions.result.current.restoreArtifactResult({ ...saved, title: "修订后的标题",
+    outlineNodes: [{ id: "stale", label: "过期预览", kind: "root", evidenceIds: [] }], outlineMarkdown: "过期预览" }, { commit: false });
+  expect(reopened.outlineMarkdown).toContain("注意力建模序列");
+  expect(reopened.uiDsl?.root.props.nodes).toEqual(reopened.outlineNodes);
+  expect(reopened.outlineMarkdown).not.toContain("过期预览");
+  reopened.analysis!.evidence[0].quote = "Evidence ".repeat(150) + "END-OF-QUOTE";
+  for (const evidenceMode of ["references", "excerpts", "full_appendix"] as const) {
+    const html = renderDocumentHtml(await compileArtifactDocument(reopened, { options: { evidenceMode } }));
+    expect(html).toContain("修订后的标题");
+    expect(html).not.toContain("Literature Mind Map");
+    expect(html).toContain("第 2 页");
+    expect(html.indexOf("注意力建模序列")).toBeGreaterThan(0);
+    expect(html.indexOf("证据索引")).toBeGreaterThan(html.indexOf("注意力建模序列"));
+    expect(html.includes("Evidence Evidence")).toBe(evidenceMode !== "references");
+    expect(html.includes("END-OF-QUOTE")).toBe(evidenceMode === "full_appendix");
+  }
+  await local.delete(saved.artifactId);
 });

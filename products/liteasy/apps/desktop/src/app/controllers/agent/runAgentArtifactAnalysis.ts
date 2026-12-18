@@ -131,7 +131,7 @@ export async function runAgentArtifactAnalysis(
   }
   const outlineInstruction = artifactType === "tree" || artifactType === "mindmap" || artifactType === "layered_graph"
     ? [
-        "严格使用 Markdown unordered list 表达层级，每层缩进两个空格；不要使用制表符、ASCII 树线或代码围栏。",
+        "使用结构化 JSON 大纲，以 parentId 表达层级，不输出 Markdown 列表。",
         "以每篇论文为一级分析对象，继续展开研究动机、问题定义、关键假设、数据流、算法步骤、公式/变量、模型与组件、数据集、基线、指标、定量结果、消融、效率、失败模式、局限与可复现信息。",
         "证据中出现的专有名词、模型名、组件名、算法名、数据集名和指标名都要作为可继续展开的节点，解释它是什么、在方法中的位置、与相邻概念的关系。",
         "按证据覆盖重要概念；控制深度与输出体积，过大的主题建议拆为多个文件。证据 ID 仅放结构化引用字段，不向读者展示。",
@@ -148,6 +148,8 @@ export async function runAgentArtifactAnalysis(
     : "";
   const message = artifactType === "thin_reading"
     ? `${sourceDescription}${supplementalInstruction}`
+    : artifactType === "comparison_table"
+    ? `${sourceDescription}。每篇论文各占一列。逐行比较研究问题、方法、实验与局限，单元格简明并关联原文证据，未报告项标明未知。在表内总结关键差异与不可直接比较之处。${supplementalInstruction}`
     : `${sourceDescription}。完整梳理论文结构、术语关系、方法细节、实验设计与结论边界，并提取可追溯证据。${outlineInstruction}${supplementalInstruction}`;
   const idempotencyKey = options?.idempotencyKey ?? createArtifactIdempotencyKey(artifactType);
   if (options?.reconcileOnly) {
@@ -189,6 +191,7 @@ export async function runAgentArtifactAnalysis(
       });
       return;
     }
+    if (artifactType === "comparison_table" && (event.type === "assistant.delta" || event.type === "analysis.subtask.delta" || event.type === "manager.activity")) return;
     if (event.type === "manager.activity" && event.kind === "reasoning_summary") {
       onProgress?.({ publicReasoning: event.detail, message: "模型正在推理", progress: 60, stage: "generating_answer" });
       return;
@@ -227,7 +230,7 @@ export async function runAgentArtifactAnalysis(
     }
     if (event.type === "assistant.delta") {
       partialAnswer += event.delta;
-      if (artifactType === "ppt" || artifactType === "comparison_table") partialAnswer = partialAnswer.slice(-1_600);
+      if (artifactType === "ppt") partialAnswer = partialAnswer.slice(-1_600);
       const partialOutlineNodes = artifactType === "tree" || artifactType === "mindmap" || artifactType === "layered_graph"
         ? parseStreamingOutlineMarkdown(partialAnswer)
         : undefined;

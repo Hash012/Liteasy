@@ -90,7 +90,7 @@ test("opens the independent artifact library without replacing the center artifa
   await user.click(screen.getByRole("button", { name: "产物库" }));
 
   expect(screen.getByRole("region", { name: "产物库" })).toBeInTheDocument();
-  expect(screen.getByText("登录后查看账号中保存的产物")).toBeInTheDocument();
+  expect(await screen.findByText("暂无已保存产物")).toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "已导出" }));
   expect(screen.getByText("暂无导出记录")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "多模态产物区域" })).not.toBeInTheDocument();

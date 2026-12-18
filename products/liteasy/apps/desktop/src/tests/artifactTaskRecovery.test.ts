@@ -74,6 +74,47 @@ describe("artifactTaskRecovery", () => {
     expect(takeInterruptedArtifactTasks()).toEqual([]);
   });
 
+  test("restores a persisted running paper variable task only once with its recovery input", async () => {
+    const { putDurableEntry } = await import("../app/features/persistence/durableJsonStore");
+    const recovery = {
+      papers: [{ id: "paper-1", sourcePath: "paper.pdf", title: "A paper" }],
+      chunks: {},
+      options: { supplementalContext: "original task input" }
+    };
+    const task: import("../app/features/artifacts/artifact.types").ArtifactTask = {
+      id: "artifact-task-7",
+      message: "正在解析变量",
+      progress: 54,
+      stage: "preparing_context",
+      status: "running",
+      type: "paper_variables",
+      recovery
+    };
+    persistInterruptedArtifactTasks([task]);
+    await putDurableEntry("artifact-tasks", "device", [task]);
+    vi.resetModules();
+    const { loadDurableEntries } = await import("../app/features/persistence/durableJsonStore");
+    const saved = (await loadDurableEntries("artifact-tasks")).device;
+    expect(saved).toEqual([task]);
+
+    const store = createArtifactStore();
+    const restored = takeInterruptedArtifactTasks();
+    expect(restored).toHaveLength(1);
+    expect(takeInterruptedArtifactTasks()).toEqual([]);
+    if (!Array.isArray(saved)) throw new Error("Missing task checkpoint");
+    saved.forEach(entry => store.restoreInterruptedTask(entry));
+    expect(store.getTask("artifact-task-7")).toMatchObject({
+      type: "paper_variables",
+      sourcePaperIds: ["paper-1"],
+      recovery,
+      recoveredAfterRestart: true,
+      stage: "failed",
+      status: "failed"
+    });
+    expect(store.getTask(task.id)?.message).toContain("可能消耗额度");
+    expect(store.getTasks()).toHaveLength(1);
+  });
+
   test("isolates interrupted tasks by account and leaves legacy tasks device-local", () => {
     const task = {
       id: "artifact-task-account-a",
