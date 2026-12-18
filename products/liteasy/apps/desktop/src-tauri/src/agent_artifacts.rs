@@ -69,6 +69,17 @@ fn save(root: &Path, document: &Value) -> Result<String, String> {
     save_with_options(root, document, false)
 }
 
+fn unique_artifact_path(root: &Path, id: &str) -> Result<Option<PathBuf>, String> {
+    let mut matches = files(root)?
+        .into_iter()
+        .filter(|path| path.file_stem().and_then(|s| s.to_str()) == Some(id));
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err("存在相同标识的多份产物，请先核对资料库中的副本，原文件均已保留。".into());
+    }
+    Ok(first)
+}
+
 fn save_with_options(root: &Path, document: &Value, create_only: bool) -> Result<String, String> {
     let _guard = SAVE_LOCK.lock().map_err(|_| "产物存储锁不可用")?;
     let id = document["artifactId"].as_str().ok_or("产物标识缺失。")?;
@@ -116,21 +127,29 @@ fn save_with_options(root: &Path, document: &Value, create_only: bool) -> Result
     if bytes.len() as u64 > MAX_BYTES {
         return Err("产物超过大小限制。".into());
     }
-    // Check the global id, including a changed owner directory, under one IPC write lock.
-    for existing in files(root)? {
-        if existing.file_stem().and_then(|s| s.to_str()) == Some(id) {
-            let previous = read(&existing)?;
-            if create_only && previous != *document {
-                return Err("本地产物已存在，请重新加载恢复清单。".into());
-            }
-            if create_only || research || previous["artifactType"] == "research_document" {
-                if previous != *document {
-                    return Err("科研文档版本已保存，不能覆盖".into());
-                }
-                return Ok(existing.to_string_lossy().into_owned());
-            }
+    // A restored library may keep an older owner directory. Update the original
+    // record in place so a rename cannot create a second copy with the same ID.
+    let path = if let Some(existing) = unique_artifact_path(root, id)? {
+        let previous = read(&existing)?;
+        if previous["artifactId"] != document["artifactId"] {
+            return Err("产物标识与文件名不一致，原文件已保留。".into());
         }
-    }
+        if create_only && previous != *document {
+            return Err("本地产物已存在，请重新加载恢复清单。".into());
+        }
+        if create_only || research || previous["artifactType"] == "research_document" {
+            if previous != *document {
+                return Err("科研文档版本已保存，不能覆盖".into());
+            }
+            return Ok(existing.to_string_lossy().into_owned());
+        }
+        if previous["papers"][0]["id"].as_str() != paper_id {
+            return Err("产物所属论文已变化，原文件已保留。".into());
+        }
+        existing
+    } else {
+        path
+    };
     write_bytes_atomically(&path, &bytes)?;
     Ok(path.to_string_lossy().into_owned())
 }
@@ -231,20 +250,41 @@ pub fn delete_local_agent_artifact(
     expected_root: Option<String>,
 ) -> Result<(), String> {
     validate_id(&artifact_id)?;
-    for path in files(&scoped_directory(
-        &app,
-        scope.as_deref(),
-        expected_root.as_deref(),
-    )?)? {
-        if path.file_stem().and_then(|s| s.to_str()) == Some(&artifact_id) {
-            fs::remove_file(path).map_err(|e| e.to_string())?;
-        }
+    let _guard = SAVE_LOCK.lock().map_err(|_| "产物存储锁不可用")?;
+    let root = scoped_directory(&app, scope.as_deref(), expected_root.as_deref())?;
+    if let Some(path) = unique_artifact_path(&root, &artifact_id)? {
+        fs::remove_file(path).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn renames_restored_artifacts_in_place_and_refuses_ambiguous_copies() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut doc = serde_json::json!({"version":"liteasy.agent-artifact/v1","artifactId":"slides-1","artifactType":"ppt","papers":[{"id":"study"}],"agent":{"status":"completed"},"title":"初稿"});
+        let current = PathBuf::from(save(root, &doc).unwrap());
+        let restored = root.join("workspace-artifacts/agent-results/slides-1.json");
+        fs::create_dir_all(restored.parent().unwrap()).unwrap();
+        fs::rename(&current, &restored).unwrap();
+        doc["title"] = "新标题".into();
+        assert_eq!(PathBuf::from(save(root, &doc).unwrap()), restored);
+        assert_eq!(files(root).unwrap(), vec![restored.clone()]);
+        assert_eq!(read(&restored).unwrap(), doc);
+        let mut changed = doc.clone();
+        changed["papers"][0]["id"] = "different".into();
+        assert!(save(root, &changed).is_err());
+        fs::copy(&restored, &current).unwrap();
+        changed = doc.clone();
+        changed["title"] = "冲突".into();
+        assert!(save(root, &changed).is_err());
+        assert!(unique_artifact_path(root, "slides-1").is_err());
+        assert_eq!(read(&restored).unwrap(), doc);
+        assert_eq!(read(&current).unwrap(), doc);
+    }
+
     #[test]
     fn research_documents_use_explicit_owner_and_refuse_conflicting_overwrites() {
         let root =
