@@ -29,3 +29,10 @@ test("task panel renders an empty state and task controls grouped by status", ()
   fireEvent.click(screen.getByRole("button", { name: "返回发起对话" }));
   expect(open).toHaveBeenCalledWith("task-1");
 });
+
+test("task panel names reader-only variable tasks", () => {
+  const task: ArtifactTask = { id: "variables", type: "paper_variables", status: "running", stage: "retrieving_evidence", progress: 0, message: "正在整理变量" };
+  render(<FluentProvider theme={webLightTheme}><ArtifactTaskPanel tasks={[task]} /></FluentProvider>);
+  expect(screen.getByText(/变量总览 ·/)).toBeInTheDocument();
+  expect(screen.queryByText(/paper_variables/)).not.toBeInTheDocument();
+});

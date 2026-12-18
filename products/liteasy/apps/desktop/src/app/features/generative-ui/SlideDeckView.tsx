@@ -19,6 +19,10 @@ function text(slide: Record<string, unknown>, key: string, fallback = "") {
   return typeof slide[key] === "string" ? slide[key] as string : fallback;
 }
 
+function slideOptionLabel(slide: Record<string, unknown>, index: number, paperAnchors?: readonly PaperAnchorEntity[]) {
+  return `${index + 1}. ${formatPaperAnchorText(text(slide, "title", `第 ${index + 1} 页`), paperAnchors)}`;
+}
+
 /** Mount one page and its requested notes; a long deck must not start every chart renderer at once. */
 export function SlideDeckView({ onOpenPaperAnchor, paperAnchors, slides, title }: SlideDeckViewProps) {
   const [selected, setSelected] = useState(0);
@@ -30,16 +34,17 @@ export function SlideDeckView({ onOpenPaperAnchor, paperAnchors, slides, title }
   const notes = slide ? text(slide, "notes") : "";
   const evidenceIds = new Set(Array.isArray(slide?.evidenceIds) ? slide.evidenceIds : []);
   const slideAnchors = paperAnchors?.filter((anchor) => anchor.evidenceIds.some((id) => evidenceIds.has(id))) ?? [];
+  const currentSlideLabel = slide ? slideOptionLabel(slide, index, paperAnchors) : "";
   return (
     <section className="genui-slide-deck" aria-label={formatPaperAnchorText(title, paperAnchors)}>
-      <strong>{formatPaperAnchorText(title, paperAnchors)}</strong>
+      <strong className="slide-deck-title">{formatPaperAnchorText(title, paperAnchors)}</strong>
       {!slide ? <p>暂无幻灯片。</p> : <>
         <nav className="slide-deck-navigation" aria-label="幻灯片导航">
           <Tooltip content="上一页" relationship="label">
             <Button appearance="subtle" aria-label="上一页幻灯片" disabled={index === 0} icon={<ChevronLeftRegular />} onClick={() => setSelected(index - 1)} size="small" />
           </Tooltip>
-          <OptionPicker aria-label="选择幻灯片" value={String(index)} onValueChange={(value) => setSelected(Number(value))}
-            options={slides.map((item, itemIndex) => ({ value: String(itemIndex), label: `${itemIndex + 1}. ${formatPaperAnchorText(text(item, "title", `第 ${itemIndex + 1} 页`), paperAnchors)}` }))} />
+          <OptionPicker aria-label="选择幻灯片" className="slide-deck-picker" title={currentSlideLabel} value={String(index)} onValueChange={(value) => setSelected(Number(value))}
+            options={slides.map((item, itemIndex) => ({ value: String(itemIndex), label: slideOptionLabel(item, itemIndex, paperAnchors) }))} />
           <span role="status">{index + 1} / {slides.length}</span>
           <Tooltip content="下一页" relationship="label">
             <Button appearance="subtle" aria-label="下一页幻灯片" disabled={index === slides.length - 1} icon={<ChevronRightRegular />} onClick={() => setSelected(index + 1)} size="small" />
@@ -50,7 +55,7 @@ export function SlideDeckView({ onOpenPaperAnchor, paperAnchors, slides, title }
           {markdown ? <ContentView paperAnchors={paperAnchors} content={legacyContent(markdown)} /> : <ul>
             {bullets.map((bullet, bulletIndex) => <li key={bulletIndex}><ContentView paperAnchors={paperAnchors} content={legacyContent(bullet)} /></li>)}
           </ul>}
-          <PaperAnchorReferences anchors={slideAnchors} label="本页引用原文" onOpen={onOpenPaperAnchor} />
+          <PaperAnchorReferences anchors={slideAnchors} className="slide-deck-references" label="本页引用原文" onOpen={onOpenPaperAnchor} open={false} />
         </article>
         {notes ? <div className="slide-deck-notes">
           <Button appearance="subtle" aria-expanded={showNotes} onClick={() => setShowNotes(!showNotes)} size="small">

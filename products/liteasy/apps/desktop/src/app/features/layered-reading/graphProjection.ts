@@ -4,9 +4,11 @@ import type { GraphViewState } from "./layeredReading.types";
 function levelOf(node: IntuitionGraphNode): SemanticLevel { return node.status === "complete" ? node.baseLevel : node.suggestedLevel ?? 4; }
 
 export function projectIntuitionGraph(graph: IntuitionGraphDocument, view: GraphViewState) {
-  const focus = view.focusNodeId ?? graph.rootNodeId;
   const allowedLevel = view.semanticLevel === "auto" ? 4 : view.semanticLevel;
   const visible = new Map(graph.nodes.filter((node) => levelOf(node) <= allowedLevel && (node.status === "stub" || !view.hiddenKinds.includes(node.kind))).map((node) => [node.id, node]));
+  // Lowering the level can hide the selected leaf and its entire neighborhood.
+  const focus = view.focusNodeId && visible.has(view.focusNodeId) ? view.focusNodeId
+    : visible.has(graph.rootNodeId) ? graph.rootNodeId : visible.keys().next().value ?? graph.rootNodeId;
   const neighbors = new Map<string, string[]>();
   graph.edges.forEach((edge) => {
     neighbors.set(edge.sourceNodeId, [...(neighbors.get(edge.sourceNodeId) ?? []), edge.targetNodeId]);

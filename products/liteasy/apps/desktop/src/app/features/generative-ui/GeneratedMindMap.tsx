@@ -91,10 +91,11 @@ function GeneratedMindMapBranch({
   const nextPath = new Set(path).add(node.id);
   const expanded = expandedNodeIds.has(node.id);
   const horizontal = relativeDepth < 2;
+  const singleHorizontalChild = horizontal && expanded && children.length === 1;
 
   return (
     <div
-      className={`genui-mindmap-branch ${horizontal ? "is-horizontal" : "is-vertical"} kind-${node.kind}`}
+      className={`genui-mindmap-branch ${horizontal ? "is-horizontal" : "is-vertical"}${singleHorizontalChild ? " has-single-child" : ""} kind-${node.kind}`}
       data-generated-mindmap-depth={relativeDepth}
       data-generated-mindmap-node-id={node.id}
     >
@@ -120,7 +121,7 @@ function GeneratedMindMapBranch({
         {node.evidenceIds.length > 0 ? <small>{node.evidenceIds.length} 条证据</small> : null}
       </article>
       {expanded && children.length > 0 ? (
-        <div className={`genui-mindmap-children ${horizontal ? "is-next-column" : "is-below"}`}>
+        <div className={`genui-mindmap-children ${horizontal ? "is-next-column" : "is-below"}${singleHorizontalChild ? " is-single-child" : ""}`}>
           {children.map((child) => (
             <GeneratedMindMapBranch
               byParent={byParent}

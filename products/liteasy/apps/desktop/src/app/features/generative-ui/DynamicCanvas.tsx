@@ -11,6 +11,7 @@ import { validateUIDslDocument } from "./uiDslValidator";
 import { validateUIDslUx } from "./uxValidator";
 
 type DynamicCanvasProps = {
+  displayedArtifactId?: string;
   paperAnchors?: readonly PaperAnchorEntity[];
   onOpenPaperAnchor?: (anchor: PaperAnchorEntity) => void;
   document: UIDslDocument;
@@ -335,6 +336,7 @@ function renderNode(
   }
 
   if (node.component === "ActionBar") {
+    if (!getStringArrayProp(node.props, "actionIds").some(id => actionsById.has(id))) return <span key={node.id} hidden />;
     return (
       <div className="genui-action-bar" key={node.id}>
         {getStringArrayProp(node.props, "actionIds").map((actionId) => {
@@ -361,7 +363,7 @@ function renderNode(
   return <div key={node.id}>{children}</div>;
 }
 
-export function DynamicCanvas({ document, onAction, onOpenPaperAnchor, paperAnchors = [] }: DynamicCanvasProps) {
+export function DynamicCanvas({ document, displayedArtifactId, onAction, onOpenPaperAnchor, paperAnchors = [] }: DynamicCanvasProps) {
   const validation = validateUIDslDocument(document);
   const uxValidation = validation.valid ? validateUIDslUx(document) : { errors: [], valid: true };
 
@@ -373,7 +375,9 @@ export function DynamicCanvas({ document, onAction, onOpenPaperAnchor, paperAnch
     );
   }
 
-  const actionsById = new Map(document.actions.map((action) => [action.id, action]));
+  const actionsById = new Map(document.actions
+    .filter(action => !displayedArtifactId || action.actionId !== "artifact.open_tab" || action.input.artifactId !== displayedArtifactId)
+    .map(action => [action.id, action]));
 
   return (
     <section className="genui-canvas" data-trace-id={document.audit.traceId}>

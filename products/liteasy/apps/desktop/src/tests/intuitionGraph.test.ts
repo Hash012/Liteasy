@@ -94,6 +94,11 @@ describe("CGL intuition graph", () => {
     const levelZero = projectIntuitionGraph(result.graph, { ...defaultGraphViewState, focusNodeId: "Thesis", graphRadius: 3, semanticLevel: 0 });
     expect(radiusOne.nodes.map((node) => node.id)).toEqual(["Thesis", "Mechanism"]);
     expect(levelZero.nodes.map((node) => node.id)).toEqual(["Thesis"]);
+    for (const focusNodeId of ["Detail", "removed-node"]) {
+      const reset = projectIntuitionGraph(result.graph, { ...defaultGraphViewState, focusNodeId, semanticLevel: 0 });
+      expect(reset.focusNodeId).toBe("Thesis");
+      expect(reset.nodes.map(node => node.id)).toEqual(["Thesis"]);
+    }
   });
 });
 
@@ -113,4 +118,130 @@ test("builds graph nodes and edges from the evidence-backed outline", async () =
   expect(graph.edges).toMatchObject([{ sourceNodeId: "node-1", targetNodeId: "node-2", evidenceIds: ["e1"] }]);
   expect(validateIntuitionGraph(graph)).toEqual({ valid: true, errors: [] });
   expect(() => createOutlineGraph({ analysis, outline: { ...outline, nodes: [{ ...outline.nodes[0], evidenceIds: ["unknown"] }] }, artifactId: "artifact-1", workId: "paper-1" })).toThrow("证据");
+});
+
+test("builds a validated graph from a multi-root outline and caps deep semantic levels", async () => {
+  const { createOutlineGraph } = await import("../app/features/intuition-graph/createBaseGraph");
+  const { validateIntuitionGraph } = await import("../app/features/intuition-graph/intuitionGraphValidator");
+  const { IntuitionGraphDocumentSchema } = await import("../app/features/intuition-graph/intuitionGraph.schema");
+  const analysis = {
+    evidence: [{ id: "e1", quote: "Transformer uses attention." }],
+    run: { id: "analysis-1", completedAt: "2026-10-27T00:00:00.000Z" }
+  } as Parameters<typeof createOutlineGraph>[0]["analysis"];
+  const nodes = [
+    { id: "left", parentId: null, label: "左根", evidenceIds: ["e1"] },
+    { id: "right", parentId: null, label: "右根", evidenceIds: ["e1"] },
+    ...Array.from({ length: 6 }, (_, index) => ({
+      id: `deep-${index}`,
+      parentId: index === 0 ? "left" : `deep-${index - 1}`,
+      label: `深层 ${index}`,
+      evidenceIds: ["e1"]
+    }))
+  ];
+  const outline = { version: "liteasy.authored-artifact/v1" as const, kind: "outline" as const, title: "论文", nodes };
+  const graph = createOutlineGraph({ analysis, outline, artifactId: "artifact-1", workId: "paper-1" });
+  expect(graph.rootNodeId).toBe("root");
+  expect(graph.nodes[0]).toMatchObject({ id: "root", kind: "thesis", baseLevel: 0, label: "论文", evidenceIds: ["e1"] });
+  expect(graph.nodes.slice(3).map((node) => node.status === "complete" ? node.baseLevel : -1))
+    .toEqual([2, 3, 4, 4, 4, 4]);
+  expect(graph.edges.filter((edge) => edge.sourceNodeId.startsWith("node-")).map((edge) => edge.kind))
+    .toEqual(["expands", "expands", "expands", "explains", "explains", "explains"]);
+  expect(IntuitionGraphDocumentSchema.safeParse(graph).success).toBe(true);
+  expect(validateIntuitionGraph(graph)).toEqual({ valid: true, errors: [] });
+});
+
+test("rejects cyclic or orphaned outlines before deriving graph levels", async () => {
+  const { createOutlineGraph } = await import("../app/features/intuition-graph/createBaseGraph");
+  const analysis = {
+    evidence: [{ id: "e1", quote: "Transformer uses attention." }],
+    run: { id: "analysis-1", completedAt: "2026-10-27T00:00:00.000Z" }
+  } as Parameters<typeof createOutlineGraph>[0]["analysis"];
+  const outline = (nodes: { id: string; parentId: string | null; label: string; evidenceIds: string[] }[]) => ({
+    version: "liteasy.authored-artifact/v1" as const, kind: "outline" as const, title: "论文", nodes
+  });
+  expect(() => createOutlineGraph({ analysis, artifactId: "artifact-1", workId: "paper-1", outline: outline([
+    { id: "a", parentId: "b", label: "甲", evidenceIds: ["e1"] },
+    { id: "b", parentId: "a", label: "乙", evidenceIds: ["e1"] }
+  ]) })).toThrow("层级无效或过深");
+  expect(() => createOutlineGraph({ analysis, artifactId: "artifact-1", workId: "paper-1", outline: outline([
+    { id: "a", parentId: null, label: "甲", evidenceIds: ["e1"] },
+    { id: "b", parentId: "missing", label: "乙", evidenceIds: ["e1"] }
+  ]) })).toThrow("层级无效或过深");
+});
+
+test("builds evidence-backed base graphs from valid references and rejects fabricated or missing evidence", async () => {
+  const { createEvidenceBackedBaseGraph } = await import("../app/features/intuition-graph/createBaseGraph");
+  const { validateIntuitionGraph } = await import("../app/features/intuition-graph/intuitionGraphValidator");
+  const claim = (id: string, evidenceIds: string[], text: string) => ({ analysisRunId: "analysis-1", evidenceIds, id, stance: "unverified" as const, text });
+  const analysis = {
+    evidence: [{ id: "e1", quote: "Transformer uses attention.", summary: "注意力机制", terms: ["Attention", "A".repeat(90)] }],
+    claims: [claim("c1", ["e1"], "Transformer 使用注意力")],
+    run: { id: "analysis-1", completedAt: "2026-10-27T00:00:00.000Z", query: "论文问题" }
+  } as unknown as Parameters<typeof createEvidenceBackedBaseGraph>[0]["analysis"];
+  const graph = createEvidenceBackedBaseGraph({ analysis, artifactId: "artifact-1", workId: "work-1" });
+  expect(validateIntuitionGraph(graph)).toEqual({ valid: true, errors: [] });
+  expect(graph.nodes.every((node) => node.status === "complete" && node.evidenceIds.every((id) => id === "e1"))).toBe(true);
+  const evidenceNode = graph.nodes.find((node) => node.id === "Evidence-1");
+  expect(evidenceNode?.status === "complete" && evidenceNode.tags.every((tag) => tag.length <= 80)).toBe(true);
+  const fabricated = { ...analysis, claims: [claim("bad", ["missing"], "伪造结论")] } as typeof analysis;
+  const clean = createEvidenceBackedBaseGraph({ analysis: fabricated, artifactId: "artifact-1", workId: "work-1" });
+  expect(clean.nodes.every((node) => node.status === "complete" && node.evidenceIds.every((id) => id === "e1"))).toBe(true);
+  expect(clean.nodes[0].label).toBe("论文问题");
+  const empty = { ...analysis, evidence: [], claims: [] } as typeof analysis;
+  expect(() => createEvidenceBackedBaseGraph({ analysis: empty, artifactId: "artifact-1", workId: "work-1" })).toThrow("证据");
+});
+
+test("keeps a maximum-size multi-root outline within graph document limits", async () => {
+  const { createOutlineGraph } = await import("../app/features/intuition-graph/createBaseGraph");
+  const { validateIntuitionGraph } = await import("../app/features/intuition-graph/intuitionGraphValidator");
+  const analysis = {
+    evidence: [{ id: "e1", quote: "Transformer uses attention." }],
+    run: { id: "analysis-1", completedAt: "2026-10-27T00:00:00.000Z" }
+  } as Parameters<typeof createOutlineGraph>[0]["analysis"];
+  const nodes = Array.from({ length: 1200 }, (_, index) => ({
+    id: `n${index}`,
+    parentId: index < 2 ? null : `n${Math.floor(index / 2)}`,
+    label: `节点 ${index}`,
+    evidenceIds: ["e1"]
+  }));
+  const outline = { version: "liteasy.authored-artifact/v1" as const, kind: "outline" as const, title: "论文", nodes };
+  const graph = createOutlineGraph({ analysis, outline, artifactId: "artifact-1", workId: "paper-1" });
+  expect(graph.nodes).toHaveLength(1201);
+  expect(graph.edges).toHaveLength(1200);
+  expect(validateIntuitionGraph(graph)).toEqual({ valid: true, errors: [] });
+});
+
+test("normalizes artifact ids into schema-valid provenance trace ids", async () => {
+  const { createEvidenceBackedBaseGraph, createOutlineGraph } = await import("../app/features/intuition-graph/createBaseGraph");
+  const { validateIntuitionGraph } = await import("../app/features/intuition-graph/intuitionGraphValidator");
+  const { IntuitionGraphDocumentSchema } = await import("../app/features/intuition-graph/intuitionGraph.schema");
+  const analysis = {
+    evidence: [{ id: "e1", quote: "Transformer uses attention.", summary: "注意力机制", terms: [] }],
+    claims: [],
+    run: { id: "analysis-1", completedAt: "2026-10-27T00:00:00.000Z", query: "论文问题" }
+  } as unknown as Parameters<typeof createOutlineGraph>[0]["analysis"];
+  const outline = {
+    version: "liteasy.authored-artifact/v1" as const,
+    kind: "outline" as const,
+    title: "论文",
+    nodes: [{ id: "root", parentId: null, label: "核心", evidenceIds: ["e1"] }]
+  };
+  const cases: [string, string][] = [
+    ["artifact-1", "artifact-1"],
+    ["artifact.2026", "artifact-2026"],
+    ["42.artifact", "trace-42-artifact"],
+    [`${"a".repeat(119)}.tail`, `${"a".repeat(119)}-`],
+    ["__leading.9", "trace-__leading-9"],
+    [".", "trace--"]
+  ];
+  for (const [artifactId, expectedTraceId] of cases) {
+    const graph = createOutlineGraph({ analysis, outline, artifactId, workId: "paper-1" });
+    const base = createEvidenceBackedBaseGraph({ analysis, artifactId, workId: "paper-1" });
+    expect(graph.provenance.traceId).toBe(expectedTraceId);
+    expect(base.provenance.traceId).toBe(expectedTraceId);
+    expect(IntuitionGraphDocumentSchema.safeParse(graph).success).toBe(true);
+    expect(IntuitionGraphDocumentSchema.safeParse(base).success).toBe(true);
+    expect(validateIntuitionGraph(graph)).toEqual({ valid: true, errors: [] });
+    expect(validateIntuitionGraph(base)).toEqual({ valid: true, errors: [] });
+  }
 });
