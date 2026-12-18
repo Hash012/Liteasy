@@ -213,3 +213,13 @@ test("rejects an enabled generated catalog entry without a compiler", () => {
     /visualization_compiler_invalid/
   );
 });
+
+test("Chinese reading locale controls graph text independently of English evidence", () => {
+  const instance = registry();
+  for (const locale of ["zh-CN", "中文"]) {
+    const { prompt } = instance.providerPayload("semantic_graph", { ...source, locale });
+    assert.match(prompt, /relationship labels and accessibility summaries in Chinese/);
+    assert.match(prompt, /Bounded evidence/);
+  }
+  assert.doesNotMatch(instance.providerPayload("semantic_graph", { ...source, locale: "en" }).prompt, /in Chinese/);
+});
