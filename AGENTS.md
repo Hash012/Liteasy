@@ -2,13 +2,15 @@
 
 ## 项目结构与模块组织
 
-三个产品主体位于 `products/`：`liteasy/` 是桌面软件与正式业务 API，`intuecho/` 是论坛 Web/API/契约，`marketing/` 是独立营销站。公共账号生命周期适配器位于 `platform/identity-service/`；部署入口位于 `deployment/`；本地开发服务、工具和测试数据位于 `development/`；文档位于 `docs/`；历史材料位于 `archive/`。
+三个产品主体位于 `products/`：`liteasy/` 桌面软件，`intuecho/` 是论坛，`marketing/` 营销站。公共账号生命周期适配器 `platform/identity-service/`；部署入口 `deployment/`；本地开发服务、工具和测试数据位于 `development/`；文档位于 `docs/`；历史材料位于 `archive/`。
 
 桌面端为 Tauri + React + TypeScript，位于 `products/liteasy/apps/desktop/`。界面壳层在 `src/app/layout/`，跨功能编排在 `src/app/controllers/`，领域模块在 `src/app/features/`，全局样式在 `src/app/styles/`，测试在 `src/tests/`；Rust 宿主在 `src-tauri/`。
 
 `development/dev-cloud/` 是仅限本地的真实开发 API。`products/liteasy/services/api/` 是 PostgreSQL/S3 正式服务边界；不得把 readiness 或仓库实现描述为生产环境已验收。`products/intuecho/services/api/` 使用独立业务数据库，不得与 Liteasy API 共享连接池或凭据。
 
 保持桌面依赖方向：`layout -> controllers -> features -> shared types / clients`。`AppShell` 只负责组合；跨模块行为进入 controller。
+
+除非用户指定，不主动更新用户手册和语言包。新功能用中文兜底。
 
 ## 构建、测试与开发命令
 
@@ -76,10 +78,10 @@ GitHub `main` 的 `7c0da2c` 提交引入的 Fluent 2 图标与布局是产品界
 
 - `products/liteasy/packages/shared/*.schema.json` 必须由 `.gitattributes` 统一为 `text eol=lf`，生成器保持 LF 输出。新增生成文本文件时同时确认换行策略；不要依赖开发机的 `core.autocrlf` 默认值。
 - 修改 schema 定义或生成器后，运行对应生成命令并提交应受版本控制的产物；再次生成应得到相同内容。出现批量 modified 时先比较实际内容与 `git ls-files --eol`，区分内容变化和 CRLF/LF 漂移。换行规则变更只对相关路径执行 `git add --renormalize`，检查暂存差异。
-- `check-clean` 会同时拒绝已暂存、未暂存和未跟踪的变化。有意修改锁文件或 schema 时，先审查并提交，再在干净提交上重新生成、检查；也可在隔离的临时提交/worktree 上验证。不能把“已暂存”当作 clean，不能为过门禁丢弃正确的生成结果。
-- 涉及桌面构建、依赖或生成契约的修改，在提交后、推送前运行原有检查（桌面目录）：`node ../../../../.github/scripts/check-clean.mjs package-lock.json src-tauri/Cargo.lock ../../packages/shared`。如果已经在相同代码上通过 `ci:contracts`，无需重复运行。不得删除此门禁、缩小范围规避失败、添加 `continue-on-error`，或把生成器改成输出 CRLF。
-- 新增或重命名模块时禁止文件名仅大小写不同，所有 import 必须与磁盘名称大小写一致；仅大小写重命名通过中间文件名执行 `git mv`。用 `ci:smoke` 检查命名和 Tauri 资源，安装器需要的资源必须受 Git 跟踪，不能仅存在于本地。
-- 版本变更必须同步 `package.json`、`package-lock.json` 的根版本和根包版本、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 的应用包版本、`src-tauri/tauri.conf.json`。交付前核对现有 release/tag 与已交付版本，选择未占用且更高的版本；不要因模板或合并回退应用版本，也不要顺带更新无关依赖。
+- `check-clean` 会同时拒绝已暂存、未暂存和未跟踪的变化。有意修改锁文件或 schema 时，先审查并提交，再在干净提交上重新生成、检查；也可在隔离的临时提交/worktree 上验证。
+- 涉及桌面构建、依赖或生成契约的修改，在提交后、推送前运行原有检查（桌面目录）：`node ../../../../.github/scripts/check-clean.mjs package-lock.json src-tauri/Cargo.lock ../../packages/shared`。如果已经在相同代码上通过 `ci:contracts`，无需重复运行。
+- 新增或重命名模块时禁止文件名仅大小写不同，所有 import 必须与磁盘名称大小写一致；仅大小写重命名通过中间文件名执行 `git mv`。用 `ci:smoke` 检查命名和 Tauri 资源，安装器需要的资源必须受 Git 跟踪。
+- 版本变更必须同步 `package.json`、`package-lock.json` 的根版本和根包版本、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 的应用包版本、`src-tauri/tauri.conf.json`。
 
 ## 提交与拉取请求
 
