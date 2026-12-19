@@ -22,6 +22,8 @@ jobs:
         run: bash .github/scripts/lint-workflows.sh
       - name: Check CI result gate
         run: node --test .github/scripts/*.test.mjs
+      - name: Check reviewed UI control sources before installing dependencies
+        run: node --test development/scripts/agent-check/ui-control-sources.test.mjs
       - uses: ./.github/actions/setup-desktop
       - name: Verify resources, generated contracts and TypeScript
         working-directory: products/liteasy/apps/desktop

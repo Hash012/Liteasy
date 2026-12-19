@@ -17,6 +17,7 @@ description: 修改 Liteasy 仓库、编写测试、准备提交或 PR、推送�
 | --- | --- |
 | 准备分支或 PR 标题 | `node development/scripts/agent-check.mjs names --branch "$branch" --pr-title "$title"`。使用拟定的短分支名和单行标题。提醒不代表获得建分支或发布授权。 |
 | 调试未提交改动 | `node development/scripts/agent-check.mjs --base HEAD --json`。仅限本地排查，已提交的改动不在范围内。 |
+| 已审控件所在文件变动，包括营销页下载配置 | 在根目录执行 `node --test development/scripts/agent-check/ui-control-sources.test.mjs`。整文件内容变更会使原审查记录失效。按失败提示复核控件并运行对应验收用例，核实后只更新相关记录的 `reviewedGitBlob`，不要批量刷新。新增或删除控件仍需完整 UI 检查。 |
 | 提交前 | `node development/scripts/agent-check.mjs`。默认依次采用本地 `origin/main`、`main`、`HEAD`，确认显示的基线与本次任务一致。 |
 | 交付 PR 或推送前 | `node development/scripts/agent-check.mjs --base "$base" --pr-title "$title" --json`。`base` 用目标分支已核实的本地引用或 SHA。核对 `scope.base` 和 `scope.head`，在实际推送的最终提交上检查安装包标记。另查 PR 正文和标签。 |
 | Rust 格式或 UI 边界排查 | `node development/scripts/agent-check.mjs rust --base "$base"` 或 `node development/scripts/agent-check.mjs ui --base "$base"`。Rust 检查整个改动文件，清单或格式配置可能扩大范围。UI 规则或清单改动触发全量边界检查。加 `--all` 可主动检查存量，分开记录历史与新增问题。 |
