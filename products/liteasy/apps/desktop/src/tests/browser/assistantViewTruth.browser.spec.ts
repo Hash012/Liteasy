@@ -82,9 +82,13 @@ test("bottom assistant reserves height for messages and keeps sessions and conte
   await page.getByRole("button", { name: "上下文 1", exact: true }).click();
   const context = page.getByLabel("对话上下文", { exact: true });
   await expect(context).toContainText("并行图压缩论文");
-  expect((await transcript.boundingBox())!.height).toBeGreaterThan(140);
+  // The focus trap hides the background from assistive technology while it still occupies space.
+  const backgroundTranscript = pane.getByRole("log", { name: "对话消息", includeHidden: true });
+  await expect(backgroundTranscript).toBeVisible();
+  expect((await backgroundTranscript.boundingBox())!.height).toBeGreaterThan(140);
   await context.getByRole("button", { name: "移除上下文：并行图压缩论文", exact: true }).click();
   await page.keyboard.press("Escape");
+  await expect(transcript).toBeVisible();
   await expect(page.getByRole("button", { name: "上下文 0", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "近期会话", exact: true }).click();
   const recent = page.getByLabel("近期会话", { exact: true });
