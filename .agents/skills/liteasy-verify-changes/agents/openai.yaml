@@ -1,0 +1,3 @@
+interface:
+  display_name: "修改验证"
+  short_description: "运行仓库检查，按改动范围选择测试、构建、契约和提交前验证"

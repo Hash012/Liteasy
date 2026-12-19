@@ -1,0 +1,3 @@
+interface:
+  display_name: "Rust 审查"
+  short_description: "从前端调用追踪宿主行为，复核任务取消、资源释放与错误恢复"

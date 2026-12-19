@@ -1,0 +1,3 @@
+interface:
+  display_name: "视觉设计建议"
+  short_description: "根据现有界面与用户任务，给出符合 Fluent 2 的视觉和交互建议"

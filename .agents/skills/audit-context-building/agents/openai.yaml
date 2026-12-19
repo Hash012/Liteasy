@@ -1,0 +1,3 @@
+interface:
+  display_name: "审查上下文"
+  short_description: "从用户操作梳理调用链、状态归属和跨模块假设，为审查定位证据"
