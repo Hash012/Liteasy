@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { mockFocusLayout } from "./fixtures/mockFocusLayout";
 import { AssistantSessionController as AssistantPane } from "../app/controllers/assistant/AssistantSessionController";
 import { getGenerationPrompt } from "../app/features/ai-prompts/generationPrompts";
 import type { AssistantContextToken } from "../app/features/assistant/assistant.types";
@@ -38,11 +39,12 @@ function placeCaret(input: HTMLTextAreaElement, value: string, caret: number) {
 }
 
 async function selectNoteInBrowser(user: ReturnType<typeof userEvent.setup>) {
+  // Tabster needs layout to focus a child and keep the open dialog accessible in jsdom.
+  onTestFinished(mockFocusLayout());
   await user.click(screen.getByRole("button", { name: "添加上下文" }));
-  // Fluent moves focus into the dialog asynchronously on first open.
-  const dialog = await screen.findByRole("dialog", { name: "上下文资产浏览器" }, { timeout: 3000 });
+  const dialog = await screen.findByRole("dialog", { name: "上下文资产浏览器" });
   const browser = within(dialog);
-  await user.click(await browser.findByRole("checkbox", { name: "选择 CicN" }, { timeout: 3000 }));
+  await user.click(await browser.findByRole("checkbox", { name: "选择 CicN" }));
   return browser;
 }
 
@@ -58,7 +60,7 @@ test.each(["mention", "browser", "path", "drop"])("%s inserts the name in prose 
   await waitFor(() => expect(input).toHaveValue("往 CicN 里面写入 hello"));
   expect(container.querySelector(".assistant-input-highlight .assistant-inline-context")).toHaveTextContent("CicN");
   if (source === "browser") await user.click(screen.getAllByRole("button", { name: "返回对话" })[0]);
-  await user.click(screen.getByRole("button", { name: "发送" }));
+  await user.click(await screen.findByRole("button", { name: "发送" }));
   await screen.findByText("已处理。");
   expect(submit.mock.calls[0][0]).toMatchObject({ input: { message: "往 CicN 里面写入 hello" }, contextRefs: note.contextRefs });
   expect(container.querySelector(".assistant-user-message-content strong.assistant-inline-context")).toHaveTextContent("CicN");
