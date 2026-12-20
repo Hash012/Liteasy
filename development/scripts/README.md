@@ -25,7 +25,8 @@ node development/scripts/agent-check.mjs ui --browser
 
 | 检查 | 范围与准备 |
 | --- | --- |
-| `names` | `--branch` 接受 Git 合法短分支名，默认检查当前分支。仅在传入 `--pr-title` 时检查非空单行标题。分支 `组名/短横线描述` 与标题 `type(scope): 动作和对象` 属于建议，scope 可省略。复用[安装包策略](../../.github/scripts/installer-policy.mjs)提醒标题及比较范围内的 HEAD 标记。不会读取线上 PR 正文或标签。 |
+| `names` | `--branch` 接受 Git 合法短分支名，默认检查当前分支。仅在传入 `--pr-title` 时检查非空单行标题。分支 `组名/短横线描述` 与标题 `type(scope): 动作和对象` 属于建议，scope 可省略。安装包仅由维护者手动选择平台。 |
+| `ci` | 用[远端共用的范围选择器](../../.github/scripts/ci-scope.mjs)预览正式 PR 的检查。用 `--json` 查看 `scope.ci` 及选择原因。不会运行 CI 或生成安装包。实际合并候选变化时远端还会补验。 |
 | `rust` | 使用 rustup 和 [Windows workflow](../../.github/workflows/desktop-windows.yml) 固定的 rustfmt，按 Cargo.toml 的 edition 执行 `rustfmt --check`。检查 Liteasy 改动的整个源文件，跳过模块递归。清单或格式配置变更会扩大到对应目录。`--all` 覆盖产品内全部 Rust 源码。 |
 | `ui` | 使用[桌面 Node 版本](../../products/liteasy/apps/desktop/.nvmrc)，依赖缺失时在桌面目录执行 `npm ci`。复用现有控件决策、界面清单和边界检查，包括产品及开发脚本内嵌的控件。桌面代码另查 feature 对 layout 的反向依赖，提醒图标、键盘、主按钮层级、常驻文案、面板圆角和焦点样式问题。默认比较前后代码，按出现次数扣除旧提醒。UI 规则或清单改动会运行原有全量边界检查。`--all` 同时扫描存量设计问题。 |
 | `--browser` | 显式加跑 `progressiveDisclosure` 和 `controlReviewV2` 两组 Playwright 测试，需安装对应 Chromium 或设置 `PLAYWRIGHT_EXECUTABLE_PATH`。使用本次启动的本地 Vite 实例，截图和 `playwright.json` 保存在桌面 `test-results/agent-check-*/`。只跑一组、跳过用例或出现不稳定结果时不能判为通过。用例覆盖面板缩放、触控、键盘、焦点和草稿等交互。 |

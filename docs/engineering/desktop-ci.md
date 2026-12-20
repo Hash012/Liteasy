@@ -1,99 +1,53 @@
-# 桌面基础 CI 与按需 Windows 安装包
+# PR 检查和手动构建
 
-普通分支提交、PR 和 merge queue 运行 **Desktop CI** 的基础检查。只有明确请求时才运行完整测试、Windows Release 编译和 NSIS 打包。最终检查 **Desktop CI ready** 汇总本次所选流程；失败、取消、跳过或缺失的必要任务不能产生通过结果。
+## 日常协作
 
-## 如何触发
+先开草稿，准备好后点 **Ready for review**。维护者审核代码，确认当前合并候选的 **CI ready** 已通过再合并。贡献者无需添加标签、填写特殊提交消息或选择平台。
 
-| 操作 | 执行流程 |
+| 操作 | 自动检查 |
 | --- | --- |
-| 普通 branch push / PR / merge group | 基础 CI |
-| push 的最新 commit message 包含 `[build-installer]` 或 `[windows-installer]` | 完整测试与 Installer |
-| PR 当前标题或正文包含上述标记 | 完整测试与 Installer |
-| PR 带 `build-installer` 或 `windows-installer` 标签 | 完整测试与 Installer |
-| Desktop CI → Run workflow，勾选 `build-installer` | 完整测试与 Installer |
-| Build Windows installer → Run workflow | 完整测试与 Installer |
+| 只推普通开发分支、更新草稿 | 不启动验证任务 |
+| 打开、更新、重新打开正式 PR，草稿转正式，改目标分支 | 验证完整 PR 与目标分支的合并候选。同一 PR 只保留最新一轮 |
+| 仅改标题、正文或标签 | 不触发测试，不打断在跑的候选 |
+| 转回草稿或关闭 | 取消该 PR 的旧一轮 |
+| 合并队列 | 检查队列的组合提交 |
+| 合入 main | 从已验证的主线祖先累计差异。只有相同基线和文件树、可信规则及对应 PR 门禁实际通过时才复用。直推或证据不足时补验，首次运行或历史不可用时扩大检查 |
 
-标记和标签不区分大小写，提交/PR 文本中的标记必须带方括号。例如：
+[CI 入口](../../.github/workflows/desktop-ci.yml)先检查 Git 差异、文件格式和普通文档的相对链接，再调用[范围选择器](../../.github/scripts/ci-scope.mjs)。改名包含原路径和新路径。只改说明文档时没有产品任务，仍会产生独立的轻量汇总结论。必需任务失败、跳过、取消、报告缺失时不能放行。PR 只读，无发布凭据。工作流本身不会配置远端分支保护。需要强制合入规则时，选择 `CI ready`，并要求候选与目标分支保持最新或启用合并队列。
 
-```text
-fix: repair desktop data migration [build-installer]
-```
+## 本地预览与复现
 
-push 只读本次 **HEAD commit** 的消息，不因为批量推送里某个旧提交有标记而重打包。PR 读当前标题、正文、标签，不扫描提交历史或评论；PR 修改标题/正文、添加/移除标签和新提交均重新判定。保留 PR 标记意味着后续更新继续完整构建，移除全部标记后回到基础流程。merge queue 默认只运行基础流程。
-
-**普通 main/fallback 提交和 `v*` 标签不再直接触发旧的安装包工作流。** 版本发布也需显式请求；可先对待发布提交使用上述标记，或使用 GitHub CLI 的 `gh workflow run windows-installer.yml --ref <tag>` 从标签构建。Actions 手动入口需要工作流已存在于默认分支。
-
-## 两档检查
-
-| 检查 | 基础 CI | 完整 Installer |
-| --- | --- | --- |
-| Workflow 语法及触发/汇总逻辑回归 | 是 | 是 |
-| 锁定 npm 依赖安装、图标/NSIS 资源存在且受 Git 管理 | 是 | 是 |
-| TypeScript、生成 schema 与仓库一致 | 是 | 是 |
-| Windows 文件名大小写冲突、资源契约回归 | 是 | 是 |
-| Windows Rust 开发模式编译（含测试代码类型检查） | 是 | — |
-| 完整桌面测试（两分片） | — | 是 |
-| 生产前端及发布端点校验 | — | 是 |
-| Windows Rust 宿主测试实际运行 | — | 是 |
-| 默认 custom-protocol 特性、Release EXE 编译与链接 | — | 是 |
-| NSIS 打包与安装包上传 | — | 是 |
-
-基础 Windows 命令是 `cargo check --locked --all-targets --no-default-features`：使用现有 `devUrl` 对应的真实开发模式，不创建虚假 dist，不运行 Vite、宿主测试、Release 链接或 NSIS。它可以提前发现 Windows 条件编译、类型、依赖、构建脚本和当前图标资源的问题，但不能证明生产资源嵌入、Release 链接或打包成功。
-
-文件名大小写回归单独执行，覆盖曾造成 `PdfAnnotationReview.tsx` 与 `pdfAnnotationReview.ts` 在 Windows 冲突的问题。`tsc` 本身排除测试目录，不能替代此检查。资源验证当前覆盖图标和 NSIS 显式文件项；未来新增 `bundle.resources`/`externalBin` 时需要扩展检查。
-
-生成文件和锁文件使用 Git 状态检查，已暂存、未暂存以及新生成但未追踪的 schema 都会报错。完整流程只在前端全部成功后启动 Windows 打包；没有自动重试失败测试或 `continue-on-error`。
-
-## 共用配置与缓存
-
-- `.github/workflows/desktop-ci.yml`：事件判定、两档路由、汇总结果。
-- `.github/workflows/desktop-frontend.yml`：基础前端检查，按 `full-tests` 加载两分片完整测试。
-- `.github/workflows/desktop-windows.yml`：共用 Windows 环境，按 `build-installer` 选择开发编译或完整构建。
-- `.github/workflows/windows-installer.yml`：保留手动入口，复用同一套完整流程。
-- `.github/actions/setup-desktop/action.yml`：共用 Node 版本、npm lockfile 和安装方式。
-- `.github/scripts/installer-policy.mjs`：从事件 JSON 读取标记，只输出固定布尔值，事件原文不进入 shell。
-
-Node 由桌面 `.nvmrc` 指定，Rust 固定 1.98.1，Windows runner 使用 `windows-2025-vs2026`；Actions 固定提交 SHA。Windows 发布端点与 Rust 参数在共用 Windows 工作流中定义，避免两档配置分叉。Summary 记录工具链和镜像版本。
-
-npm 缓存下载包，但每次仍执行 `npm ci`；Cargo 缓存依赖，键包含工具链、锁文件和镜像环境。应用 crate 根据当前代码重新编译，缓存不替代验证。普通 PR 只恢复 Cargo 缓存；分支 push 可以保存。基础 `check` 与 Release 使用不同编译 profile，不能承诺缓存后完整构建无编译成本。
-
-同一事件/ref 的新运行会取消旧运行；push 和 PR 分别检查提交与模拟合并结果，可能各跑一次。同一个 PR 标记更新会取消此前该 PR 的运行。冷缓存仍可能需要安装依赖和编译 Rust；实际耗时须由 GitHub 首次运行记录。
-
-## 验证边界与仓库设置
-
-- 基础绿灯代表基础检查通过；完整绿灯代表本次完整测试、Release 编译和 NSIS 打包通过。两者均不替代 Windows 安装/升级、UI 及真实模型服务验收。
-- fork PR 使用普通 `pull_request` 和 `contents: read`，不采用 `pull_request_target`，不传发布密钥。fork 首次运行仍受 GitHub 的审批策略约束。
-- 可把 `Desktop CI ready` 配置为 main 的 required check，并使用最新分支要求或 merge queue。此代码变更没有自动修改远端 Ruleset/Branch protection；该检查平时只要求基础档。
-- 这里只覆盖桌面/Windows 构建边界，不代表 Liteasy API、Intuecho、marketing 等独立服务的完整 CI。
-
-## 本地复现
-
-从仓库根目录：
+在仓库根执行以下命令。`--base` 指向本地已核实的目标引用。预览使用共同祖先到工作区的差异，GitHub 还会核对实际合并候选。
 
 ```bash
+node development/scripts/agent-check.mjs ci --base origin/main --json
 bash .github/scripts/lint-workflows.sh
 node --test .github/scripts/*.test.mjs
 ```
 
-在 `products/liteasy/apps/desktop` 使用 `.nvmrc` 指定的 Node：
+复现桌面失败时，先在桌面目录安装锁定依赖，浏览器场景还需匹配的 Chromium。回到仓库根执行下列对应命令。参数 `0` 表示按本地变更选择用例。CI 显示全量分片时，把 `0` 换为失败分片的编号 `1` 或 `2`。本地没有相关浏览器场景时无需运行第二条。
 
 ```bash
-npm ci --no-audit --no-fund
-npm run ci:contracts
-npm run ci:smoke
-cargo check --locked --all-targets --no-default-features --manifest-path src-tauri/Cargo.toml
+node .github/scripts/run-desktop-tests.mjs unit 0 origin/main
+node .github/scripts/run-desktop-tests.mjs browser 0 origin/main
 ```
 
-最后一条只有在 Windows 执行才能验证 Windows 分支。本地 Linux 可证明开发模式无需 dist，但不能代替 MSVC 验证。完整构建命令、发布端点及顺序见共用 Windows workflow；前端全量测试可运行 `npm test -- --shard=1/2` 和 `npm test -- --shard=2/2`。
+- 桌面变更验证契约、类型、冒烟、前端构建和相关单测。Vitest 按导入关系选用例，范围不清时扩大到整个模块。局部界面跑相关真实浏览器场景，公共布局跑现有浏览器清单。控件审查继续核对完整来源与新增项。
+- 官网、论坛、扩展和本地开发服务按实际使用方运行。桌面渲染器需验证管理端，批注同步需验证两个原生宿主。相关服务变更额外验证临时数据库、迁移和具名用例。数据库测试仅使用隔离的本地测试库。
+- 预发布环境的 README 受部署测试约束。改它或部署模板时验证配置解析和操作说明。普通说明文档只做轻量检查。Review MCP 和推荐引擎各有独立的模块测试。
+- Windows 原生检查包括开发模式编译、真实前端和宿主测试。Android 原生检查包括 ARM64 编译、协议单测和设备测试源码编译。日常检查均不制作安装包。
 
-参考：[GitHub 触发事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)、[复用工作流](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)、[缓存可见性](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)、[官方 Windows runner 镜像](https://github.com/actions/runner-images)、[Rust 1.98.1](https://github.com/rust-lang/rust/releases/tag/1.98.1)。
+桌面目录使用 `.nvmrc` 指定的 Node，依赖用 `npm ci`，Rust 版本见 [Windows 工作流](../../.github/workflows/desktop-windows.yml)。按[验证指引](../../.agents/skills/liteasy-verify-changes/SKILL.md)运行受影响用例、`npm run ci:smoke`、`npm run build` 和干净提交上的 `npm run ci:contracts`。大小写、受跟踪的安装资源、锁文件及生成 schema 的洁净检查继续生效。
 
+## 需要安装包时
 
-## 本次本地验证（2026-09-16）
+维护者进入 **Actions → Build → Run workflow**，选择默认分支，或已在该分支历史上的标签。勾选至少一个平台。工作流文件需要先存在于默认分支，目标版本也需含新入口。旧提交标记、PR 标签和普通版本标签推送均不会代替手动操作。
 
-- actionlint 1.7.12：所有 workflow/action 语法通过。
-- Node CI 脚本测试：76 项通过，覆盖事件策略、YAML 路由约束、失败汇总及真实 Git 仓库中的文件漂移。
-- `npm run ci:contracts` 通过；`npm run ci:smoke` 的 8 项资源/大小写测试通过。
-- 将 `TAURI_CONFIG.build.frontendDist` 显式指向不存在的目录后，Linux `cargo check --locked --all-targets --no-default-features` 通过，证实轻量路径无需生产 dist；未声称完成 Windows 验证。
-- `npm run build` 通过，生产资源检查 152 项通过；保留既有大 chunk 提示。
-- 本地前端命令使用 Node 20.20.2，Cargo 使用 Rust 1.98.0；GitHub workflow 仍使用上述固定 Node/Rust 配置。Windows runner 与完整 Installer 的新路由尚待提交推送后首次运行验证。
+| [Build](../../.github/workflows/build.yml) 输入 | 验证范围 |
+| --- | --- |
+| `windows` | 真实生产前端与服务端点、Windows 宿主测试、基准、最终 Release 链接、NSIS、安装与启动、洁净检查和上传 |
+| `macos`、`linux` | 对应原生平台的内部候选包。签名、公证、真实设备体验另行验收 |
+| `android` | 移动端与原生检查、调试 APK、ARM64 和 16 KiB 对齐验证、设备测试 APK 及上传 |
+| `use-rust-cache` | Linux、macOS 可选的依赖缓存，不选择任何平台时仍会失败 |
+
+多个桌面平台共用一次完整前端验证，包括两片 Vitest 和两片浏览器清单。各平台用自己的端点与工具链构建。Windows 最终链接与 NSIS 之间不得执行可能覆盖 EXE 的 Cargo 命令。安装启动自动化通过后仍需人工确认关键使用路径。

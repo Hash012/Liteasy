@@ -56,7 +56,7 @@ test("failed, cancelled, missing and skipped build requirements cannot report a 
 });
 
 test("candidate aggregate fails for every omitted required layer", () => {
-  const jobs = Object.fromEntries(["select", "frontend", "candidate"].map((id) => [id, { result: "success" }]));
+  const jobs = Object.fromEntries(["select", "candidate"].map((id) => [id, { result: "success" }]));
   requireCandidateSuccess(jobs);
   for (const id of Object.keys(jobs)) {
     for (const result of ["skipped", "failure", "cancelled", undefined]) assert.throws(() => requireCandidateSuccess({ ...jobs, [id]: { result } }));

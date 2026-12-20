@@ -1,11 +1,12 @@
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
-import { changes, checkBranch, checkDiff, checkPush, checkTitle, comparison } from "./agent-check/repository.mjs";
+import { changes, checkBranch, checkDiff, checkTitle, comparison } from "./agent-check/repository.mjs";
 
 const help = `用法
-  node development/scripts/agent-check.mjs [names|rust|ui] [选项]
+  node development/scripts/agent-check.mjs [names|rust|ui|ci] [选项]
 
-省略子命令时执行 git diff --check、命名、Rust 格式和 UI 检查。
+省略子命令时执行 git diff --check、命名、CI 范围预览、Rust 格式和 UI 检查。
+ci 只显示当前改动在正式 PR 中预计触发的检查。
   --base <ref>        从 ref 和 HEAD 的共同祖先检查到当前工作区
                       默认依次查找本地 origin/main、main、HEAD
   --branch <name>     验证拟用分支名，默认使用当前分支
@@ -29,14 +30,14 @@ function options(args) {
     },
   });
   const [only] = positionals;
-  if (positionals.length > 1 || (only !== undefined && !["names", "rust", "ui"].includes(only))) {
-    throw new Error("子命令可选 names、rust 或 ui，省略时运行全部检查。");
+  if (positionals.length > 1 || (only !== undefined && !["names", "rust", "ui", "ci"].includes(only))) {
+    throw new Error("子命令可选 names、rust、ui 或 ci，省略时运行全部检查。");
   }
   if (only && only !== "names" && (values.branch !== undefined || values["pr-title"] !== undefined)) {
     throw new Error("--branch 和 --pr-title 用于命名检查。");
   }
   if (only && only !== "ui" && values.browser) throw new Error("--browser 用于 UI 检查。");
-  if (only === "names" && values.all) throw new Error("--all 用于 Rust 和 UI 检查。");
+  if (["names", "ci"].includes(only) && values.all) throw new Error("--all 用于 Rust 和 UI 检查。");
   if (values.base === "") throw new Error("--base 需要本地可解析的 Git 引用。");
   return { ...values, only };
 }
@@ -67,9 +68,14 @@ export async function agentCheck(args) {
     if (enabled("names")) {
       await check("branch", () => checkBranch(opts.branch ?? scope.branch));
       await check("pr-title", () => checkTitle(opts["pr-title"]));
-      if (scope.base !== scope.head) await check("push", checkPush);
     }
     // Keep module-loading failures inside the selected check and its JSON result.
+    if (enabled("ci")) await check("ci", async () => {
+      const { selectChecks } = await import("../../.github/scripts/ci-scope.mjs");
+      scope.ci = selectChecks([...changed.keys()]);
+      const jobs = Object.entries(scope.ci.jobs).map(([name, why]) => name + "（" + why + "）");
+      return { summary: "正式 PR 预估 → " + (jobs.join("、") || "轻量文件检查") };
+    });
     if (enabled("rust")) await check("rust", async () => {
       const { checkRust } = await import("./agent-check/rust.mjs");
       return checkRust(changed, opts.all);

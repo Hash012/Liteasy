@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -25,21 +25,45 @@ export function accountCommands(suite, files = []) {
   ];
   if (suite === "desktop") {
     const tests = files.filter((file) => file.startsWith(`${desktop}/src/tests/`) && /\.test\.tsx?$/.test(file)
-      && /(?:account|sessionBinding|sessionRuntime|identity|cloud|organization|publication|forum|community|libraryResourceTransfer|source|resourceReference|provenance|spaceOperation|agent|capability|policy|durableWorkflow|extensionStudio|actionRegistry|planExecutor|runtimeOrchestrator|contextBuilder|localAssetMcp)/i.test(path.basename(file)));
+      && /(?:account|sessionBinding|sessionRuntime|identity|cloud|organization|publication|forum|community|libraryResourceTransfer|source|resourceReference|provenance|spaceOperation|agent|capability|policy|durableWorkflow|extensionStudio|actionRegistry|planExecutor|runtimeOrchestrator|contextBuilder|localAssetMcp|device|inbox)/i.test(path.basename(file)));
     if (!tests.length) throw new Error("Account contract test selection is empty");
-    return [npm(desktop, "run", "ci:smoke"), npm(desktop, "run", "ci:contracts"),
-      npm(desktop, "test", "--", ...tests.map((file) => path.relative(desktop, file)))];
+    // The caller runs desktop smoke and configuration checks alongside the selected tests.
+    return [npm(desktop, "test", "--", ...tests.map((file) => path.relative(desktop, file)))];
   }
   if (["admin", "mobile"].includes(suite)) return [npm(`products/liteasy/apps/${suite}`, "test"), npm(`products/liteasy/apps/${suite}`, "run", "build")];
   throw new Error("Unknown account boundary suite");
 }
 
+export function requireClientTests(report) {
+  if (report?.success !== true || !Number.isSafeInteger(report.numPassedTests) || report.numPassedTests < 1 || report.numFailedTests !== 0) {
+    throw new Error("Client tests are missing or failed");
+  }
+  return report.numPassedTests;
+}
+
 export function runCommands(commands, execute = spawnSync) {
   const results = [];
   for (const command of commands) {
-    const child = execute(command.executable, command.args, { cwd: path.join(root, command.cwd), stdio: "inherit", timeout: 15 * 60_000 });
-    const exitCode = Number.isInteger(child.status) ? child.status : 1;
-    results.push({ cwd: command.cwd, command: [path.basename(command.executable), ...command.args], exitCode, status: exitCode === 0 ? "pass" : "fail" });
+    const cwd = path.join(root, command.cwd);
+    const args = [...command.args];
+    const clientTest = command.cwd.startsWith("products/liteasy/apps/") && args[0] === "test";
+    const report = path.join(cwd, "test-results/account-contracts.json");
+    if (clientTest) {
+      rmSync(report, { force: true });
+      if (!args.includes("--")) args.push("--");
+      args.push("--reporter=default", "--reporter=json", "--outputFile.json=test-results/account-contracts.json");
+    }
+    const child = execute(command.executable, args, { cwd, stdio: "inherit", timeout: 15 * 60_000 });
+    let exitCode = Number.isInteger(child.status) ? child.status : 1;
+    let passed;
+    if (clientTest && exitCode === 0) {
+      try { passed = requireClientTests(JSON.parse(readFileSync(report, "utf8"))); }
+      catch {
+        console.error(`No valid client test results in ${command.cwd}/test-results/account-contracts.json`);
+        exitCode = 1;
+      }
+    }
+    results.push({ cwd: command.cwd, command: [path.basename(command.executable), ...args], passed, exitCode, status: exitCode === 0 ? "pass" : "fail" });
     if (exitCode !== 0) break;
   }
   return results;
@@ -52,7 +76,7 @@ export function evidenceSummary({ suite, commit, tree, dirtyDiffHash, files, res
     schema: "liteasy.boundary-evidence/v1", suite, testedCommit: commit, tree, dirtyDiffHash,
     environment: { os: environment.os, architecture: environment.architecture, node: environment.node },
     files: files.map(({ path: file, sha256: digest }) => ({ path: file, sha256: digest })),
-    results: results.map(({ cwd, command, exitCode, status }) => ({ cwd, command, exitCode, status })),
+    results: results.map(({ cwd, command, exitCode, status, passed }) => ({ cwd, command, exitCode, status, passed })),
     status: results.length && results.every((result) => result.status === "pass") ? "pass" : "fail",
     excluded: ["native-Windows-OAuth-keyring-handoff", "native-Linux-OAuth-keyring-handoff", "native-macOS-OAuth-keyring-handoff", "real-IdP", "real-S3-scanner", "production", "voluntary-human-pilot"].map((layer) => ({ layer, status: "not_run" })),
     redactions: ["no subprocess logs", "no credentials or environment values", "no database dumps", "no user content"]
@@ -61,7 +85,8 @@ export function evidenceSummary({ suite, commit, tree, dirtyDiffHash, files, res
 
 function main() {
   const suite = process.argv[2];
-  const files = git("ls-files", "-z").split("\0").filter(Boolean);
+  const removed = new Set(git("ls-files", "--deleted", "-z").split("\0"));
+  const files = git("ls-files", "-z").split("\0").filter((file) => file && !removed.has(file));
   const commands = accountCommands(suite, files);
   const before = git("rev-parse", "HEAD");
   const diff = execFileSync("git", ["diff", "HEAD", "--binary"], { cwd: root });

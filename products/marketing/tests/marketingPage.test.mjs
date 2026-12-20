@@ -5,6 +5,7 @@ import test from "node:test";
 const root = new URL("../", import.meta.url);
 const html = await readFile(new URL("index.html", root), "utf8");
 const script = await readFile(new URL("app.js", root), "utf8");
+const mediaConfig = await readFile(new URL("release-media.json", root), "utf8");
 
 test("publishes the Liteasy evidence-led thin-reading promise", () => {
   assert.match(html, /<title>Liteasy \|/);
@@ -15,7 +16,7 @@ test("publishes the Liteasy evidence-led thin-reading promise", () => {
 });
 
 test("keeps development language and the retired brand out of public copy", () => {
-  const renderedCopy = `${html}\n${script}`;
+  const renderedCopy = `${html}\n${script}\n${mediaConfig}`;
   for (const forbidden of [
     "LiteasyClaw",
     "正在构建",
@@ -37,6 +38,23 @@ test("provides a direct download area and a deferred video", () => {
   assert.match(html, /PRODUCT WALKTHROUGH/);
   assert.match(html, /一篇论文，<br \/>怎么读下去？/);
   assert.match(html, /<video controls playsinline preload="none"/);
+});
+
+test("keeps the release data out of the reviewed contact form and links each platform to its own version", () => {
+  assert.doesNotMatch(html, /release-media-config|https?:\/\/[^"\s]+\.(exe|dmg)\b/i);
+  assert.match(html, /<select name="method" aria-labelledby="contact-method-label" required>/);
+  const media = JSON.parse(mediaConfig);
+  for (const [platform, suffix] of [["windows", ".exe"], ["macos", ".dmg"]]) {
+    const release = media[platform];
+    if (release.url === "") continue;
+    const url = new URL(release.url);
+    assert.equal(url.protocol, "https:");
+    const filename = url.pathname.split("/").at(-1);
+    assert.ok(filename.endsWith(suffix), platform);
+    assert.match(release.version, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/);
+    assert.match(filename, new RegExp(`(?:^|[^0-9.])${release.version.replaceAll(".", "\\.")}(?![0-9])`), platform);
+  }
+  assert.equal(media.video.url, "/videos/liteasy-intro-v1.mp4");
 });
 
 test("declares the preserved semantic page framework", () => {

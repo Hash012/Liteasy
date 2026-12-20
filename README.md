@@ -62,7 +62,7 @@ Desktop 已包含文献库、PDF 阅读与批注、笔记、Agent、检索、推
 
 ## 构建与分发边界
 
-桌面安装包配置与版本位于 `products/liteasy/apps/desktop/src-tauri/`，GitHub 自动化入口位于 `.github/workflows/`。`windows-installer.yml` 负责符合触发条件的 Windows 安装包流程；是否生成正式交付物以具体运行结果为准。Android 工程位于 Mobile 的 `src-tauri/gen/android/`，其构建和设备验收要求见 [Mobile README](products/liteasy/apps/mobile/README.md)。Connector 有独立的构建、浏览器测试和打包流程。
+桌面安装包配置与版本位于 `products/liteasy/apps/desktop/src-tauri/`，GitHub 自动化入口位于 `.github/workflows/`。正式 PR 按改动范围检查，维护者通过 [Build](.github/workflows/build.yml) 手动选择打包平台，详见[CI 指南](docs/engineering/desktop-ci.md)。Android 工程位于 Mobile 的 `src-tauri/gen/android/`，其构建和设备验收要求见 [Mobile README](products/liteasy/apps/mobile/README.md)。Connector 有独立的构建、浏览器测试和打包流程。
 
 生成的安装包、构建目录和本地数据不作为源码提交。服务器编排位于 `deployment/`，与客户端安装包分开；本地、预发布及生产环境的配置和凭据不能混用。
 

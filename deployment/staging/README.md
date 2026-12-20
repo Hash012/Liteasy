@@ -128,7 +128,7 @@ curl -fsS https://community.staging.liteasyclaw.com/readyz
 
 - 12 月 5 日的部署记录显示，旧站增加产品视频后继续使用原安装包申请流程。视频位于 ECS 的 `/srv/liteasy/marketing-videos/liteasy-intro-v1.mp4`，Gateway 以只读方式挂载目录，Caddy 提供 `/videos/liteasy-intro-v1.mp4`。用 `dc exec -T gateway test -r /srv/marketing-media/videos/liteasy-intro-v1.mp4` 检查容器内文件，再从外网核对 Range 返回 206、`Content-Range` 和 `video/mp4`，并在浏览器检查播放与拖动。
 - 新版官网的联系申请独立于下载入口。启用申请时核对并补跑 `037_marketing_contact_applications.sql`，更新 Liteasy API 与 Gateway，配置 `LITEASY_CONTACT_*`，再用测试申请验证入库、实际 SMTP 送达和失败重试。候选网关把旧站的 `/api/waitlist` 和新版的 `/api/contact-applications` 都交给 Liteasy API。 [营销站配置](../../products/marketing/README.md)
-- 桌面安装包从指定提交单独构建。Windows x64 验证 NSIS 安装、启动和 Authenticode 签名。macOS arm64 验证安装、签名、公证和 Gatekeeper。用独立发布对象存储保存安装制品。验证两个稳定 HTTPS 下载地址后填入新版官网的 `release-media-config`，再从公开入口下载、核对 SHA-256，并验证安装版能登录目标环境。 [桌面 CI 指南](../../docs/engineering/desktop-ci.md)
+- 桌面安装包从指定提交单独构建。Windows x64 验证 NSIS 安装、启动和 Authenticode 签名。macOS arm64 验证安装、签名、公证和 Gatekeeper。用独立发布对象存储保存安装制品。验证两个稳定 HTTPS 下载地址后填入官网配置 `products/marketing/release-media.json`，再从公开入口下载、核对 SHA-256，并验证安装版能登录目标环境。 [桌面 CI 指南](../../docs/engineering/desktop-ci.md)
 
 ## 7. 定时维护与回滚
 

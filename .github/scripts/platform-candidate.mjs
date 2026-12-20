@@ -23,7 +23,7 @@ export function readRustToolchain(workflow) {
 }
 
 export function requireCandidateSuccess(results) {
-  for (const id of ["select", "frontend", "candidate"]) {
+  for (const id of ["select", "candidate"]) {
     assert.equal(results?.[id]?.result, "success", `${id}: ${results?.[id]?.result ?? "missing result"}`);
   }
 }

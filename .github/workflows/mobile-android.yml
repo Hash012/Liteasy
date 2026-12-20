@@ -1,23 +1,24 @@
 name: Mobile Android
 
 on:
-  push:
-    paths:
-      - "products/liteasy/apps/mobile/**"
-      - "products/liteasy/packages/**"
-      - ".github/workflows/mobile-android.yml"
-  pull_request:
-    paths:
-      - "products/liteasy/apps/mobile/**"
-      - "products/liteasy/packages/**"
-      - ".github/workflows/mobile-android.yml"
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      build-apk:
+        type: boolean
+        required: true
+      native:
+        type: boolean
+        required: true
+      browser:
+        type: boolean
+        required: true
 
 permissions:
   contents: read
 
 jobs:
   android:
+    name: ${{ inputs.build-apk && 'Android debug APK' || inputs.native && 'Mobile and Android host' || 'Mobile frontend' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -25,43 +26,77 @@ jobs:
         working-directory: products/liteasy/apps/mobile
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Require manual dispatch and complete validation for APKs
+        if: inputs.build-apk && (github.event_name != 'workflow_dispatch' || !inputs.native || !inputs.browser)
+        run: exit 1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version-file: products/liteasy/apps/desktop/.nvmrc
           cache: npm
           cache-dependency-path: products/liteasy/apps/mobile/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Check reading and annotation workflows
+        if: inputs.browser
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:browser
+      # APK production invokes the same build via Tauri's beforeBuildCommand.
+      - name: Check types and build the mobile web assets
+        if: ${{ !inputs.build-apk }}
+        run: npm run build
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        if: inputs.native
         with:
           toolchain: "1.98.1"
           targets: aarch64-linux-android
       - name: Configure Android toolchain
+        if: inputs.native
         run: |
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018'
-      - run: npm ci
-      - run: npm test
-      - name: Check reading and annotation workflows
-        run: |
-          npx playwright install --with-deps chromium
-          npm run test:browser
       - name: Check shared annotation merge
+        if: inputs.native
         run: cargo test --locked --manifest-path ../../packages/annotation-sync/Cargo.toml
-      # Tauri runs the production frontend build before native compilation.
-      - run: npm run android:build
+      - name: Link ARM64 and generate the Tauri and Wry Gradle sources without assembling APKs
+        if: inputs.native && !inputs.build-apk
+        run: |
+          export TAURI_ANDROID_PROJECT_PATH="$PWD/src-tauri/gen/android"
+          export WRY_ANDROID_PACKAGE=com.liteasy.mobile
+          export WRY_ANDROID_LIBRARY=liteasy_mobile_lib
+          export WRY_ANDROID_KOTLIN_FILES_OUT_DIR="$TAURI_ANDROID_PROJECT_PATH/app/src/main/java/com/liteasy/mobile/generated"
+          mkdir -p "$WRY_ANDROID_KOTLIN_FILES_OUT_DIR"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          cargo build --locked --lib --target aarch64-linux-android --manifest-path src-tauri/Cargo.toml
+          test -s src-tauri/target/aarch64-linux-android/debug/libliteasy_mobile_lib.so
+      - name: Build the debug APK
+        if: inputs.build-apk
+        run: npm run android:build
       - name: Verify ARM64 and 16 KiB packaging
+        if: inputs.build-apk
         run: >-
           python3 scripts/verify-android-apk.py
           src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/zipalign"
-      - name: Check Android protocol tests and compile device tests
+      - name: Check Android protocol and compile device tests
+        if: inputs.native
+        working-directory: products/liteasy/apps/mobile/src-tauri/gen/android
+        run: |
+          ./gradlew :app:testUniversalDebugUnitTest :app:compileUniversalDebugAndroidTestKotlin
+          grep -Eq '<testsuite .*tests="[1-9][0-9]*" skipped="0"' app/build/test-results/testUniversalDebugUnitTest/TEST-com.liteasy.mobile.DavModelTest.xml
+      - name: Assemble device tests against the validated ARM64 build
+        if: inputs.build-apk
         working-directory: products/liteasy/apps/mobile/src-tauri/gen/android
         run: >-
-          ./gradlew :app:testUniversalDebugUnitTest :app:assembleUniversalDebugAndroidTest
+          ./gradlew :app:assembleUniversalDebugAndroidTest
           -x rustBuildArm64Debug -x rustBuildArmDebug -x rustBuildX86Debug -x rustBuildX86_64Debug
       - name: Verify dependency locks
         run: node ../../../../.github/scripts/check-clean.mjs package-lock.json src-tauri/Cargo.lock
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: inputs.build-apk
         with:
           name: Liteasy-android-debug-arm64
           path: products/liteasy/apps/mobile/src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk

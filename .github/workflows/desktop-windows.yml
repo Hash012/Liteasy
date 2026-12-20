@@ -13,10 +13,10 @@ permissions:
 
 jobs:
   windows:
-    name: ${{ inputs.build-installer && 'Windows Release and installer' || 'Windows development compile check' }}
+    name: ${{ inputs.build-installer && 'Windows Release and installer' || 'Windows host checks' }}
     # Match successful installer run 34762166987, without moving -latest aliases.
     runs-on: windows-2025-vs2026
-    timeout-minutes: ${{ inputs.build-installer && 120 || 45 }}
+    timeout-minutes: ${{ inputs.build-installer && 120 || 60 }}
     env:
       RUST_TOOLCHAIN: 1.98.1
       CARGO_INCREMENTAL: 0
@@ -29,7 +29,12 @@ jobs:
       run:
         working-directory: products/liteasy/apps/desktop
     steps:
+      - name: Block automatic packaging
+        if: inputs.build-installer && github.event_name != 'workflow_dispatch'
+        run: throw "Use the manual Build workflow for Windows packages"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-desktop
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master, pinned
@@ -39,7 +44,7 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: products/liteasy/apps/desktop/src-tauri -> target
-          shared-key: liteasy-windows-v1
+          shared-key: windows-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('products/liteasy/apps/desktop/src-tauri/Cargo.lock', 'products/liteasy/apps/desktop/package-lock.json') }}
           # Runner updates can change the MSVC ABI even under a fixed image label.
           env-vars: CARGO CC CFLAGS CXX CMAKE RUST ImageOS ImageVersion
           # Keep registry, test and Release dependencies, but rebuild app source.
@@ -62,13 +67,11 @@ jobs:
         run: cargo check --locked --all-targets --no-default-features --manifest-path src-tauri/Cargo.toml
       # Default custom-protocol embeds the real frontend during tests and Release builds.
       - name: L3.2 - Build production frontend
-        if: ${{ inputs.build-installer }}
         run: npm run build
       - name: L3.3 - Verify release service endpoints
         if: ${{ inputs.build-installer }}
         run: npm run verify:production-assets -- --require-release-endpoints
       - name: L3.4 - Test Windows Tauri host
-        if: ${{ inputs.build-installer }}
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Measure native recommendation index and memory
         if: ${{ inputs.build-installer }}
@@ -80,7 +83,7 @@ jobs:
         with:
           name: Liteasy-windows-recommendation-benchmark
           path: products/liteasy/apps/desktop/test-results/recommendations-windows-benchmark.json*
-          if-no-files-found: warn
+          if-no-files-found: error
       # This must be the last Cargo build before bundling: tests without
       # custom-protocol can otherwise replace it with a devUrl executable.
       - name: L3.5 - Compile and link Windows Release executable
@@ -111,7 +114,7 @@ jobs:
         with:
           name: Liteasy-windows-installer-smoke
           path: products/liteasy/apps/desktop/test-results/windows-installer-smoke/
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Verify dependency locks and generated schemas stayed unchanged
         run: node ../../../../.github/scripts/check-clean.mjs package-lock.json src-tauri/Cargo.lock ../../packages/shared
       - name: Upload Windows installer
@@ -125,5 +128,5 @@ jobs:
         if: ${{ success() && !inputs.build-installer }}
         shell: pwsh
         run: |
-          "Basic resource checks and Windows development-mode compilation passed." >> $env:GITHUB_STEP_SUMMARY
-          "Production frontend embedding, full tests, Release linking and NSIS require an explicit installer request. Installation and UI acceptance still require manual verification." >> $env:GITHUB_STEP_SUMMARY
+          "Tracked resources, Windows development compilation and default-feature host tests passed." >> $env:GITHUB_STEP_SUMMARY
+          "Use Build for full frontend tests, Release linking, packaging and the automated installation and startup checks." >> $env:GITHUB_STEP_SUMMARY

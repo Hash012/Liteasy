@@ -1,55 +1,41 @@
 name: Desktop platform candidates
 
 on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  workflow_call:
     inputs:
       platform:
-        description: Build an internal candidate without distribution signing on the selected native runner.
+        description: Selected Linux, macOS or both native candidates.
         required: true
-        type: choice
-        default: linux-x64
-        options:
-          - linux-x64
-          - macos-arm64
-          - both
+        type: string
       use-rust-cache:
-        description: Restore native compiled dependencies; leave false for a clean build.
         type: boolean
         default: false
 
 permissions:
   contents: read
 
-concurrency:
-  group: desktop-platform-candidates-${{ github.ref }}-${{ inputs.platform || (contains(github.event.head_commit.message, '[macos-installer]') && 'macos-arm64') || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
   select:
-    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[macos-installer]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       rust: ${{ steps.select.outputs.rust }}
     steps:
+      - name: Block automatic packaging
+        if: github.event_name != 'workflow_dispatch'
+        run: exit 1
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - id: select
         env:
-          CANDIDATE_SELECTION: ${{ inputs.platform || 'macos-arm64' }}
+          CANDIDATE_SELECTION: ${{ inputs.platform }}
         run: node .github/scripts/platform-candidate.mjs select
-
-  frontend:
-    needs: select
-    uses: ./.github/workflows/desktop-frontend.yml
-    with:
-      full-tests: true
 
   candidate:
     name: Candidate ${{ matrix.id }}
-    needs: [select, frontend]
+    needs: select
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -70,6 +56,8 @@ jobs:
       NODE_OPTIONS: ${{ matrix.id == 'macos-arm64' && '--max-old-space-size=6144' || '' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - name: Create evidence directory
         run: |
           candidate_logs="$RUNNER_TEMP/liteasy-candidate/$CANDIDATE_ID/logs"
@@ -142,12 +130,14 @@ jobs:
 
   ready:
     name: Selected candidate build checks
-    if: ${{ always() && needs.select.result != 'skipped' }}
-    needs: [select, frontend, candidate]
+    if: ${{ always() }}
+    needs: [select, candidate]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - name: Require every selected layer and state acceptance boundaries
         env:
           CI_RESULTS: ${{ toJSON(needs) }}

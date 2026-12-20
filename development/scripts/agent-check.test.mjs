@@ -29,14 +29,14 @@ test("Git validates branch candidates, while repository naming style stays advis
   }
 });
 
-test("a PR title is optional and single-line, and uses the actual installer policy", () => {
+test("a PR title is optional and single-line, and historical markers are inert", () => {
   assert.ok(checkTitle(undefined).skip);
   for (const title of ["test: verify save", "fix(desktop): 恢复原文", "feat(ui)!: 调整快捷键"]) {
     assert.deepEqual(checkTitle(title).findings, []);
   }
   for (const title of [" ", "one\ntwo", "\r"]) assert.deepEqual(rules(checkTitle(title).findings), ["pr-invalid"]);
   for (const marker of ["[build-installer]", "[WINDOWS-INSTALLER]"]) {
-    assert.deepEqual(rules(checkTitle("fix: test " + marker).findings), ["pr-installer"]);
+    assert.deepEqual(rules(checkTitle("fix: test " + marker).findings), []);
   }
   assert.deepEqual(rules(checkTitle("fix: ").findings), ["pr-style"]);
 });
@@ -59,11 +59,20 @@ test("running outside the root emits one parseable JSON report with the same exi
     cli, "names", "--base", "HEAD",
     "--branch", "fix/reader", "--pr-title", "fix: 修复 $(exit 2) [windows-installer]", "--strict", "--json",
   ], { cwd: path.join(root, "development"), encoding: "utf8" });
-  assert.equal(result.status, 1);
+  assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
   const report = JSON.parse(result.stdout);
   assert.equal(report.exitCode, result.status);
-  assert.equal(report.checks.at(-1).findings[0].rule, "pr-installer");
+  assert.equal(report.checks.at(-1).status, "passed");
+});
+
+test("CI preview uses the same selector as the workflow and excludes packaging", async () => {
+  const { selectChecks } = await import("../../.github/scripts/ci-scope.mjs");
+  const { changes } = await import("./agent-check/repository.mjs");
+  const report = await agentCheck(["ci", "--base", "HEAD"]);
+  assert.equal(report.exitCode, 0);
+  assert.deepEqual(report.scope.ci, selectChecks([...changes(report.scope.base).keys()]));
+  assert.deepEqual(report.checks.map(item => item.id), ["ci"]);
 });
 
 test("a broken UI dependency leaves names usable and yields a structured UI error", () => {
