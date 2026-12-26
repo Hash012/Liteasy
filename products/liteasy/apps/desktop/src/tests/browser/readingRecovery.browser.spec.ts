@@ -98,6 +98,7 @@ test("configures MinerU, switches to reading mode, and restores the extracted ma
   await page.getByRole("button", { name: "PDF 模式", exact: true }).click();
   await expect(page.getByRole("toolbar", { name: "PDF 导航工具栏" })).toBeVisible();
   await page.reload();
+  await page.getByTestId("workbench-layout").waitFor();
   await expect(page.getByRole("button", { name: "阅读模式", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "阅读模式", exact: true }).click();
   await expect(page.getByLabel("论文阅读模式").getByRole("heading", { name: "阅读模式正文" })).toBeVisible();

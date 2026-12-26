@@ -9,7 +9,9 @@ test("annotations, PDF text boxes, paper tabs, board cards and entire boards bec
   const pdf = await readFile(new URL("../../../../../../../development/test-data/pdf-selection/glyph-boundaries.pdf", import.meta.url));
   await page.route("**/manual-preview/das24a.pdf", (route) => route.fulfill({ body: pdf, contentType: "application/pdf" }));
   await page.setViewportSize({ width: 1920, height: 1100 });
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.goto("/?pdf-highlight-fixture#importable");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   const paper = page.locator('.pdf-page-shell[data-page="1"]');
   await expect(paper.locator(".pdf-text-layer")).not.toBeEmpty({ timeout: 30_000 });
   const chat = page.locator(".assistant-pane");
@@ -61,8 +63,8 @@ test("annotations, PDF text boxes, paper tabs, board cards and entire boards bec
   await input.fill(`${mentions}请结合这些内容审阅我的观点`);
   await page.getByRole("tab", { name: "Liteasy Chat", exact: true }).press("Alt+Shift+ArrowRight");
   await expect(page.locator(".dock-region-right .assistant-pane")).toBeVisible();
-  await page.getByRole("tab", { name: "Liteasy Chat", exact: true }).press("Alt+Shift+ArrowDown");
-  await expect(page.locator(".dock-region-bottom .assistant-pane")).toBeVisible();
+  await page.getByRole("tab", { name: "Liteasy Chat", exact: true }).press("Alt+Shift+ArrowLeft");
+  await expect(page.locator(".dock-region-left .assistant-pane")).toBeVisible();
   await expect(context).toHaveCount(5);
   await expect(page.getByPlaceholder("输入你的问题或命令")).toHaveValue(`${mentions}请结合这些内容审阅我的观点`);
   await expect(page.getByRole("button", { name: "发送", exact: true })).toBeInViewport();

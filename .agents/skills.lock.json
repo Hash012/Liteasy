@@ -1,0 +1,133 @@
+{
+  "schema_version": 2,
+  "local_skills": [
+    {
+      "name": "liteasy-verify-changes",
+      "category": "验证",
+      "purpose": "按改动范围运行 agent-check、模块验证和交付检查",
+      "path": "skills/liteasy-verify-changes"
+    },
+    {
+      "name": "audit-context-building",
+      "category": "审查",
+      "purpose": "追踪用户操作、跨模块状态与待验证假设",
+      "path": "skills/audit-context-building"
+    },
+    {
+      "name": "rust-review",
+      "category": "审查",
+      "purpose": "审查 Liteasy 宿主的命令契约、并发和失败恢复",
+      "path": "skills/rust-review"
+    },
+    {
+      "name": "adversarial-audit",
+      "category": "审查",
+      "purpose": "从非常规操作识别用户障碍、工程缺陷与无效测试，报告存本地，会话仅报三级数量",
+      "path": "skills/adversarial-audit"
+    },
+    {
+      "name": "visual-design-advice",
+      "category": "UI/UX 设计",
+      "purpose": "结合现有界面与原始设计指南给出可验证的视觉和交互建议",
+      "path": "skills/visual-design-advice"
+    }
+  ],
+  "sources": {
+    "superpowers": {
+      "repository": "obra/superpowers",
+      "commit": "8ca22dba9a94f28898bbce59f2537ff4d87c747d",
+      "license": "licenses/superpowers.txt"
+    },
+    "trailofbits": {
+      "repository": "trailofbits/skills",
+      "commit": "0cc1c73a5e96749ab32d7ea5e14892fafa6972ae",
+      "license": "licenses/trailofbits.txt"
+    }
+  },
+  "skills": [
+    {
+      "name": "requesting-code-review",
+      "category": "开发",
+      "purpose": "提交代码审查上下文和检查项",
+      "source": "superpowers",
+      "upstream_path": "skills/requesting-code-review",
+      "path": "skills/requesting-code-review"
+    },
+    {
+      "name": "receiving-code-review",
+      "category": "开发",
+      "purpose": "评估审查意见并验证修改",
+      "source": "superpowers",
+      "upstream_path": "skills/receiving-code-review",
+      "path": "skills/receiving-code-review"
+    },
+    {
+      "name": "systematic-debugging",
+      "category": "开发",
+      "purpose": "根因定位与可复现调试",
+      "source": "superpowers",
+      "upstream_path": "skills/systematic-debugging",
+      "path": "skills/systematic-debugging",
+      "changes": "省略上游技能创建日志和作者自测场景。"
+    },
+    {
+      "name": "verification-before-completion",
+      "category": "开发",
+      "purpose": "基于实际检查确认完成",
+      "source": "superpowers",
+      "upstream_path": "skills/verification-before-completion",
+      "path": "skills/verification-before-completion"
+    },
+    {
+      "name": "test-driven-development",
+      "category": "开发",
+      "purpose": "测试驱动开发流程",
+      "source": "superpowers",
+      "upstream_path": "skills/test-driven-development",
+      "path": "skills/test-driven-development"
+    },
+    {
+      "name": "differential-review",
+      "category": "审计",
+      "purpose": "以变更和影响面为中心的安全审查",
+      "source": "trailofbits",
+      "upstream_path": "plugins/differential-review/skills/differential-review",
+      "path": "skills/differential-review"
+    },
+    {
+      "name": "variant-analysis",
+      "category": "审计",
+      "purpose": "从已知问题查找同根因变体",
+      "source": "trailofbits",
+      "upstream_path": "plugins/variant-analysis/skills/variant-analysis",
+      "path": "skills/variant-analysis",
+      "changes": "保留 JavaScript 与 Python 查询样例，移除未安装的专用工作流说明。"
+    },
+    {
+      "name": "sharp-edges",
+      "category": "审计",
+      "purpose": "检查易误用 API 和危险配置",
+      "source": "trailofbits",
+      "upstream_path": "plugins/sharp-edges/skills/sharp-edges",
+      "path": "skills/sharp-edges",
+      "changes": "只保留 Rust、Kotlin、JavaScript/TypeScript 和 Python 语言资料，移除专用代理说明。"
+    },
+    {
+      "name": "property-based-testing",
+      "category": "审计",
+      "purpose": "性质测试与边界条件验证",
+      "source": "trailofbits",
+      "upstream_path": "plugins/property-based-testing/skills/property-based-testing",
+      "path": "skills/property-based-testing",
+      "changes": "将 effort 移到 metadata 下，兼容仓库技能格式。"
+    },
+    {
+      "name": "second-opinion",
+      "category": "审计",
+      "purpose": "借助另一个模型或工具获取独立审查",
+      "source": "trailofbits",
+      "upstream_path": "plugins/second-opinion/skills/second-opinion",
+      "path": "skills/second-opinion"
+    }
+  ]
+}

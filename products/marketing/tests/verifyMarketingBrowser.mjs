@@ -1,11 +1,37 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdir, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const baseUrl = process.env.MARKETING_BASE_URL || "http://127.0.0.1:8080";
 const screenshotDir = process.env.MARKETING_SCREENSHOT_DIR || "/tmp";
 const playwrightModule = process.env.PLAYWRIGHT_MODULE || fileURLToPath(new URL("../../liteasy/apps/desktop/node_modules/playwright/index.mjs", import.meta.url));
 const { chromium } = await import(playwrightModule);
+
+async function startPreview() {
+  const types = {
+    ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript; charset=utf-8",
+    ".json": "application/json", ".webp": "image/webp", ".png": "image/png", ".svg": "image/svg+xml"
+  };
+  const root = new URL("../", import.meta.url);
+  const server = createServer(async (request, response) => {
+    try {
+      const path = new URL(request.url, "http://127.0.0.1").pathname.slice(1) || "index.html";
+      const file = new URL(path, root);
+      const type = types[extname(path)];
+      if (!type || !file.href.startsWith(root.href)) return response.writeHead(404).end();
+      const content = await readFile(file);
+      response.writeHead(200, { "Content-Type": type }).end(content);
+    } catch {
+      response.writeHead(404).end();
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return server;
+}
+
 async function verifyResultSizes(page) {
   const sizes = [];
   for (const label of ["论文原图", "结构表达", "科学图解", "数学与几何", "过程演示"]) {
@@ -124,25 +150,20 @@ async function verifyDesktopChapters(page) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
 }
 
-async function verifyConfiguredMedia(page) {
-  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+async function verifyConfiguredMedia(page, baseUrl) {
   const config = {
     windows: { url: "/qa/Windows-x64.exe", version: "0.0.1", size: "1 MiB" },
     macos: { url: "/qa/macOS-arm64.dmg", version: "0.0.1", size: "1 MiB" },
     video: { url: "/qa/video.mp4" }
   };
-  const configuredUrl = new URL("/?media-check", baseUrl).href;
-  await page.route(configuredUrl, (route) => route.fulfill({
-    contentType: "text/html; charset=utf-8",
-    body: html.replace(/(<script type="application\/json" id="release-media-config">)[\s\S]*?(<\/script>)/,
-      (_, start, end) => start + JSON.stringify(config) + end)
-  }));
+  const mediaUrl = new URL("release-media.json", baseUrl).href;
+  await page.route(mediaUrl, (route) => route.fulfill({ json: config }), { times: 1 });
   let videoRequests = 0;
   await page.route("**/qa/video.mp4", (route) => {
     videoRequests++;
     return route.fulfill({ status: 404 });
   });
-  await page.goto(configuredUrl);
+  await page.goto(baseUrl, { waitUntil: "networkidle" });
   for (const platform of ["windows", "macos"]) {
     const card = page.locator(`[data-release="${platform}"]`);
     assert.match(await card.locator("[data-release-status]").textContent(), /0\.0\.1/);
@@ -169,6 +190,22 @@ async function verifyConfiguredMedia(page) {
   await page.getByRole("button", { name: "重试播放" }).waitFor();
   assert.ok(videoRequests > 0);
   assert.equal(await page.locator("[data-film-status]").textContent(), "视频暂时无法播放。");
+}
+
+async function verifyUnavailableMedia(page, baseUrl) {
+  const mediaUrl = new URL("release-media.json", baseUrl).href;
+  for (const fixture of [
+    { status: 503 },
+    { body: "invalid JSON" },
+    { json: { windows: { url: "" }, macos: { url: "javascript:alert(1)" }, video: { url: "https://[" } } }
+  ]) {
+    await page.route(mediaUrl, (route) => route.fulfill(fixture), { times: 1 });
+    await page.goto(baseUrl, { waitUntil: "networkidle" });
+    assert.equal(await page.locator('[data-release-link][aria-disabled="true"]:not([href])').count(), 2);
+    assert.equal(await page.locator("[data-film-play]").isHidden(), true);
+  }
+  await page.getByRole("button", { name: "联系我们", exact: true }).click();
+  await page.getByRole("dialog", { name: "联系我们" }).waitFor();
 }
 
 async function verifyContact(page) {
@@ -199,7 +236,9 @@ async function verifyContact(page) {
     await name.fill("示例访客");
     assert.equal(await name.getAttribute("aria-invalid"), null);
     await dialog.getByLabel(organizationLabel, { exact: true }).fill("示例大学");
-    await dialog.getByRole("combobox").selectOption("email");
+    const method = dialog.getByRole("combobox", { name: "联系方式", exact: true });
+    assert.equal(await method.evaluate((select) => select.required), true);
+    await method.selectOption("email");
     await dialog.getByLabel("电子邮箱", { exact: true }).fill("visitor@example.com");
     if (kind !== "beta") await dialog.getByLabel("意向说明").fill("测试意向");
     await dialog.getByRole("button", { name: "提交", exact: true }).click();
@@ -267,11 +306,19 @@ async function verifyContact(page) {
 
 await mkdir(screenshotDir, { recursive: true });
 const browser = await chromium.launch({ headless: true, channel: "chromium" });
+let preview;
 try {
+  if (!process.env.MARKETING_BASE_URL) preview = await startPreview();
+  const baseUrl = process.env.MARKETING_BASE_URL || `http://127.0.0.1:${preview.address().port}`;
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  const [mediaResponse] = await Promise.all([
+    page.waitForResponse(new URL("release-media.json", baseUrl).href),
+    page.goto(baseUrl, { waitUntil: "networkidle" })
+  ]);
+  assert.equal(mediaResponse.status(), 200);
+  const publishedMedia = await mediaResponse.json();
 
   assert.equal(await page.locator(".hero-media img").getAttribute("src"), "assets/new/desktop.webp");
   assert.equal(await page.locator(".evidence-visual img").getAttribute("src"), "assets/new/proof.webp");
@@ -312,7 +359,6 @@ try {
 
   assert.equal(await page.locator("#download form").count(), 0);
   assert.equal(await page.locator("[data-film-player]").getAttribute("src"), null);
-  const publishedMedia = JSON.parse(await page.locator("#release-media-config").textContent());
   for (const platform of ["windows", "macos"]) {
     const card = page.locator(`[data-release="${platform}"]`);
     if (publishedMedia[platform]?.url) {
@@ -369,10 +415,12 @@ try {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.ok(overflow <= 1, `horizontal overflow: ${overflow}px`);
   await page.setViewportSize({ width: 1366, height: 650 });
-  await verifyConfiguredMedia(page);
+  await verifyConfiguredMedia(page, baseUrl);
+  await verifyUnavailableMedia(page, baseUrl);
   await page.goto(baseUrl);
   await verifyContact(page);
   assert.deepEqual(errors, []);
 } finally {
+  preview?.close();
   await browser.close();
 }

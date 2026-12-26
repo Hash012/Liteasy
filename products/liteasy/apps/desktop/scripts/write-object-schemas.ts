@@ -1,7 +1,7 @@
 import { researchDraftSchema, researchDocumentSchema, researchSkillInvocationSchema } from "../src/app/features/research-skills/researchDocument";
-import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
+import { writeSharedSchema } from "./write-shared-schema";
 import {
   objectEnvelopeSchema,
   objectRefSchema,
@@ -30,15 +30,8 @@ for (const [name, schema] of Object.entries({
   contextRef: contextRefSchema,
 })) {
   const version = name.startsWith("assistant") ? "v2" : "v1";
-  writeFileSync(
-    resolve(root, `${name}.${version}.schema.json`),
-    JSON.stringify(
-      {
-        ...z.toJSONSchema(schema),
-        $id: `https://schemas.liteasy.app/${name}.${version}.schema.json`,
-      },
-      null,
-      2,
-    ) + "\n",
-  );
+  writeSharedSchema(resolve(root, `${name}.${version}.schema.json`), {
+    ...z.toJSONSchema(schema),
+    $id: `https://schemas.liteasy.app/${name}.${version}.schema.json`,
+  });
 }

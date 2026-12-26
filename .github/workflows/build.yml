@@ -1,0 +1,101 @@
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: Windows x64 installer
+        type: boolean
+        default: false
+      macos:
+        description: macOS ARM64 candidate
+        type: boolean
+        default: false
+      linux:
+        description: Linux x64 candidate
+        type: boolean
+        default: false
+      android:
+        description: Android ARM64 debug APK
+        type: boolean
+        default: false
+      use-rust-cache:
+        description: Restore cached Linux and macOS dependencies
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    name: Check version and selected platforms
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      desktop: ${{ steps.plan.outputs.desktop }}
+      windows: ${{ steps.plan.outputs.windows }}
+      candidates: ${{ steps.plan.outputs.candidates }}
+      android: ${{ steps.plan.outputs.android }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the default branch or a tag reachable from it
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" && "$GITHUB_REF_TYPE" != tag ]]; then
+            echo "Choose the default branch or a tag on its history." >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
+      - id: plan
+        run: node .github/scripts/installer-policy.mjs
+
+  test-desktop:
+    needs: select
+    if: needs.select.outputs.desktop == 'true'
+    uses: ./.github/workflows/desktop-frontend.yml
+    with:
+      full-tests: true
+
+  build-windows:
+    needs: [select, test-desktop]
+    if: needs.test-desktop.result == 'success' && needs.select.outputs.windows == 'true' && needs.test-desktop.outputs.contracts == 'success' && needs.test-desktop.outputs.unit == 'success' && needs.test-desktop.outputs.browser == 'success'
+    uses: ./.github/workflows/desktop-windows.yml
+    with:
+      build-installer: true
+
+  build-candidates:
+    needs: [select, test-desktop]
+    if: needs.test-desktop.result == 'success' && needs.select.outputs.candidates != '' && needs.test-desktop.outputs.contracts == 'success' && needs.test-desktop.outputs.unit == 'success' && needs.test-desktop.outputs.browser == 'success'
+    uses: ./.github/workflows/desktop-platform-candidates.yml
+    with:
+      platform: ${{ needs.select.outputs.candidates }}
+      use-rust-cache: ${{ inputs.use-rust-cache }}
+
+  build-android:
+    needs: select
+    if: needs.select.outputs.android == 'true'
+    uses: ./.github/workflows/mobile-android.yml
+    with:
+      build-apk: true
+      native: true
+      browser: true
+
+  ready:
+    name: Selected build results
+    if: always() && needs.select.result == 'success'
+    needs: [select, test-desktop, build-windows, build-candidates, build-android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Require every requested platform and all prerequisites
+        env:
+          CI_RESULTS: ${{ toJSON(needs) }}
+        run: node .github/scripts/installer-policy.mjs require-success

@@ -499,7 +499,7 @@
       "fingerprint": "dbc3476b9b038ad3137da5ee",
       "file": "products/marketing/index.html",
       "rule": "template-select",
-      "reviewedGitBlob": "95bee3d498a5d7bd1fdeb4ea1531f5241d796ab3",
+      "reviewedGitBlob": "031af1c46c29f3b3c663b561c941d013e5826648",
       "decision": "platform-exception",
       "owner": "marketing",
       "renderedSurface": "营销站申请表的联系方式",

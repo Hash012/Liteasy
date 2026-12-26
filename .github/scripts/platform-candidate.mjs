@@ -23,7 +23,7 @@ export function readRustToolchain(workflow) {
 }
 
 export function requireCandidateSuccess(results) {
-  for (const id of ["select", "frontend", "candidate"]) {
+  for (const id of ["select", "candidate"]) {
     assert.equal(results?.[id]?.result, "success", `${id}: ${results?.[id]?.result ?? "missing result"}`);
   }
 }
@@ -73,7 +73,7 @@ export function createReport(candidate, steps, metadata) {
       typescript_build: evidence("frontend", "Real production frontend; no fabricated dist."),
       rust_locked: evidence("rust", "Native target Rust tests; tests may use fixtures/mocks. This is not packaged-app IPC or native UI evidence."),
       schema_clean: evidence("clean", "Existing locks and generated schema cleanliness gate after the production build regenerates schemas."),
-      artifact_structure: evidence("inspect", "Package structure and binary architecture only; no installation or launch."),
+      artifact_structure: evidence("inspect", "Package version, structure and binary architecture only; no installation or launch."),
       browser_regression: unexecuted("Playwright browser execution is outside this candidate packaging job."),
       native_ipc: unexecuted("No WebdriverIO test build or real Tauri IPC scenario executed."),
       native_window_file_events: unexecuted("Native window, file association, drag/drop, credentials and real file events need separate acceptance."),
@@ -110,11 +110,31 @@ function bundleEntries(candidate, bundleRoot) {
   });
 }
 
+// The aggregator runs on Ubuntu, including for a macOS download. Read XML and
+// binary property lists without unpacking the app or executing its binaries.
+function packageVersion(file, format, expected) {
+  let actual;
+  if (format === "deb") {
+    actual = execFileSync("dpkg-deb", ["--field", file, "Version"], { encoding: "utf8" }).trim();
+  } else {
+    const plist = file.endsWith(".tar.gz")
+      ? execFileSync("tar", ["-xOzf", file, "--", path.basename(file, ".tar.gz") + "/Contents/Info.plist"])
+      : fs.readFileSync(path.join(file, "Contents", "Info.plist"));
+    actual = execFileSync("python3", ["-c",
+      'import plistlib, sys; print(plistlib.loads(sys.stdin.buffer.read())["CFBundleShortVersionString"])',
+    ], { input: plist, encoding: "utf8" }).trim();
+  }
+  assert.equal(actual, expected, path.basename(file) + " package version " + actual + " does not match " + expected);
+  return actual;
+}
+
 export function collectArtifacts(candidate, bundleRoot, output, report) {
   assert.equal(report.checks.build?.status, "passed", "Only passed candidate builds may export artifacts");
   const entries = bundleEntries(candidate, bundleRoot);
   fs.mkdirSync(output, { recursive: true });
   return entries.map(({ source, suffix }) => {
+    const format = suffix.slice(1);
+    const actual = format === "dmg" ? undefined : packageVersion(source, format, report.version);
     const filename = `${path.basename(source)}${suffix === ".app" ? ".tar.gz" : ""}`;
     const destination = path.join(output, filename);
     if (suffix === ".app") {
@@ -122,8 +142,9 @@ export function collectArtifacts(candidate, bundleRoot, output, report) {
       execFileSync("tar", ["-czf", destination, "-C", path.dirname(source), path.basename(source)]);
     } else fs.copyFileSync(source, destination);
     const bytes = fs.readFileSync(destination);
+    assert.ok(bytes.length, "Empty package " + filename);
     const artifact = {
-      filename, format: suffix.slice(1), commit: report.head_commit, version: report.version,
+      filename, format, commit: report.head_commit, version: report.version, package_version: actual,
       target: candidate.target, os_baseline: candidate.baseline,
       sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length,
       report: "verification-report.json", release_ready: false,
@@ -132,6 +153,38 @@ export function collectArtifacts(candidate, bundleRoot, output, report) {
     fs.writeFileSync(`${destination}.metadata.json`, `${JSON.stringify(artifact, null, 2)}\n`);
     return artifact;
   });
+}
+
+export function verifyCandidates(selection, directory, { commit, version, runId }) {
+  const selected = candidateMatrix(selection);
+  for (const candidate of selected) {
+    // download-artifact flattens a single match. Never infer the requested set from what arrived.
+    const flat = selected.length === 1 && fs.existsSync(path.join(directory, "verification-report.json"));
+    const folder = flat ? directory : path.join(directory, ["Liteasy", candidate.id, "candidate", commit, runId].join("-"));
+    const report = JSON.parse(fs.readFileSync(path.join(folder, "verification-report.json"), "utf8"));
+    assert.equal(report.head_commit, commit);
+    assert.equal(report.version, version);
+    assert.equal(report.environment.target, candidate.target);
+    assert.equal(report.environment.os, candidate.platform);
+    assert.equal(report.environment.arch, candidate.arch);
+    assert.equal(report.checks.build.status, "passed");
+    assert.equal(report.checks.artifact_structure.status, "passed");
+    assert.deepEqual(report.commands.map(({command, status}) => [command, status]),
+      Object.values(commandDefinitions).map(command => [command, "passed"]));
+    assert.deepEqual(report.artifacts.map(item => item.format).sort(), candidate.bundles.split(",").sort());
+    for (const item of report.artifacts) {
+      assert.equal(item.commit, commit);
+      assert.equal(item.version, version);
+      assert.equal(item.target, candidate.target);
+      assert.equal(path.basename(item.filename), item.filename);
+      assert.ok(item.filename.endsWith(item.format === "app" ? ".app.tar.gz" : "." + item.format));
+      const file = path.join(folder, item.filename);
+      const stat = fs.lstatSync(file);
+      assert.ok(stat.isFile() && stat.size > 0 && stat.size === item.bytes, "Missing or empty " + item.filename);
+      assert.equal(createHash("sha256").update(fs.readFileSync(file)).digest("hex"), item.sha256, item.filename);
+      if (item.format !== "dmg") assert.equal(item.package_version, packageVersion(file, item.format, version));
+    }
+  }
 }
 
 function run(command, args) {
@@ -150,8 +203,9 @@ function verifyAdHocSignature(app) {
   assert.match(details, /^Signature=adhoc\r?$/m, "macOS candidate app must carry an ad-hoc code signature");
 }
 
-function inspect(candidate, root) {
+function inspect(candidate, root, version) {
   for (const { source, suffix } of bundleEntries(candidate, root)) {
+    if (suffix !== ".dmg") packageVersion(source, suffix.slice(1), version);
     if (suffix === ".deb") {
       assert.equal(run("dpkg-deb", ["--field", source, "Architecture"]), "amd64");
       run("dpkg-deb", ["--info", source]);
@@ -176,6 +230,12 @@ function main() {
   }
   if (mode === "require-success") {
     requireCandidateSuccess(JSON.parse(process.env.CI_RESULTS ?? "{}"));
+    const selection = process.env.CANDIDATE_SELECTION;
+    verifyCandidates(selection, "candidate-reports", {
+      commit: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID,
+      version: JSON.parse(fs.readFileSync("products/liteasy/apps/desktop/package.json", "utf8")).version,
+    });
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, "verified=" + selection + "\n");
     const summary = "All selected candidate builds and artifact checks passed. Native UI/IPC, install/upgrade, distribution signing and notarization remain not_run. These artifacts are not release-ready.\n";
     process.stdout.write(summary);
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
@@ -200,9 +260,9 @@ function main() {
     run("cargo", ["--version"]);
     return;
   }
-  if (mode === "inspect") return inspect(candidate, bundleRoot);
-  assert.equal(mode, "report", "Expected select, host, inspect, report or require-success");
   const version = JSON.parse(fs.readFileSync(path.join(desktop, "package.json"), "utf8")).version;
+  if (mode === "inspect") return inspect(candidate, bundleRoot, version);
+  assert.equal(mode, "report", "Expected select, host, inspect, report or require-success");
   const report = createReport(candidate, JSON.parse(process.env.CANDIDATE_STEPS ?? "{}"), {
     commit: process.env.GITHUB_SHA, version, node: process.version,
     rust: process.env.CANDIDATE_RUST ?? null, osVersion: `${os.type()} ${os.release()} ${os.version()}`,
@@ -226,6 +286,7 @@ function main() {
   process.stdout.write(summary);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
   if (artifactError) throw artifactError;
+  assert.equal(report.checks.build.status, "passed", "Incomplete candidate build, see verification-report.json");
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

@@ -1,17 +1,21 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
 test("AI guide uses real PDF geometry, persists, and shares clickable dashed explanations with reading mode", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   const errors: string[] = [];
   const prompts: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   const pdf = await readFile(new URL("../../../../../../../development/test-data/pdf-selection/glyph-boundaries.pdf", import.meta.url));
   await page.route("**/manual-preview/das24a.pdf", (route) => route.fulfill({ body: pdf, contentType: "application/pdf" }));
   await page.route("**/literature-guide-model", async (route) => {
     const request = route.request().postDataJSON(); prompts.push(request.prompt);
-    expect(Object.keys(request).sort()).toEqual(["outputFormat", "prompt"]);
+    expect(Object.keys(request).sort()).toEqual(["capability", "outputFormat", "prompt"]);
+    expect(request.capability).toBe("thin_reading");
     expect(request.outputFormat.name).toBe("liteasy_literature_guide");
     await route.fulfill({ json: { answer: JSON.stringify({ level: "balanced", items: [
       { page: 1, quote: "WiWi tail", category: "insight", title: "字形与间距", explanation: "字形的实际边界与字距不同，定位时需要同时考虑两者。" }
@@ -30,7 +34,8 @@ test("AI guide uses real PDF geometry, persists, and shares clickable dashed exp
   await dialog.getByRole("button", { name: "自定义系统提示词", exact: true }).click();
   await expect(dialog.getByRole("textbox", { name: "本次系统提示词" })).toHaveValue(/先建立直观理解/);
   await dialog.getByRole("textbox", { name: "本次系统提示词" }).fill("请关注字形定位的误差来源。");
-  await page.screenshot({ path: testInfo.outputPath("literature-guide-options.png"), fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath("literature-guide-options.png") });
+  await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "开始标注", exact: true }).click();
   await expect(dialog.getByRole("status")).toContainText("已标注 1 处");
   await dialog.getByRole("button", { name: "返回阅读" }).click();
@@ -64,13 +69,13 @@ test("AI guide uses real PDF geometry, persists, and shares clickable dashed exp
     pages: [{ page: 1, text }], markdown: `# 阅读测试\n\n${text}`, figures: []
   } }));
   await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
-  await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "论文与推荐" }).click();
+  await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "论文与推荐", exact: true }).press("Enter");
   await page.getByRole("combobox", { name: "论文内容解析" }).click();
   await page.getByRole("option", { name: "MinerU 兼容服务", exact: true }).click();
   await page.getByLabel("MinerU API 地址").fill("https://guide-parser.example.test");
   await page.getByLabel("mineru API key", { exact: true }).fill("guide-test-key");
   await page.getByRole("button", { name: "保存密钥", exact: true }).last().click();
-  await page.getByRole("button", { name: "关闭 设置", exact: true }).click();
+  await page.getByRole("button", { name: "关闭 设置与帮助", exact: true }).click();
   await page.getByRole("tab", { name: "das24a.pdf", exact: true }).click();
   await page.getByRole("button", { name: "MinerU 解析", exact: true }).click();
   await page.getByRole("button", { name: "阅读模式", exact: true }).click();

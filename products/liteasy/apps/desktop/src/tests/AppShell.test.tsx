@@ -1,8 +1,9 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, vi } from "vitest";
+import { afterEach, onTestFinished, vi } from "vitest";
 import { AppShell } from "../app/layout/AppShell";
 import { literatureMetadataRepository } from "../app/features/paper-identity/literatureMetadataRepository";
+import { mockFocusLayout } from "./fixtures/mockFocusLayout";
 
 const localLibrarySnapshot = {
   entries: [
@@ -145,12 +146,20 @@ test("opens login from a locked cloud region without replacing the local tree", 
   // Loading the library changes the pane's scope and remounts its controls.
   await screen.findByRole("button", { name: "展开Research" });
   const organization = screen.getByRole("region", { name: "组织文献库" });
+  const library = screen.getByRole("region", { name: "本地文献库" });
+  // Tabster needs visible geometry to move focus into the dialog in jsdom.
+  onTestFinished(mockFocusLayout());
   await user.click(within(organization).getByRole("button", { name: "登录" }));
 
-  expect(await screen.findByRole("dialog", { name: "轻量登录面板" })).toBeInTheDocument();
-  await waitFor(() => {
-    expect(screen.getByRole("region", { name: "本地文献库" })).toBeInTheDocument();
-  });
+  const dialog = await screen.findByRole("dialog", { name: "轻量登录面板" });
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "关闭" })).toHaveFocus());
+  // The modal hides the background from assistive technology while it is open.
+  expect(library).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(await screen.findByRole("region", { name: "本地文献库" })).toBe(library);
+  await user.click(within(library).getByRole("button", { name: "展开Research" }));
+  expect(within(library).getByRole("button", { name: "Paper" })).toBeEnabled();
 });
 
 test("renders an empty library without injecting sample documents", async () => {

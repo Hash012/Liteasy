@@ -158,7 +158,9 @@ function ContextAssetBrowserContent({ suggestions, contextTokens = [], initialQu
   }, [routeKey(route), limit]);
   const preview = catalog.find((asset) => asset.id === previewId);
   const typedPreview = Boolean(preview?.resourcePath && references);
-  const previewResult = useStableAssetPreview(preview, !typedPreview, previewAttempt);
+  // A linked figure has both its PDF source page and its own image.
+  const linkedFigure = Boolean(preview?.sourceMember && categoryOf(preview) === "图片");
+  const previewResult = useStableAssetPreview(preview, !typedPreview || linkedFigure, previewAttempt);
   const previewPositionKey = preview ? assetPreviewKey(preview, "viewport") : "";
   const initialViewport = picker.location.previewPosition?.resourceKey === previewPositionKey ? picker.location.previewPosition : undefined;
   const saveViewport = (patch: PreviewViewport) => picker.setLocation({ previewPosition: { ...initialViewport, ...patch, resourceKey: previewPositionKey } });
@@ -316,7 +318,16 @@ function ContextAssetBrowserContent({ suggestions, contextTokens = [], initialQu
     if (event.key === " " && target.dataset.nodeId) { event.preventDefault(); const node = containers.find(node => node.id === target.dataset.nodeId); if (node) selectNodes([node], !containerMembers(node).every(id => selected.has(id)), `container:${routeKey(node.route!)}`); }
     if (event.key === " " && target.dataset.assetId) { event.preventDefault(); toggleSelection(target.dataset.assetId, !selected.has(target.dataset.assetId), event.shiftKey); }
   }
-  const toggleFilter = (values: string[], value: string) => values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+  function toggleProject(id: string) {
+    const next = project.includes(id) ? project.filter(item => item !== id) : [...project, id];
+    setProject(next);
+    // Hierarchical browsing groups project rows under papers. Keep the
+    // project note editor reachable without replacing an open preview.
+    if (hierarchy && !onChooseReference && !preview && next.length === 1) {
+      const target = catalog.find(asset => asset.projectId === next[0] && asset.createNote);
+      if (target) setPreviewId(target.id);
+    }
+  }
 
   return <Dialog open onOpenChange={(_, data) => { if (!data.open) close(); }}>
     <DialogSurface aria-label="上下文资产浏览器" className="context-asset-browser" onKeyDown={keyboard}>
@@ -354,7 +365,7 @@ function ContextAssetBrowserContent({ suggestions, contextTokens = [], initialQu
               {projects.length ? <><strong>项目</strong>
               <Button aria-pressed={!project.length} onClick={() => setProject([])}>全部项目</Button>
               {projects.map(([id, value]) => <Button key={id} appearance={project.includes(id) ? "secondary" : "subtle"}
-                aria-pressed={project.includes(id)} title={value.title} onClick={() => setProject(toggleFilter(project, id))}><span>{value.title}</span><span>{value.count}</span></Button>)}</> : null}
+                aria-pressed={project.includes(id)} title={value.title} onClick={() => toggleProject(id)}><span>{value.title}</span><span>{value.count}</span></Button>)}</> : null}
             </nav>
             <section ref={resultList} className="context-asset-results" aria-label="可添加资产" onFocusCapture={event => { const id = (event.target as HTMLElement).closest<HTMLElement>("[data-picker-id]")?.dataset.pickerId; if (id) picker.setLocation({ focusId: id }); }} onScroll={event => {
               const root = event.currentTarget, row = [...root.querySelectorAll<HTMLElement>("[data-picker-id]")].find(row => row.getBoundingClientRect().bottom > root.getBoundingClientRect().top);

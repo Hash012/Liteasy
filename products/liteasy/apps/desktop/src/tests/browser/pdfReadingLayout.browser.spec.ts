@@ -12,7 +12,7 @@ for (const fontSize of [14, 24]) test(`reading defaults and overflow tools prese
   await page.setViewportSize({ width: 2200, height: 1200 });
   await page.goto("/?pdf-highlight-fixture#reading-layout");
   await expect(page.locator(".pdf-text-layer").first()).not.toBeEmpty({ timeout: 30_000 });
-  await expect(page.locator('[data-region="bottom"] .assistant-pane')).toBeVisible();
+  await expect(page.locator(".assistant-pane")).not.toBeVisible();
   await expect(page.locator('[data-region="right"]')).not.toBeVisible();
   await expect(page.getByLabel("PDF 阅读工作区", { exact: true })).toHaveClass(/sidebar-collapsed/);
   await expect(page.getByRole("button", { name: "批注选项", exact: true })).toHaveCount(0);

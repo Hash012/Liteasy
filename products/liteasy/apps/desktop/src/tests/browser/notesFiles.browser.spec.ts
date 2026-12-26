@@ -47,6 +47,7 @@ test("Markdown import uses a real file chooser, lists filenames and persists edi
   await expect(entry).toBeVisible();
   await expect(preview).toContainText("修改后的 Markdown 正文。");
   await page.reload();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   await expect(entry).toBeVisible();
   await expect(list).not.toContainText("修改后的 Markdown 正文。");
   await entry.dblclick();
@@ -110,6 +111,7 @@ test("a plain PDF highlight drags into Notes as a persisted entry reference", as
   await entry.dblclick();
   await expect(page.locator("section.object-workbench")).toHaveCount(0);
   await page.reload();
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "笔记与白板", exact: true }).click();
   await paperFolder.click();
   await expect(entry).toHaveCount(1);
   await expect(notes.getByRole("alert")).toHaveCount(0);

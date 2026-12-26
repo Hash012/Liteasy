@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { larimarTitle, prepareMetadataFixture, useBrowserMetadataStore } from "./literatureServicesFixture";
+import { exploreSelectedPaper, larimarQuery, larimarTitle, openMetadataLibrary, prepareMetadataFixture } from "./literatureServicesFixture";
 
-test("expanded library creates persistent paper notes and boards and accepts joined emoji icons", async ({ page }, testInfo) => {
+test("docked library creates persistent paper notes and boards and accepts joined emoji icons", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -14,14 +14,22 @@ test("expanded library creates persistent paper notes and boards and accepts joi
   await page.goto("/?pdf-highlight-fixture#importable");
   const activity = page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "文献库", exact: true });
   await activity.dblclick();
-  const library = page.getByRole("dialog", { name: "文献库", exact: true });
+  const library = page.locator('[data-region="left"]').getByRole("region", { name: "本地文献库", exact: true });
   await expect(library).toBeVisible();
-  expect((await library.boundingBox())!.width).toBeGreaterThan(800);
+  await expect(page.getByRole("dialog", { name: "文献库", exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-region="main"]').getByRole("tab", { name: "das24a.pdf" })).toBeVisible();
   const paper = library.getByRole("button", { name: "das24a.pdf", exact: true });
-  await paper.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "新建 Markdown 笔记", exact: true }).click();
-  await page.getByRole("textbox", { name: "论文附件名称" }).fill("实验复现");
-  await page.getByRole("button", { name: "创建", exact: true }).click();
+  async function createAttachment(command: string, title: string) {
+    await paper.click({ button: "right" });
+    const item = page.getByRole("menuitem", { name: command, exact: true });
+    await expect(item).toBeVisible();
+    await item.press("Enter");
+    const dialog = page.getByRole("dialog", { name: command });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("textbox", { name: "论文附件名称" }).fill(title);
+    await dialog.getByRole("button", { name: "创建", exact: true }).click();
+  }
+  await createAttachment("新建 Markdown 笔记", "实验复现");
   const editor = page.getByRole("region", { name: "论文 Markdown 笔记" });
   await expect(editor).toBeVisible();
   await editor.getByRole("textbox", { name: "论文笔记 Markdown 源码" }).fill("# 实验复现\n\n**已验证**\n\n$$E=mc^2$$");
@@ -41,13 +49,10 @@ test("expanded library creates persistent paper notes and boards and accepts joi
   await page.getByRole("textbox", { name: "自定义 Emoji" }).fill("👩🏽‍🔬");
   await page.getByRole("button", { name: "使用 Emoji", exact: true }).click();
   await expect(child.locator('[data-icon="emoji"]')).toHaveText("👩🏽‍🔬");
-  await library.screenshot({ path: testInfo.outputPath("expanded-library.png") });
-  await paper.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "新建论文白板", exact: true }).click();
-  await page.getByRole("textbox", { name: "论文附件名称" }).fill("论证画布");
-  await page.getByRole("button", { name: "创建", exact: true }).click();
+  await library.screenshot({ path: testInfo.outputPath("docked-library.png") });
+  await createAttachment("新建论文白板", "论证画布");
   await expect(page.locator(".object-workbench")).toBeVisible();
-  await page.getByRole("region", { name: "本地文献库", exact: true }).getByRole("button", { name: /展开 das24a.pdf 的\d+ 项关联内容/ }).click();
+  await expect(library.getByRole("button", { name: "收起 das24a.pdf 的2 项关联内容" })).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByRole("button", { name: "打开论文文件：论证画布", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "打开论文文件：实验复现", exact: true }).click();
   await expect(editor).toBeVisible();
@@ -72,14 +77,16 @@ test("local recommendations work without login and profile data can be exported"
   });
   await prepareMetadataFixture(page);
   await page.goto("/?pdf-highlight-fixture#importable");
-  await useBrowserMetadataStore(page);
-  const library = page.getByRole("region", { name: "本地文献库", exact: true });
+  const library = await openMetadataLibrary(page);
   await library.getByRole("button", { name: "das24a.pdf", exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "获取元数据", exact: true }).click();
+  // Activating an existing reader tab is not a new reading event.
+  await page.getByRole("button", { name: `关闭 ${larimarTitle}`, exact: true }).click();
   await library.getByRole("button", { name: larimarTitle, exact: true }).dblclick();
-  const recs = page.getByRole("region", { name: "关联推荐", exact: true });
+  await expect(page.getByRole("tab", { name: larimarTitle, exact: true })).toBeVisible();
+  const recs = await exploreSelectedPaper(page, library);
   await expect(recs.getByText(relatedTitle, { exact: true })).toBeVisible({ timeout: 20_000 });
-  expect(recommendationQueries.some((query) => query.includes(larimarTitle))).toBe(true);
+  expect(recommendationQueries).toContain(larimarQuery);
   await expect(recs.getByText("Graph neural networks for research", { exact: true })).toHaveCount(0);
   await expect(recs.getByRole("button", { name: "检查新论文", exact: true })).toBeEnabled();
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true }).click();
@@ -88,6 +95,9 @@ test("local recommendations work without login and profile data can be exported"
   await expect(settings.getByText(/已记录 1 条行为/)).toBeVisible();
   const download = page.waitForEvent("download");
   await settings.getByRole("button", { name: "导出测试数据", exact: true }).click();
-  expect((await download).suggestedFilename()).toBe("Liteasy-local-research-profile.json");
+  const profile = await download;
+  expect(profile.suggestedFilename()).toBe("Liteasy-local-research-profile.json");
+  const exported = JSON.parse(await readFile(await profile.path(), "utf8"));
+  expect(exported.events).toEqual([expect.objectContaining({ signal: { kind: "paper_opened", title: larimarTitle } })]);
   await settings.screenshot({ path: testInfo.outputPath("local-literature-settings.png") });
 });

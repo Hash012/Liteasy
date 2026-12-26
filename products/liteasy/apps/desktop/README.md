@@ -119,8 +119,8 @@ Node 版本由 `.nvmrc` 固定，并由 GitHub Actions 共用；没有 nvm 时�
 `custom-protocol`，`generate_context!()` 编译时需要嵌入 `dist`。Cargo 不会执行
 Tauri CLI 的 `beforeBuildCommand`；本机残留的 `dist` 会掩盖全新 checkout 的失败。
 
-Windows 安装包 workflow 会在 `main` / `fallback` 提交、`v*` 标签或手动触发时运行，
-顺序为前端测试、Windows 前端构建、Rust 测试、NSIS 打包和 artifact 上传。
+Windows 安装包由维护者在 GitHub Actions 的 **Build** 中手动选择 Windows 生成。
+普通分支和标签推送不会自动打包。可选版本、验证范围与下载方式见[手动构建指南](../../../../docs/engineering/desktop-ci.md#需要安装包时)。
 在 Windows 上可执行 `npm run tauri -- build --bundles nsis -- --locked` 进行打包。
 依赖使用已提交的 `package-lock.json` 和 `Cargo.lock`，不通过重新解析依赖修复构建。
 

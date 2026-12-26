@@ -21,8 +21,10 @@ test("bookmarks, page overview and annotation overview navigate real PDF pages",
   source += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
   await page.route("**/manual-preview/das24a.pdf", (route) => route.fulfill({ body: Buffer.from(source), contentType: "application/pdf" }));
   await page.setViewportSize({ width: 1680, height: 1050 });
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.goto("/?pdf-highlight-fixture#navigation");
   await expect(page.locator('.pdf-page-shell[data-page="1"] .pdf-text-layer')).toContainText("Abstract", { timeout: 30_000 });
+  await page.getByRole("button", { name: "展开 PDF 左侧栏", exact: true }).click();
   await page.getByRole("button", { name: "目录", exact: true }).click();
   await page.getByRole("treeitem", { name: "Named Section", exact: true }).click();
   await expect(page.getByLabel("当前页码")).toHaveValue("3");
@@ -48,10 +50,12 @@ test("bookmarks, page overview and annotation overview navigate real PDF pages",
     const first = (await text.boundingBox())!;
     return Math.abs(first.y - stage.y);
   }).toBeLessThan(20);
-  const bounds = (await text.boundingBox())!;
-  await page.mouse.move(bounds.x + bounds.width * .102, bounds.y + bounds.height * .18);
+  const line = page.locator('.pdf-page-shell[data-page="1"] .pdf-text-layer span').filter({ hasText: "Abstract" });
+  await line.scrollIntoViewIfNeeded();
+  const bounds = (await line.boundingBox())!;
+  await page.mouse.move(bounds.x + 1, bounds.y + bounds.height / 2);
   await page.mouse.down();
-  await page.mouse.move(bounds.x + bounds.width * .275, bounds.y + bounds.height * .18, { steps: 10 });
+  await page.mouse.move(bounds.x + bounds.width - 1, bounds.y + bounds.height / 2, { steps: 12 });
   await page.mouse.up();
   await page.getByLabel("选中文本批注菜单").getByRole("button", { name: "高亮", exact: true }).click();
   await page.getByRole("button", { name: "批注", exact: true }).dblclick();

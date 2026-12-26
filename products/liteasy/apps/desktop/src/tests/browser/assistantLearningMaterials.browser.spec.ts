@@ -3,7 +3,9 @@ import { expect, test } from "@playwright/test";
 test("offers learning-material commands in the scrollable slash menu and displays the selected command as plain highlighted text", async ({ page }, testInfo) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1680, height: 1050 });
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.goto("/?pdf-highlight-fixture");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   const input = page.getByPlaceholder("输入你的问题或命令");
   await expect(input).toBeVisible({ timeout: 30_000 });
   await input.fill("/");
@@ -12,9 +14,9 @@ test("offers learning-material commands in the scrollable slash menu and display
     await expect(menu.getByRole("button", { name: new RegExp(name) })).toHaveCount(1);
   }
   await page.screenshot({ path: testInfo.outputPath("learning-material-commands.png"), fullPage: true });
-  const lastCommand = menu.getByRole("button", { name: /把 AI 助手放到下栏/ });
+  const lastCommand = menu.getByRole("button", { name: /把 AI 助手放到右栏/ });
   await lastCommand.scrollIntoViewIfNeeded();
-  await expect(lastCommand).toBeVisible();
+  await expect(lastCommand).toBeInViewport();
   await input.fill("/PPT");
   await menu.getByRole("button", { name: /制作PPT/ }).click();
   await expect(input).toHaveValue("/制作PPT ");

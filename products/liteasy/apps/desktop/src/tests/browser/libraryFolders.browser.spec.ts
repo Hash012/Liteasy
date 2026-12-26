@@ -1,5 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
+async function openLibrary(page: Page) {
+  const button = page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "文献库", exact: true });
+  if (await button.getAttribute("aria-pressed") !== "true") await button.click();
+  await expect(page.getByRole("region", { name: "本地文献库", exact: true })).toBeVisible();
+}
+
 async function expectLibraryActionLayout(page: Page) {
   const collectionHeader = page.getByRole("region", { name: "收藏", exact: true }).locator(".library-section-header-row");
   await collectionHeader.hover();
@@ -14,7 +24,9 @@ async function expectLibraryActionLayout(page: Page) {
   await expect(recommendations.getByRole("button", { name: "关联推荐更多操作", exact: true })).toHaveCount(0);
   const toolbar = recommendations.getByRole("group", { name: "推荐操作", exact: true });
   await expect(toolbar).toHaveCount(1);
-  await expect(toolbar.getByRole("button", { name: "AI 精选", exact: true })).toBeVisible();
+  await toolbar.getByRole("button", { name: "更多推荐", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "AI 精选", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(toolbar.getByRole("button", { name: "检查新论文", exact: true })).toBeVisible();
   const more = toolbar.getByRole("button", { name: "更多推荐操作", exact: true });
   await expect(more).toBeVisible();
@@ -38,6 +50,7 @@ async function expectLibraryActionLayout(page: Page) {
 test("library action menus stay aligned with one recommendation toolbar", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1500, height: 950 });
   await page.goto("/?pdf-highlight-fixture#library-folders");
+  await openLibrary(page);
   await expectLibraryActionLayout(page);
   await page.screenshot({ path: testInfo.outputPath("library-action-layout.png") });
 });
@@ -45,6 +58,7 @@ test("library action menus stay aligned with one recommendation toolbar", async 
 test("local collection keeps dropped files across reloads and supports dragging them back out", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 950 });
   await page.goto("/?pdf-highlight-fixture#library-folders");
+  await openLibrary(page);
   const collection = page.getByRole("region", { name: "收藏", exact: true });
   const library = page.getByRole("region", { name: "本地文献库", exact: true });
   const empty = collection.getByText("将文件拖到这里，保存到本地收藏。");
@@ -62,6 +76,7 @@ test("local collection keeps dropped files across reloads and supports dragging 
   const saved = collection.getByRole("button", { name: "选择文件 Local collection note" });
   await expect(saved).toBeVisible();
   await page.reload();
+  await openLibrary(page);
   await expect(saved).toBeVisible();
   await saved.dragTo(library.getByRole("button", { name: "收起本地文献库" }));
   await expect(library.getByRole("button", { name: "选择文件 Local collection note" })).toBeVisible();
@@ -70,8 +85,11 @@ test("local collection keeps dropped files across reloads and supports dragging 
 });
 
 test("folder drops highlight, persist imports, and move files back to root", async ({ page }, testInfo) => {
+  // This scenario boots the workspace four times to check persistence after each operation.
+  test.setTimeout(90_000);
   await page.setViewportSize({ width: 1500, height: 950 });
   await page.goto("/?pdf-highlight-fixture#library-folders");
+  await openLibrary(page);
   const library = page.getByRole("region", { name: "本地文献库", exact: true });
   const folder = library.locator(".library-folder-row").filter({ has: page.getByRole("button", { name: "eBooks", exact: true }) });
   await expect(folder).toBeVisible();
@@ -107,12 +125,14 @@ test("folder drops highlight, persist imports, and move files back to root", asy
   await expect(folder).not.toHaveClass(/is-drop-target/);
   await expect(page.getByText("目标：eBooks。已导入 1 个文件。")).toBeVisible();
   await page.reload();
+  await openLibrary(page);
   await library.getByRole("button", { name: "展开eBooks" }).click();
   await expect(book).toBeVisible();
   await book.dragTo(library.getByRole("button", { name: /本地文献库/ }).first());
   await expect(page.getByText("文件已移入“本地文献库”。")).toBeVisible();
   await expect(book.locator("xpath=ancestor::li[contains(@class,'library-folder-node')]")).toHaveCount(0);
   await page.reload();
+  await openLibrary(page);
   await expect(book).toBeVisible();
   // Use a real browser drag of an existing file, then verify its new parent.
   await book.dragTo(folder);
@@ -127,6 +147,7 @@ test("folder drops highlight, persist imports, and move files back to root", asy
   await page.getByRole("button", { name: "星标", exact: true }).click();
   await expect(book.locator("[data-icon]")).toHaveAttribute("data-icon", "star");
   await page.reload();
+  await openLibrary(page);
   await expect(library.getByRole("button", { name: "收起eBooks" })).toBeVisible();
   await expect(book).toBeVisible();
   await expect(book.locator("[data-icon]")).toHaveAttribute("data-icon", "star");

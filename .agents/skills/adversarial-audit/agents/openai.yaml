@@ -1,0 +1,3 @@
+interface:
+  display_name: "对抗式审查"
+  short_description: "三路独立审查并实测界面，保存截图和复审记录，会话仅报三级数量"

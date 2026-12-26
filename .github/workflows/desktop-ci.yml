@@ -1,58 +1,260 @@
-name: Desktop CI
+name: CI
+run-name: CI ${{ github.event_name }} ${{ github.sha }}${{ github.event_name == 'pull_request' && (github.event.pull_request.draft || github.event.action == 'closed' || github.event.action == 'converted_to_draft' || (github.event.action == 'edited' && !github.event.changes.base)) && ' metadata' || '' }}
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, closed, edited]
   merge_group:
-  workflow_dispatch:
-    inputs:
-      build-installer:
-        description: Run the complete test suite and build the Windows installer.
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
+# Draft/closed events retire the old candidate. Editing prose must not cancel it.
 concurrency:
-  group: desktop-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ (github.event.action == 'edited' && !github.event.changes.base && github.run_id) || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   policy:
-    name: Select CI depth
+    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.action != 'closed' && github.event.action != 'converted_to_draft' && (github.event.action != 'edited' || github.event.changes.base))
+    name: Select affected checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
-      build-installer: ${{ steps.policy.outputs.build-installer }}
+      plan: ${{ steps.select.outputs.plan }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Read event markers without executing event text
-        id: policy
-        run: node .github/scripts/installer-policy.mjs
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: node .github/scripts/ci-plan.mjs
+
   frontend:
     needs: policy
+    if: needs.policy.result == 'success' && fromJSON(needs.policy.outputs.plan).jobs.frontend
     uses: ./.github/workflows/desktop-frontend.yml
     with:
-      full-tests: ${{ needs.policy.outputs.build-installer == 'true' }}
+      scope: ${{ toJSON(fromJSON(needs.policy.outputs.plan).desktop) }}
+
   windows:
-    # Do not produce an installer until every requested frontend test has passed.
-    needs: [policy, frontend]
+    needs: policy
+    if: needs.policy.result == 'success' && fromJSON(needs.policy.outputs.plan).jobs.windows
     uses: ./.github/workflows/desktop-windows.yml
     with:
-      build-installer: ${{ needs.policy.outputs.build-installer == 'true' }}
+      build-installer: false
+      check-reading: ${{ fromJSON(needs.policy.outputs.plan).desktop.reading.job == 'windows' }}
+
+  account:
+    needs: policy
+    if: needs.policy.result == 'success' && fromJSON(needs.policy.outputs.plan).jobs.account
+    uses: ./.github/workflows/account-cloud-community.yml
+    with:
+      services: ${{ fromJSON(needs.policy.outputs.plan).services }}
+      clients: ${{ toJSON(fromJSON(needs.policy.outputs.plan).clients) }}
+
+  mobile:
+    needs: policy
+    if: needs.policy.result == 'success' && fromJSON(needs.policy.outputs.plan).jobs.mobile
+    uses: ./.github/workflows/mobile-android.yml
+    with:
+      build-apk: false
+      native: ${{ fromJSON(needs.policy.outputs.plan).native }}
+      browser: ${{ fromJSON(needs.policy.outputs.plan).browser }}
+
+  tools:
+    needs: policy
+    if: needs.policy.result == 'success' && fromJSON(needs.policy.outputs.plan).jobs.tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: products/liteasy/apps/desktop/.nvmrc
+      - name: Validate workflow contracts
+        if: fromJSON(needs.policy.outputs.plan).workflow
+        run: |
+          bash .github/scripts/lint-workflows.sh
+          node --test .github/scripts/*.test.mjs
+      - name: Verify recommendation engine
+        if: fromJSON(needs.policy.outputs.plan).recommendations
+        run: npm test --prefix products/liteasy/packages/recommendation-core
+      - name: Install API dependencies for selected tests
+        if: fromJSON(needs.policy.outputs.plan).apiDependencies
+        run: npm ci --prefix products/liteasy/services/api --no-audit --no-fund
+      - name: Check deployment templates against service configuration parsers
+        if: fromJSON(needs.policy.outputs.plan).deployment
+        run: node --test deployment/local/*.test.mjs deployment/staging/*.test.mjs
+      - name: Check API math examples
+        if: contains(fromJSON(needs.policy.outputs.plan).fixtures, 'math')
+        run: node --test products/liteasy/services/api/src/interactiveMathVisualizationCompilers.test.mjs
+      - name: Check static science examples
+        if: contains(fromJSON(needs.policy.outputs.plan).fixtures, 'static-science')
+        run: node --test products/liteasy/services/api/src/staticScienceVisualizationCompilers.test.mjs
+      - name: Check process and raster examples
+        if: contains(fromJSON(needs.policy.outputs.plan).fixtures, 'process-raster')
+        run: node --test products/liteasy/services/api/src/processRasterVisualizationCompilers.test.mjs
+      - name: Check visualization provider proposals
+        if: contains(fromJSON(needs.policy.outputs.plan).fixtures, 'static-science') || contains(fromJSON(needs.policy.outputs.plan).fixtures, 'process-raster')
+        run: node --test products/liteasy/services/api/src/visualizationProviderProposal.test.mjs
+      - name: Check literature identity across both APIs
+        if: contains(fromJSON(needs.policy.outputs.plan).fixtures, 'literature')
+        run: node --test products/liteasy/services/api/src/literatureMetadata.test.mjs products/intuecho/services/api/src/literatureIdentityConformance.test.mjs
+      - name: Verify Review MCP
+        if: fromJSON(needs.policy.outputs.plan).reviewMcp
+        working-directory: products/liteasy/services/review-mcp
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Install tools for the UI scanner
+        if: fromJSON(needs.policy.outputs.plan).agents || fromJSON(needs.policy.outputs.plan).controlJob == 'tools' || contains(fromJSON(needs.policy.outputs.plan).toolTests, 'capture-ui')
+        uses: ./.github/actions/setup-desktop
+      - if: contains(fromJSON(needs.policy.outputs.plan).toolTests, 'md-to-pdf')
+        run: |
+          node --test development/scripts/md-to-pdf.test.mjs
+          if [[ -f development/scripts/md-to-pdf-lib.test.mjs ]]; then
+            node --test development/scripts/md-to-pdf-lib.test.mjs
+          fi
+      - if: contains(fromJSON(needs.policy.outputs.plan).toolTests, 'smoke-dev-cloud')
+        run: node --test development/scripts/smoke-dev-cloud.test.mjs
+      - if: contains(fromJSON(needs.policy.outputs.plan).toolTests, 'verify-filesystem-release-evidence')
+        run: node --test development/scripts/verify-filesystem-release-evidence.test.mjs
+      - name: Test capture of UI evidence
+        if: contains(fromJSON(needs.policy.outputs.plan).toolTests, 'capture-ui')
+        run: |
+          (cd products/liteasy/apps/desktop && npx playwright install --with-deps chromium)
+          node --test .agents/skills/adversarial-audit/scripts/capture-ui.test.mjs
+          if [[ -f .agents/skills/adversarial-audit/scripts/workbench-search.test.mjs ]]; then
+            node --test .agents/skills/adversarial-audit/scripts/workbench-search.test.mjs
+          fi
+      - name: Verify contributor tooling
+        if: fromJSON(needs.policy.outputs.plan).agents
+        run: node --test development/scripts/agent-check.test.mjs development/scripts/agent-check/*.test.mjs
+      - name: Check reviewed control sources
+        if: fromJSON(needs.policy.outputs.plan).controlJob == 'tools' && !fromJSON(needs.policy.outputs.plan).agents
+        run: node --test development/scripts/agent-check/ui-control-sources.test.mjs
+      - name: Review controls outside the desktop and site builds
+        if: fromJSON(needs.policy.outputs.plan).controlJob == 'tools'
+        run: node products/liteasy/apps/desktop/scripts/check-ui-controls.mjs
+
+  site:
+    needs: policy
+    if: needs.policy.result == 'success' && fromJSON(needs.policy.outputs.plan).jobs.site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Check reviewed control sources
+        if: fromJSON(needs.policy.outputs.plan).controlJob == 'site'
+        run: node --test development/scripts/agent-check/ui-control-sources.test.mjs
+      - uses: ./.github/actions/setup-desktop
+      - name: Review controls with the website's browser dependencies
+        if: fromJSON(needs.policy.outputs.plan).controlJob == 'site'
+        run: node products/liteasy/apps/desktop/scripts/check-ui-controls.mjs
+      - run: npm test --prefix products/marketing
+      - name: Install the website browser and Chinese fonts
+        working-directory: products/liteasy/apps/desktop
+        run: |
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - run: npm run verify:browser --prefix products/marketing
+
+  forum:
+    needs: policy
+    if: needs.policy.result == 'success' && fromJSON(needs.policy.outputs.plan).jobs.forum
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: products/intuecho
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: products/liteasy/apps/desktop/.nvmrc
+          cache: npm
+          cache-dependency-path: products/intuecho/package-lock.json
+      - run: npm ci
+      - run: npm test --workspace=@intuecho/web
+      - run: npm run build --workspace=@intuecho/web
+
+  connector:
+    needs: policy
+    if: needs.policy.result == 'success' && fromJSON(needs.policy.outputs.plan).jobs.connector
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      LANG: C.UTF-8
+    defaults:
+      run:
+        working-directory: products/liteasy-connector
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: products/liteasy/apps/desktop/.nvmrc
+          cache: npm
+          cache-dependency-path: products/liteasy-connector/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run setup:upstream
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+
+  devcloud:
+    needs: policy
+    if: needs.policy.result == 'success' && fromJSON(needs.policy.outputs.plan).jobs.devcloud
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: development/dev-cloud
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: products/liteasy/apps/desktop/.nvmrc
+          cache: npm
+          cache-dependency-path: development/dev-cloud/package-lock.json
+      - run: npm ci
+      - run: npm test
+
   ready:
-    name: Desktop CI ready
-    if: ${{ always() }}
-    needs: [policy, frontend, windows]
+    permissions:
+      contents: read
+      actions: read
+    name: ${{ needs.policy.result == 'skipped' && 'No checks requested' || 'CI ready' }}
+    if: always() && needs.policy.result != 'skipped'
+    needs: [policy, frontend, windows, account, mobile, tools, site, forum, connector, devcloud]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Require every requested validation layer to succeed
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Require each selected job
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           CI_RESULTS: ${{ toJSON(needs) }}
-          BUILD_INSTALLER: ${{ needs.policy.outputs.build-installer }}
         run: node .github/scripts/require-ci-success.mjs

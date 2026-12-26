@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { mockFocusLayout } from "./fixtures/mockFocusLayout";
 import { AssistantSessionController as AssistantPane } from "../app/controllers/assistant/AssistantSessionController";
 import { getGenerationPrompt } from "../app/features/ai-prompts/generationPrompts";
 import type { AssistantContextToken } from "../app/features/assistant/assistant.types";
@@ -37,20 +38,29 @@ function placeCaret(input: HTMLTextAreaElement, value: string, caret: number) {
   fireEvent.select(input);
 }
 
+async function selectNoteInBrowser(user: ReturnType<typeof userEvent.setup>) {
+  // Tabster needs layout to focus a child and keep the open dialog accessible in jsdom.
+  onTestFinished(mockFocusLayout());
+  await user.click(screen.getByRole("button", { name: "添加上下文" }));
+  const dialog = await screen.findByRole("dialog", { name: "上下文资产浏览器" });
+  const browser = within(dialog);
+  await user.click(await browser.findByRole("checkbox", { name: "选择 CicN" }));
+  return browser;
+}
+
 test.each(["mention", "browser", "path", "drop"])("%s inserts the name in prose and sends the same text with pinned context", async (source) => {
   const { input, user, submit, container } = setup();
   placeCaret(input, source === "mention" ? "往 @CicN 里面写入 hello" : "往 里面写入 hello", source === "mention" ? 7 : 2);
   if (source === "mention") await user.click(screen.getByRole("button", { name: /^@ CicN/ }));
   else if (source === "browser") {
-    await user.click(screen.getByRole("button", { name: "添加上下文" }));
-    await user.click(await screen.findByRole("checkbox", { name: "选择 CicN" }));
-    await user.click(screen.getByRole("button", { name: "添加所选（1）" }));
+    const browser = await selectNoteInBrowser(user);
+    await user.click(browser.getByRole("button", { name: "添加所选（1）" }));
   } else if (source === "path") fireEvent.paste(input, { clipboardData: { getData: () => "liteasy://objects/cicn?scope=local" } });
   else fireEvent.drop(input, { dataTransfer: { types: [ASSET_CONTEXT_MIME], getData: (type: string) => type === ASSET_CONTEXT_MIME ? "asset" : "" } });
   await waitFor(() => expect(input).toHaveValue("往 CicN 里面写入 hello"));
   expect(container.querySelector(".assistant-input-highlight .assistant-inline-context")).toHaveTextContent("CicN");
   if (source === "browser") await user.click(screen.getAllByRole("button", { name: "返回对话" })[0]);
-  await user.click(screen.getByRole("button", { name: "发送" }));
+  await user.click(await screen.findByRole("button", { name: "发送" }));
   await screen.findByText("已处理。");
   expect(submit.mock.calls[0][0]).toMatchObject({ input: { message: "往 CicN 里面写入 hello" }, contextRefs: note.contextRefs });
   expect(container.querySelector(".assistant-user-message-content strong.assistant-inline-context")).toHaveTextContent("CicN");
@@ -64,10 +74,9 @@ test.each(["mention", "browser", "path", "drop"])("%s inserts the name in prose 
 test("batch additions preserve order at the original caret and do not duplicate attachments", async () => {
   const { input, user } = setup();
   placeCaret(input, "比较 的内容", 3);
-  await user.click(screen.getByRole("button", { name: "添加上下文" }));
-  await user.click(await screen.findByRole("checkbox", { name: "选择 CicN" }));
-  await user.click(screen.getByRole("checkbox", { name: "选择 Cicada" }));
-  await user.click(screen.getByRole("button", { name: "添加所选（2）" }));
+  const browser = await selectNoteInBrowser(user);
+  await user.click(browser.getByRole("checkbox", { name: "选择 Cicada" }));
+  await user.click(browser.getByRole("button", { name: "添加所选（2）" }));
   await waitFor(() => expect(input).toHaveValue("比较 CicN Cicada 的内容"));
   // The picker remains modal for batch additions; the composer is deliberately
   // hidden from the accessibility tree until the user returns to the chat.

@@ -10,10 +10,13 @@ test.beforeEach(async ({ page }) => {
 
 test("triple-click opens Markdown in immersion, edges reveal panels, F11 toggles fullscreen and Escape restores the workspace", async ({ page }, testInfo) => {
   await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "左边栏导航" });
+  await nav.getByRole("button", { name: "文献库", exact: true }).dblclick();
   const library = page.getByRole("region", { name: "本地文献库", exact: true });
   await library.getByLabel("选择文献库文件").setInputFiles({ name: "focus.md", mimeType: "text/markdown", buffer: Buffer.from("# Focus Reading\n\n" + "A quiet space for scientific reading.\n\n".repeat(100)) });
   const file = library.getByRole("button", { name: "选择文件 Focus Reading", exact: true });
   await expect(file).toBeVisible();
+  await nav.getByRole("button", { name: "AI 对话", exact: true }).click();
   const composer = page.locator("textarea.assistant-input");
   await composer.fill("Keep this unsent draft");
   const before = await page.locator('[data-region="main"]').boundingBox();
@@ -39,15 +42,21 @@ test("triple-click opens Markdown in immersion, edges reveal panels, F11 toggles
   await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
   // The reclaimed taskbar strip must belong to the reading viewport, including
   // after the native window reports a larger monitor client area.
+  // Chromium rejects native window resizes in fullscreen. Change the CSS viewport instead.
+  const session = await page.context().newCDPSession(page);
+  const resize = (height: number) => session.send("Emulation.setDeviceMetricsOverride", {
+    width: 1600, height, deviceScaleFactor: 1, mobile: false
+  });
   for (const height of [1000, 1080]) {
-    await page.setViewportSize({ width: 1600, height });
+    await resize(height);
+    await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(height);
     await expect.poll(async () => {
       const bounds = await scroll.boundingBox();
       return bounds ? Math.abs(bounds.y) + Math.abs(bounds.y + bounds.height - height) : Infinity;
     }).toBeLessThan(2);
     expect(await page.evaluate((y) => document.elementsFromPoint(800, y).some(element => element.closest(".reading-document__scroll")), height - 12)).toBe(true);
   }
-  await page.setViewportSize({ width: 1600, height: 1000 });
+  await resize(1000);
   await page.mouse.move(800, 400);
   await page.mouse.move(1599, 400);
   await expect(composer).toBeVisible();
@@ -82,6 +91,7 @@ test("a PDF tab enters immersion without remounting the document and restores it
   const pdf = await readFile(new URL("../../../../../../../development/test-data/pdf-selection/glyph-boundaries.pdf", import.meta.url));
   await page.route("**/manual-preview/das24a.pdf", (route) => route.fulfill({ body: pdf, contentType: "application/pdf" }));
   await page.goto("/?pdf-highlight-fixture#importable");
+  await page.getByTestId("workbench-layout").waitFor();
   const canvas = page.locator(".pdf-page-canvas").first();
   await expect(canvas).toBeVisible();
   const frame = page.locator(".workspace-frame");
@@ -120,8 +130,10 @@ test("a PDF tab enters immersion without remounting the document and restores it
   expect(await handle!.evaluate((element) => element.isConnected)).toBe(true);
 });
 
-for (const [region, arrow] of [["right", "ArrowRight"], ["bottom", "ArrowDown"]]) test(`a document moved to ${region} remains visible in fullscreen and returns to its saved dock`, async ({ page }) => {
+for (const [region, arrow] of [["right", "ArrowRight"], ["left", "ArrowLeft"]]) test(`a document moved to ${region} remains visible in fullscreen and returns to its saved dock`, async ({ page }) => {
   await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "左边栏导航" });
+  await nav.getByRole("button", { name: "文献库", exact: true }).dblclick();
   const library = page.getByRole("region", { name: "本地文献库", exact: true });
   await library.getByLabel("选择文献库文件").setInputFiles({ name: "moved-reader.md", mimeType: "text/markdown", buffer: Buffer.from("# Moved Reader\n\n" + "The same document stays open when its dock changes.\n\n".repeat(50)) });
   await library.getByRole("button", { name: "选择文件 Moved Reader", exact: true }).dblclick();
@@ -129,6 +141,8 @@ for (const [region, arrow] of [["right", "ArrowRight"], ["bottom", "ArrowDown"]]
   await tab.press(`Alt+Shift+${arrow}`);
   const target = page.locator(`[data-region="${region}"]`);
   const reader = target.getByRole("region", { name: "文件阅读器", exact: true });
+  const contents = reader.getByRole("button", { name: "目录", exact: true });
+  if (await contents.getAttribute("aria-pressed") === "true") await contents.click();
   await expect(reader.getByRole("heading", { name: "Moved Reader", exact: true })).toBeVisible();
   await reader.getByRole("heading", { name: "Moved Reader", exact: true }).click();
   const handle = await reader.elementHandle();

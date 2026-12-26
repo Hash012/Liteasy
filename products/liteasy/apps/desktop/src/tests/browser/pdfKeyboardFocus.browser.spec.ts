@@ -8,6 +8,7 @@ for (const zoom of [1.25, 1.5, 2]) {
     await page.route("**/manual-preview/das24a.pdf", (route) => route.fulfill({ body: bytes, contentType: "application/pdf" }));
     await page.setViewportSize({ width: 1680, height: 1050 });
     const documentResponse = page.waitForResponse((response) => response.url().endsWith("/manual-preview/das24a.pdf"));
+    await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
     await page.goto("/?pdf-highlight-fixture#keyboard-focus");
     await documentResponse;
     await expect(page.locator(".pdf-text-layer").first()).toContainText("WiWi tail");

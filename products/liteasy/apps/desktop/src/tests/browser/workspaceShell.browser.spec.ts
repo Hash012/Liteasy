@@ -5,6 +5,10 @@ const toolbar = (page: Page) => page.getByRole("toolbar", { name: "工作区命�
 const status = (page: Page) => page.getByLabel("文件状态栏", { exact: true });
 const nav = (page: Page) => page.getByRole("navigation", { name: "左边栏导航" });
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
 async function expectGeometry(page: Page) {
   const top = (await toolbar(page).boundingBox())!;
   const bottom = (await status(page).boundingBox())!;
@@ -31,7 +35,8 @@ async function expectGeometry(page: Page) {
 test("shell stays fixed across Library, Settings and Notes; history and contextual search work", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
-  await expect(toolbar(page)).toContainText("文献库", { timeout: 30000 });
+  await nav(page).getByRole("button", { name: "文献库", exact: true }).click();
+  await expect(toolbar(page)).toContainText("文献库");
   await expectGeometry(page);
   await expect(status(page)).toHaveText("Liteasy · 就绪");
   await page.screenshot({ path: testInfo.outputPath("after-library.png"), animations: "disabled" });
@@ -65,11 +70,11 @@ test("commands overflow without wrapping, keep accessible names, and retain the 
   await expect(page.getByRole("tooltip", { name: "布局", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 400, height: 740 });
   await expect(layout).toHaveCount(0);
-  // The persistent AI entry leaves search in the overflow at this width.
+  // Global search stays on the title bar when layout actions overflow.
   await expect(toolbar(page).getByRole("button", { name: "搜索", exact: true })).toHaveCount(0);
   await expectGeometry(page);
   await toolbar(page).getByRole("button", { name: "更多工作区操作" }).click();
-  await expect(page.getByRole("menuitem", { name: "搜索", exact: true })).toBeVisible();
+  await expect(toolbar(page).getByRole("button", { name: "搜索工作区", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "布局", exact: true }).click();
   const right = page.getByRole("menuitemcheckbox", { name: "右侧栏", exact: true });
   await expect(right).not.toBeChecked();
@@ -82,7 +87,7 @@ test("commands overflow without wrapping, keep accessible names, and retain the 
   await page.setViewportSize({ width: 320, height: 740 });
   await expect(toolbar(page).getByRole("button", { name: "搜索", exact: true })).toHaveCount(0);
   await toolbar(page).getByRole("button", { name: "更多工作区操作" }).click();
-  await expect(page.getByRole("menuitem", { name: "搜索", exact: true })).toBeVisible();
+  await expect(toolbar(page).getByRole("button", { name: "搜索工作区", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "设置", exact: true }).click();
   await expect(toolbar(page)).toContainText("设置");
   await expectGeometry(page);

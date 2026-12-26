@@ -1,9 +1,14 @@
 name: Set up desktop frontend
 description: Use the installer Node version and lockfile with an npm download cache.
+outputs:
+  cache-hit:
+    description: npm download cache status reported by setup-node
+    value: ${{ steps.node.outputs.cache-hit }}
 runs:
   using: composite
   steps:
     - name: Set up Node.js
+      id: node
       uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
       with:
         node-version-file: products/liteasy/apps/desktop/.nvmrc

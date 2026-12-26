@@ -10,6 +10,7 @@ test("narrow library rows prioritize single-line names and reveal tags again whe
   const pdf = await readFile(new URL("../../../../../../../development/test-data/pdf-selection/glyph-boundaries.pdf", import.meta.url));
   await page.route("**/manual-preview/das24a.pdf", route => route.fulfill({ body: pdf, contentType: "application/pdf" }));
   await page.goto("/?pdf-highlight-fixture#importable");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "文献库", exact: true }).dblclick();
   const library = page.getByRole("region", { name: "本地文献库", exact: true });
   await library.getByRole("button", { name: "das24a.pdf", exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "编辑元信息", exact: true }).click();
@@ -71,6 +72,7 @@ test("chat has a reading gutter and compact context chips retain complete source
     }));
   }, { title });
   await page.goto("/");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   const chip = page.locator(".assistant-message-token");
   await expect(chip).toHaveCount(2);
   await expect(chip.nth(0)).toHaveText("Larimar: Large Langu…");

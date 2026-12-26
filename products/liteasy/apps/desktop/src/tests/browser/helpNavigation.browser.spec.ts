@@ -1,6 +1,10 @@
 import { openBoardWorkspace } from "./openBoardWorkspace";
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
 test("Agent and help remain reachable after closing, moving and reopening the workbench", async ({
   page,
 }, testInfo) => {
@@ -35,12 +39,13 @@ test("Agent and help remain reachable after closing, moving and reopening the wo
   await expect(page.locator(".dock-region-bottom")).toHaveCount(0);
   await expect(
     page
-      .locator('[data-region="right"]')
+      .locator('[data-region="main"]')
       .getByRole("tab", { name: "Liteasy Chat", exact: true }),
   ).toBeVisible();
   await page
     .getByRole("tab", { name: "Liteasy Chat", exact: true })
     .press("Alt+Shift+ArrowRight");
+  await expect(page.locator('[data-region="right"]').getByRole("tab", { name: "Liteasy Chat", exact: true })).toBeVisible();
   await page.keyboard.press("F1");
   const help = page.getByRole("region", { name: "帮助", exact: true });
   await expect(
@@ -70,6 +75,7 @@ test("Agent and help remain reachable after closing, moving and reopening the wo
     animations: "disabled",
   });
   await page.reload();
+  await expect(agent).toBeVisible();
   await expect(help).not.toBeVisible();
   await page.keyboard.press("F1");
   await expect(help).toBeVisible();
