@@ -1,15 +1,21 @@
-import { ActionButton as Button } from "../shared/ui/productPrimitives";
+import { ActionButton as Button, StateIcon } from "../shared/ui/productPrimitives";
 import { message } from "../shared/i18n/i18n";
 import { useUiTranslation } from "../shared/i18n/useUiTranslation";
 import { Tooltip } from "@fluentui/react-components";
 import {
+  BookFilled,
   BookRegular,
+  NoteFilled,
   NoteRegular,
+  BotFilled,
   BotRegular,
+  FolderOpenFilled,
   FolderOpenRegular,
+  MailFilled,
   MailRegular,
   PersonRegular,
   PersonFilled,
+  SettingsFilled,
   SettingsRegular,
 } from "@fluentui/react-icons";
 import type { ReactElement, ReactNode } from "react";
@@ -18,14 +24,14 @@ import type { DockItemId } from "../features/dock/dock.types";
 import { commandShortcut } from "../features/workbench/workbenchCommands";
 
 const activityItems = [
-  { icon: <BookRegular />, get label() { return message("shell.library"); }, get tooltip() { return message("shell.library.tooltip", { shortcut: commandShortcut("library") }); }, view: "library" },
-  { icon: <FolderOpenRegular />, get label() { return message("shell.artifacts"); }, view: "artifact-library" },
-  { icon: <NoteRegular />, get label() { return message("shell.notes"); }, get tooltip() { return message("shell.notesTooltip"); }, view: "notes" },
-  { icon: <BotRegular />, get label() { return message("shell.assistant"); }, get tooltip() { return message("shell.assistant.tooltip", { shortcut: commandShortcut("assistant") }); }, view: "assistant" },
-  { icon: <MailRegular />, get label() { return message("shell.inbox"); }, view: "inbox" },
+  { icon: <BookRegular />, selected: <BookFilled />, get label() { return message("shell.library"); }, get tooltip() { return message("shell.library.tooltip", { shortcut: commandShortcut("library") }); }, view: "library" },
+  { icon: <FolderOpenRegular />, selected: <FolderOpenFilled />, get label() { return message("shell.artifacts"); }, view: "artifact-library" },
+  { icon: <NoteRegular />, selected: <NoteFilled />, get label() { return message("shell.notes"); }, get tooltip() { return message("shell.notesTooltip"); }, view: "notes" },
+  { icon: <BotRegular />, selected: <BotFilled />, get label() { return message("shell.assistant"); }, get tooltip() { return message("shell.assistant.tooltip", { shortcut: commandShortcut("assistant") }); }, view: "assistant" },
+  { icon: <MailRegular />, selected: <MailFilled />, get label() { return message("shell.inbox"); }, view: "inbox" },
   { icon: <PersonRegular />, get label() { return message("shell.profile"); }, view: "profile" },
-  { icon: <SettingsRegular />, get label() { return message("shell.settings"); }, get tooltip() { return message("shell.settings.tooltip", { shortcut: commandShortcut("settings") }); }, view: "settings" },
-] as const satisfies readonly { icon: ReactElement; label: string; tooltip?: string; view: DockItemId }[];
+  { icon: <SettingsRegular />, selected: <SettingsFilled />, get label() { return message("shell.settings"); }, get tooltip() { return message("shell.settings.tooltip", { shortcut: commandShortcut("settings") }); }, view: "settings" },
+] as const satisfies readonly { icon: ReactElement; selected?: ReactElement; label: string; tooltip?: string; view: DockItemId }[];
 
 export type ActivityView = typeof activityItems[number]["view"] | "help" | "board" | "extension-library";
 
@@ -58,7 +64,10 @@ export function ActivityBar({
         const label = item.view === "profile" ? `${item.label} · ${accountSessionAvailable ? "已登录" : "未登录"}` :
           unread > 0 ? `${item.label} · ${message("shell.inboxUnread", { count: unread })}` : item.label;
         const tooltip = "tooltip" in item ? item.tooltip : label;
-        const icon = item.view === "profile" && accountSessionAvailable ? <PersonFilled /> : item.icon;
+        // The profile glyph already conveys whether an account is signed in.
+        const icon = item.view === "profile"
+          ? (accountSessionAvailable ? <PersonFilled /> : item.icon)
+          : <StateIcon active={active} rest={item.icon} selected={item.selected} />;
         return (
           <Tooltip content={tooltip} key={item.view} positioning="after" relationship="description">
             <Button

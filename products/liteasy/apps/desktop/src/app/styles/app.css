@@ -1337,7 +1337,10 @@ body {
 .assistant-agent-activity-header { display: flex; align-items: center; justify-content: flex-start; gap: 7px; max-width: 100%; min-width: 0; width: fit-content; color: inherit; font-weight: 400; padding-inline: 0; }
 .assistant-agent-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--app-font-ratio, 1)); }
 .assistant-agent-activity-status { border-radius: 50%; background: currentColor; height: 7px; width: 7px; display: inline-block; }
-.assistant-agent-activity.working .assistant-agent-activity-status { animation: assistant-agent-working 1.3s ease-in-out infinite; }
+[aria-expanded="true"] > .assistant-activity-chevron { transform: rotate(90deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-activity-chevron { transition: transform var(--durationFast, 150ms) ease-out; }
+}
 .assistant-agent-operation-summary { font-size: calc(11px * var(--app-font-ratio, 1)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 24px; }
 .assistant-agent-step-list { display: grid; gap: 2px; list-style: none; margin: 5px 0 0 8px; padding: 4px 0 4px 12px; border-left: 1px solid var(--colorNeutralStroke2); }
 .assistant-agent-step-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; min-width: 0; }
@@ -1349,7 +1352,6 @@ body {
 .assistant-agent-step-detail .assistant-markdown > :first-child { margin-top: 0; }
 .assistant-agent-step-detail .assistant-markdown > :last-child { margin-bottom: 0; }
 .assistant-agent-empty { font-size: 12px; margin: 5px 0 5px 24px; }
-@media (prefers-reduced-motion: reduce) { .assistant-agent-activity.working .assistant-agent-activity-status { animation: none; } }
 
 .assistant-markdown { min-width: 0; width: 100%; }
 
@@ -1431,12 +1433,6 @@ body {
   font: inherit;
   font-size: calc(12px * var(--app-font-ratio, 1));
   line-height: 1.45;
-}
-
-@keyframes assistant-agent-working {
-  50% {
-    opacity: 0.35;
-  }
 }
 
 .genui-canvas,

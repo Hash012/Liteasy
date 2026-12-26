@@ -17,7 +17,14 @@ test("keeps reader controls compact, colored annotations visible and activity in
   await expect(page.locator(".pdf-thumbnail-mark.highlight")).toHaveCount(1);
   const thumbnailColor = await page.locator(".pdf-thumbnail-mark.highlight").evaluate((element) => getComputedStyle(element).backgroundColor);
   expect(thumbnailColor).toBe(await page.locator("button.pdf-overlay-mark.highlight").evaluate((element) => getComputedStyle(element).backgroundColor));
-  await page.getByRole("button", { name: "查看 Agent 执行过程" }).click();
+  const details = page.getByRole("button", { name: "查看 Agent 执行过程" });
+  const arrow = details.locator(".assistant-activity-chevron");
+  await details.click();
+  await expect(arrow).toHaveCSS("transform", "matrix(0, 1, -1, 0, 0, 0)");
+  await details.press("Enter");
+  await details.press("Enter");
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await expect(arrow).toHaveCSS("transform", "matrix(0, 1, -1, 0, 0, 0)");
   await page.getByRole("button", { name: "核对论文证据", exact: true }).click();
   await expect(page.getByText("已读取选中文献，核对回答与原文的对应关系。")).toBeVisible();
   await page.getByRole("button", { name: /1 篇来源.*1 处引用/ }).click();

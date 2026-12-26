@@ -3836,7 +3836,7 @@ export function PdfReader({
                   {quickAskPresets.fallbackNotice ? <p role="status">{quickAskPresets.fallbackNotice}</p> : null}
                   {quickAskPresets.error ? <p role="alert">{quickAskPresets.error}</p> : null}</>}
                 primaryAction={quickAskPrimaryAction(quickAskQuestion, quickAskPresets.selectedPreset)}
-                phase={quickAskTask.draft.phase} busy={quickAskPending} ready={hydratedAnnotationStorageKey === annotationStorageKey}
+                attemptId={quickAskTask.draft.attemptId} phase={quickAskTask.draft.phase} busy={quickAskPending} ready={hydratedAnnotationStorageKey === annotationStorageKey}
                 text={quickAskTask.draft.text} error={quickAskTask.draft.error} context={quickAskTask.draft.result?.quickAsk?.receipt?.context ?? quickAskContext}
                 onTransfer={onQuickAskTransfer && quickAskTask.draft.result?.quickAsk?.receipt ? () => {
                   const answer = quickAskTask.draft.result!.quickAsk!;

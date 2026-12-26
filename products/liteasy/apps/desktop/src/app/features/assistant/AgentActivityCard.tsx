@@ -1,6 +1,6 @@
 import { Button } from "@fluentui/react-components";
 import {
-  CheckmarkCircleRegular, ChevronDownRegular, ChevronRightRegular, CircleRegular,
+  CheckmarkCircleRegular, ChevronRightRegular, CircleRegular,
   ClockRegular, DocumentEditRegular, DocumentSearchRegular, ErrorCircleRegular
 } from "@fluentui/react-icons";
 import { useEffect, useId, useState } from "react";
@@ -57,7 +57,7 @@ export function AgentActivityCard({ activity, onOpenAsset }: { activity: AgentAc
       icon={activity.status === "working" ? <span className="assistant-agent-activity-status" /> : <ClockRegular />}
       onClick={() => setExpanded((value) => !value)} size="small">
       <span className="assistant-agent-summary" role="status">{statusText}{duration ? ` · ${duration}` : ""}</span>
-      {expanded ? <ChevronDownRegular /> : <ChevronRightRegular />}
+      <ChevronRightRegular className="assistant-activity-chevron" />
     </Button>
     {!expanded && completedOperations.length > 0 ? <span className="assistant-agent-operation-summary">
       {completedOperations.slice(-2).map((entry) => entry.label).join(" · ")}
@@ -80,7 +80,7 @@ export function AgentActivityCard({ activity, onOpenAsset }: { activity: AgentAc
                 });
               }} size="small">
               <span className="assistant-agent-step-label">{entry.label}</span>
-              {entry.content ? opened ? <ChevronDownRegular /> : <ChevronRightRegular /> : null}
+              {entry.content ? <ChevronRightRegular className="assistant-activity-chevron" /> : null}
             </Button>
             <span className="assistant-agent-step-state">{entry.status === "running" && activity.status !== "working"
               ? activity.status === "cancelled" ? "已停止" : "未完成"
