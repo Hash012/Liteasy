@@ -179,3 +179,13 @@ test.each([
   expect(() => verifyProductionAssets(createAssets(content), { requireReleaseEndpoints: true, env }))
     .toThrow("VITE_FORUM_WEB_URL");
 });
+
+test("release checks read the mounted settings, omit unrelated fields and fail closed on unknown bindings", async () => {
+  const { mountedSettings } = await import("../../scripts/verify-production-assets.mjs");
+  const key = "models.cloud_proxy_endpoint";
+  const state = { [key]: "https://wrong.example.test", unrelated: "private" };
+  const element = { __reactFiber$test: { return: { memoizedState: { next: { memoizedState: state } } } } };
+  expect(mountedSettings(element, [key])).toEqual({ [key]: state[key] });
+  expect(() => mountedSettings({}, [key])).toThrow("mounted AppShell");
+  expect(() => mountedSettings(element, ["missing"])).toThrow("mounted AppShell");
+});

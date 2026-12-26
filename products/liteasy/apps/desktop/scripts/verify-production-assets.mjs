@@ -1,8 +1,10 @@
+import { withProductionPage } from "./production-page.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { Script } from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { recordBuild, recordResourceFailure, verifyPdfResources } from "./pdf-assets.mjs";
 
 const buildDirectory = path.resolve(process.cwd(), "dist");
 const forbiddenDirectories = ["fixtures", "papers"];
@@ -68,23 +70,27 @@ async function checkProductionStore() {
 
 // Load the exact assets headed for the installer. A fresh, offline browser
 // catches overrides in AppShell that are invisible to the factory in isolation.
-async function checkReleaseApp() {
-  const { chromium } = await import("playwright");
-  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
-  try {
-    const origin = "https://tauri.localhost";
-    const page = await browser.newPage({ locale: "zh-CN", serviceWorkers: "block", viewport: { width: 1600, height: 1000 } });
-    await page.route("**/*", route => {
-      const url = new URL(route.request().url());
-      const file = path.resolve(buildDirectory, "." + (url.pathname === "/" ? "/index.html" : url.pathname));
-      if (url.origin === origin && file.startsWith(buildDirectory + path.sep) && fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
-        return route.fulfill({ path: file });
+// The proxy has no editable field and login uses a different endpoint.
+// Read only the mounted settings in this disposable page. Fail closed if
+// React changes its host binding, without shipping a diagnostic API.
+export function mountedSettings(element, keys) {
+  const key = Object.keys(element).find(name => name.startsWith("__reactFiber$"));
+  for (let fiber = element[key]; fiber; fiber = fiber.return) {
+    for (let hook = fiber.memoizedState; hook; hook = hook.next) {
+      const state = hook.memoizedState;
+      if (state && keys.every(field => Object.hasOwn(state, field))) {
+        return Object.fromEntries(keys.map(field => [field, state[field]]));
       }
-      return route.fulfill({ status: 404, headers: { "Access-Control-Allow-Origin": "*" }, json: {} });
-    });
-    await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
-    await page.goto(origin);
-    await page.getByTestId("workbench-layout").waitFor();
+    }
+  }
+  throw new Error("production_asset_boundary: cannot read mounted AppShell settings");
+}
+
+export async function checkReleaseApp(directory = buildDirectory) {
+  await withProductionPage(directory, async page => {
+    const workbench = page.getByTestId("workbench-layout");
+    const mounted = await workbench.evaluate(mountedSettings, [...settings.keys()]);
+    verifySettingsDefaults(mounted, process.env);
     const rail = page.getByRole("navigation", { name: "左边栏导航" });
     await rail.getByRole("button", { name: "设置与帮助", exact: true }).click();
     const panel = page.getByRole("region", { name: "应用设置" });
@@ -100,9 +106,7 @@ async function checkReleaseApp() {
     if (new URL(request.url()).origin !== new URL(process.env[cloud]).origin) {
       throw new Error("production_asset_boundary: Login does not use " + cloud);
     }
-  } finally {
-    await browser.close();
-  }
+  });
 }
 
 function validForumLink(ts, template, base, suffix) {
@@ -237,11 +241,13 @@ function verifyReleaseEndpoints(scripts, env, violations) {
 
 export function verifyProductionAssets(directory = buildDirectory, {
   requireReleaseEndpoints = false,
+  requirePdf = fs.existsSync(path.join(directory, "index.html")),
   env = process.env
 } = {}) {
   if (!fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`production_asset_boundary: build directory does not exist: ${directory}`);
   }
+  if (requirePdf) verifyPdfResources(directory);
   const violations = [];
   for (const name of forbiddenDirectories) {
     if (fs.existsSync(path.join(directory, name))) {
@@ -274,10 +280,17 @@ export function verifyProductionAssets(directory = buildDirectory, {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const requireReleaseEndpoints = process.argv.includes("--require-release-endpoints");
-  const result = verifyProductionAssets(buildDirectory, { requireReleaseEndpoints });
+  let result;
+  try {
+    result = verifyProductionAssets(buildDirectory, { requireReleaseEndpoints, requirePdf:true });
+  } catch (error) {
+    recordResourceFailure(error);
+    throw error;
+  }
   if (requireReleaseEndpoints) {
     await checkProductionStore();
     await checkReleaseApp();
   }
+  if (process.argv.includes("--record-build")) recordBuild(buildDirectory);
   process.stdout.write(JSON.stringify(result) + "\n");
 }

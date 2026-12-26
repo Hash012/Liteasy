@@ -58,11 +58,11 @@ description: 修改 Liteasy 仓库、编写测试、准备提交或 PR、推送�
 
 ## 验证 CI 本身
 
-先用 `node development/scripts/agent-check.mjs ci --base "$base" --json` 检查实际输入和选中任务。按[本地预览与复现](../../../docs/engineering/desktop-ci.md#本地预览与复现)准备各应用依赖。以下命令从仓库根运行。使用独立检出环境时，遵守仓库的分支和工作树授权规则。同一应用的并发运行会争用端口和 `test-results/`。
+先用 `node development/scripts/agent-check.mjs ci --base "$base" --json` 检查实际输入和选中任务。按[本地预览与复现](../../../docs/engineering/desktop-ci.md#本地预览与复现)准备各应用依赖。以下命令从仓库根运行。使用独立检出环境时，遵守仓库的分支和工作树授权规则。在 `ci` 子命令后增加 `--run` 可执行可用的本地选测。逐项核对未执行和需要原生环境的任务。同一应用的浏览器验证会争用端口。
 
 | 要验证的行为 | 执行入口和证据 |
 | --- | --- |
-| 桌面按改动选测和失败重放 | `node .github/scripts/run-desktop-tests.mjs unit 0 "$base"` 或 `browser 0`。核对应用目录 `test-results/` 中同次计划的 `files`、`members` 与 JSON 报告。合并候选上用 `--plan` 重放。 |
+| 桌面按改动选测和失败重放 | `node .github/scripts/run-desktop-tests.mjs unit 0 "$base"` 或 `browser 0`。本地在 `tmp/ci/runs/` 中核对同次计划和 JSON 报告。下载远端分片计划后，在同一提交用 `--plan` 重放，保留原有的可选条件和跳过集合。 |
 | Windows 指定单测和移动端检查 | `node .github/scripts/run-client-tests.mjs windows`、`mobile` 或 `mobile-browser`。核对对应应用 `test-results/<名称>.json` 的文件、状态和数量。只有目标平台原生运行能验证宿主。 |
 | 发布端点和实际初始化 | 在桌面目录按 Windows workflow 设置三项 `VITE_*_URL`，运行 `npm run build` 和 `npm run verify:production-assets -- --require-release-endpoints`。确认生产设置、内置页面与被拦截的请求通过检查。 |
 

@@ -16,7 +16,8 @@ export function browserCases(report, expected = [], discovery = false) {
     files.add(file);
     if (cases.has(key)) throw new Error("Duplicate browser test " + key);
     if (!discovery && (test.status !== "expected" || test.expectedStatus !== "passed" ||
-        test.results?.length !== 1 || test.results[0].status !== "passed")) throw new Error("Browser test did not pass " + key);
+        test.results?.length !== 1 || test.results[0].status !== "passed" ||
+        (test.results[0].retry ?? 0) !== 0)) throw new Error("Browser test did not pass " + key);
     cases.add(key);
   }
   const stats = report.stats;

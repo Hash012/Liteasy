@@ -10,6 +10,13 @@ function diff(base, head) {
   return git("diff", "--no-renames", "--name-only", "-z", base, head, "--").split("\0").filter(Boolean);
 }
 
+// Keep the consumers of reverted changes until a successful main candidate
+// covers them. Follow the mainline, not every intermediate commit in each PR.
+function mainHistory(base, head) {
+  return git("log", "--first-parent", "--diff-merges=first-parent", "--format=", "--no-renames", "--name-only",
+    "-z", base + ".." + head, "--").split("\0").filter(Boolean);
+}
+
 // The main tree before the scoped workflow was introduced. A cold start
 // checks all jobs AND the cumulative diff since rollout, never just event.before.
 function rolloutBase(head) {
@@ -22,7 +29,7 @@ function rolloutBase(head) {
   }
 }
 
-export async function changedInputs(eventName, event, head, { compare = diff, ancestor = (a,b) => git("merge-base", a, b), baseline, recovery = rolloutBase } = {}) {
+export async function changedInputs(eventName, event, head, { compare = diff, history = mainHistory, ancestor = (a,b) => git("merge-base", a, b), baseline, recovery = rolloutBase } = {}) {
   if (!sha(head)) throw new Error("Missing checked-out commit");
   if (eventName === "pull_request") {
     const { base, head: source, draft } = event.pull_request;
@@ -42,11 +49,12 @@ export async function changedInputs(eventName, event, head, { compare = diff, an
   if (eventName !== "push" || event.ref !== "refs/heads/main" || event.after !== head) throw new Error("Unexpected CI event or revision");
   const lookup = baseline ?? (await import("./ci-baseline.mjs")).mainBaseline;
   const { base, reused } = await lookup({ before: event.before, head });
+  const cumulative = from => [...new Set([...compare(from, head), ...history(from, head)])];
   if (!sha(base)) {
     const anchor = recovery(head);
-    return sha(anchor) ? { all:true, base:anchor, files:compare(anchor, head) } : { all:true, incomplete:true };
+    return sha(anchor) ? { all:true, base:anchor, files:cumulative(anchor) } : { all:true, incomplete:true };
   }
-  return { base, reused, files: reused ? [] : compare(base, head) };
+  return { base, reused, files: reused ? [] : cumulative(base) };
 }
 
 // No dependency install in the policy job. Keep fenced and inline code out
@@ -119,7 +127,8 @@ export function checkDocument(file) {
   // A reference definition does not create a link until the label is used.
   const definitions = new Map();
   const normalize = label => label.trim().replace(/\s+/g, " ").toLowerCase();
-  const text = body.replace(/^ {0,3}\[([^\[\]\n]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+)).*$/gm, (_, label, angled, bare) => {
+  // The destination may follow one line break, but not a blank paragraph.
+  const text = body.replace(/^ {0,3}\[([^\[\]\n]+)\]:[ \t]*(?:\n[ \t]*)?(?:<([^>\n]+)>|(\S+)).*$/gm, (_, label, angled, bare) => {
     const key = normalize(label);
     if (!definitions.has(key)) definitions.set(key, angled ?? bare);
     return "";
@@ -131,7 +140,11 @@ export function checkDocument(file) {
     }
   }
   const link = /(?<!\\)\[(?:\\.|[^\[\]\\]|\[[^\[\]]*\])*\]\(\s*(?:<([^>\n]+)>|((?:\\.|[^\s()\\]|\((?:[^()\n]|\([^()\n]*\))*\))+))(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?\s*\)/g;
-  for (const [, angled, bare] of text.matchAll(link)) targets.push(angled ?? bare);
+  for (const [markup, angled, bare] of text.matchAll(link)) {
+    targets.push(angled ?? bare);
+    // A linked image has two destinations. The outer match consumes both.
+    for (const [, image, path] of markup.slice(1).matchAll(link)) targets.push(image ?? path);
+  }
   for (const targetHref of targets) {
     const href = targetHref.replace(/\\([()\\])/g, "$1");
     if (/^(?:[a-z][\w+.-]*:|#|\/)/i.test(href)) continue;
@@ -150,12 +163,18 @@ async function main() {
     for (const file of files.filter(isDocument)) checkDocument(file);
   }
   const plan = selectChecks(files, { all });
+  plan.candidate = head;
   if (incomplete) plan.incomplete = true;
   if (base) plan.desktop.base = base;
   const lines = [reused ? "与已通过的 PR 合并候选一致，复用验证结果。" : "已检查变更范围及文件格式。"];
   if (incomplete) lines.push("无法确定累计变更基线，本次结果不可复用。");
   else if (all) lines.push("从 CI 切换前的主线版本 " + base + " 重新检查累计改动。");
   for (const [job, reason] of Object.entries(plan.jobs)) lines.push("- " + job + " · " + reason);
+  const reading = plan.desktop.reading;
+  if (reading) lines.push("- " + reading.job + " · " + reading.scenario + " · " + reading.reasons.join("、"));
+  if (plan.desktop.snapshots) lines.push("- 截图基线归入所属的浏览器用例。");
+  if (plan.desktop.allSpecs) lines.push("- 变更清单过长，改为发现全部桌面浏览器用例及单测。");
+  if (base && !reused) lines.push("比较基线 `" + base + "`，候选 `" + head + "`，尝试 #" + process.env.GITHUB_RUN_ATTEMPT + "。");
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
   appendFileSync(process.env.GITHUB_OUTPUT, "plan=" + JSON.stringify(plan) + "\n");
 }

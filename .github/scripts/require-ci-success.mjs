@@ -1,9 +1,11 @@
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { requireReading, scenario } from "./pdf-reading.mjs";
 
 // Only static commands are rendered in Markdown. Never interpolate a PR filename.
 function reproductions(plan) {
   const controlScan = "node products/liteasy/apps/desktop/scripts/check-ui-controls.mjs";
+  const companion = path => "(test ! -f " + path + " || node --test " + path + ")";
   const commands = list => list.filter(Boolean).join(" && ");
   return {
     frontend: commands([
@@ -34,7 +36,10 @@ function reproductions(plan) {
     tools: commands([
       ...["md-to-pdf","smoke-dev-cloud","verify-filesystem-release-evidence"].map(name =>
         plan.toolTests?.includes(name) && "node --test development/scripts/" + name + ".test.mjs"),
+      plan.toolTests?.includes("md-to-pdf") && companion("development/scripts/md-to-pdf-lib.test.mjs"),
+      plan.toolTests?.includes("capture-ui") && "(cd products/liteasy/apps/desktop && npm ci && npx playwright install --with-deps chromium)",
       plan.toolTests?.includes("capture-ui") && "node --test .agents/skills/adversarial-audit/scripts/capture-ui.test.mjs",
+      plan.toolTests?.includes("capture-ui") && companion(".agents/skills/adversarial-audit/scripts/workbench-search.test.mjs"),
       plan.workflow && "bash .github/scripts/lint-workflows.sh && node --test .github/scripts/*.test.mjs",
       plan.recommendations && "npm test --prefix products/liteasy/packages/recommendation-core",
       plan.apiDependencies && "npm ci --prefix products/liteasy/services/api --no-audit --no-fund",
@@ -62,6 +67,38 @@ export function requireCiSuccess(results, log = () => {}) {
   const reproduce = reproductions(plan);
   const failed = [];
   if (plan.incomplete) failed.push("missing cumulative baseline");
+  const reading = plan.desktop.reading;
+  if (reading !== null && (!reading || !jobs[reading.job] || !["frontend", "windows"].includes(reading.job) ||
+      reading.scenario !== scenario || !Array.isArray(reading.reasons) || !reading.reasons.length)) {
+    failed.push("invalid PDF reading plan");
+  }
+  for (const job of ["frontend", "windows"]) {
+    const outputs = results[job]?.outputs;
+    if (reading?.job !== job) {
+      if (outputs?.reading || outputs?.readingBuild) failed.push(job + "/unexpected reading");
+      continue;
+    }
+    try {
+      const build = requireReading(outputs, plan.candidate, job);
+      log("- 中文 PDF 离线阅读 · " + reading.reasons.join("、") + " · " + build.platform + " · " + build.commit +
+        " · 尝试 #" + build.attempt + " · 资源 " + build.digest + " · 中文1");
+    } catch (error) {
+      failed.push(job + "/reading " + error.message);
+      log("- 中文 PDF 离线阅读未通过 · 查看 " + job + " 构建和 pdf-reading 报告。使用同一份 dist 和报告执行 `npm run verify:pdf-reading -- --replay <report.json>`。");
+    }
+  }
+  if (!reading) log("- 当前范围未要求生产构建中文 PDF 阅读。");
+  if (jobs.windows) {
+    const evidence = results.windows?.outputs;
+    if (!/^[a-f0-9]{40}$/.test(plan.candidate) || evidence?.host !== plan.candidate) failed.push("windows/host missing or stale");
+    if (evidence?.installer) failed.push("windows/unexpected installer");
+  }
+  if (jobs.mobile) {
+    const evidence = results.mobile?.outputs;
+    if (!/^[a-f0-9]{40}$/.test(plan.candidate) || evidence?.unit !== plan.candidate) failed.push("mobile/unit missing or stale");
+    if (evidence?.apk) failed.push("mobile/unexpected apk");
+    if (evidence?.browser !== (plan.browser ? plan.candidate : "skipped")) failed.push("mobile/browser missing or stale");
+  }
   if (jobs.frontend) {
     const layers = results.frontend?.outputs ?? {};
     const expected = {
@@ -82,6 +119,7 @@ export function requireCiSuccess(results, log = () => {}) {
         if (layer === "browser" && split) {
           hint += "两片均成功时查看 Verify combined browser coverage 日志。汇总需要同一提交的两份浏览器报告，缺失时重新运行两片。";
         }
+        if (layer === "unit" && split) hint += "查看合并覆盖日志，确认两份单测报告和完整发现清单一致。";
         if (!split) hint += "本地预览 `node .github/scripts/run-desktop-tests.mjs " + layer + " 0`。";
       }
       log("- frontend/" + layer + " · " + (layers[layer] ?? "missing") + " · " + hint);
@@ -101,9 +139,85 @@ export function requireCiSuccess(results, log = () => {}) {
   if (!Object.keys(jobs).length) log("No additional tasks selected. See the scope check for details.");
 }
 
+// Diagnostics are advisory. A missing API response must never turn a failed
+// candidate green, or replace the original validation error.
+export function describeFailure(jobs, env) {
+  const current = jobs.filter(job => String(job.run_id) === env.GITHUB_RUN_ID &&
+    String(job.run_attempt) === env.GITHUB_RUN_ATTEMPT && job.name !== "CI ready");
+  const cancelled = current.filter(job => job.conclusion === "cancelled").length;
+  const failures = current.flatMap(job => (job.steps ?? [])
+    .filter(step => step.conclusion === "failure" && Number.isFinite(Date.parse(step.completed_at)))
+    .map(step => ({ job, step })));
+  const [first] = failures.sort((a,b) => Date.parse(a.step.completed_at) - Date.parse(b.step.completed_at));
+  if (!first) return "未找到本次尝试的失败步骤，检查任务依赖和报告是否完整。取消 " + cancelled + " 项。";
+  const { job, step } = first;
+  const phase = /checkout|setup|set up|pull image|install (?:chromium|chinese fonts|dependencies)|npm ci/i.test(step.name)
+    ? "准备" : /upload|download|coverage|require each/i.test(step.name) ? "报告"
+    : /read and highlight|verify:pdf-reading/i.test(step.name) ? "阅读" : /build|compile and link/i.test(step.name) ? "构建" : "验证";
+  const url = env.GITHUB_SERVER_URL + "/" + env.GITHUB_REPOSITORY + "/actions/runs/" + job.run_id + "/job/" + job.id;
+  const label = (job.name + " / " + step.name).replace(/[^\p{L}\p{N} .@/_-]/gu, " ").slice(0, 220);
+  return "最早失败的" + phase + "步骤 [" + label + "](" + url + ")。取消 " + cancelled + " 项。";
+}
+
+export function attemptSummary(jobs, env, passed) {
+  const lines = [];
+  let failedBefore = false;
+  for (let i = 1; i <= Number(env.GITHUB_RUN_ATTEMPT); i++) {
+    const current = jobs.filter(job => String(job.run_id) === env.GITHUB_RUN_ID && Number(job.run_attempt) === i);
+    const tasks = current.filter(job => job.name !== "CI ready");
+    const last = i === Number(env.GITHUB_RUN_ATTEMPT);
+    const failure = last ? !passed : current.some(job => ["failure","timed_out"].includes(job.conclusion));
+    const cancelled = current.some(job => job.conclusion === "cancelled");
+    const success = last ? passed : current.some(job => job.name === "CI ready" && job.conclusion === "success");
+    const status = failure ? "未通过" : cancelled ? "取消" : !success ? "未取得结论"
+      : i === 1 ? "首轮通过" : failedBefore ? "重跑恢复" : "重跑通过";
+    const elapsed = tasks.filter(job => job.started_at && job.completed_at && job.conclusion !== "skipped")
+      .reduce((sum, job) => sum + Math.max(0, Date.parse(job.completed_at) - Date.parse(job.started_at)), 0);
+    const skipped = tasks.filter(job => job.conclusion === "skipped").length;
+    const details = failure ? " · " + describeFailure(current, { ...env, GITHUB_RUN_ATTEMPT:String(i) }) : "";
+    lines.push("- 尝试 #" + i + " · " + status + (tasks.length ? " · 已结束任务累计 " + Math.round(elapsed / 1000) +
+      " s · 跳过 " + skipped + " 项" : " · 无任务明细") + details);
+    failedBefore ||= failure;
+  }
+  return lines;
+}
+
+async function diagnostics(log, env, passed) {
+  const { GITHUB_API_URL:api, GITHUB_REPOSITORY:repo, GITHUB_RUN_ID:run, GITHUB_RUN_ATTEMPT:attempt, GITHUB_TOKEN:token } = env;
+  if (!api || !repo || !token || !run || !attempt) return;
+  try {
+    const jobs = [];
+    const signal = AbortSignal.timeout(5000);
+    for (let page = 1; ; page++) {
+      const response = await fetch(api + "/repos/" + repo + "/actions/runs/" + run + "/jobs?filter=all&per_page=100&page=" + page, {
+        headers:{ Authorization:"Bearer " + token }, signal, redirect:"error"
+      });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      jobs.push(...data.jobs);
+      if (jobs.length === data.total_count) break;
+      if (data.jobs.length !== 100 || jobs.length > data.total_count) throw new Error();
+    }
+    for (const line of attemptSummary(jobs, env, passed)) log(line);
+  } catch {
+    log("无法读取完整的尝试记录，请查看原始任务日志。");
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  requireCiSuccess(JSON.parse(process.env.CI_RESULTS), line => {
+  const log = line => {
     console.log(line);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + "\n");
-  });
+  };
+  try {
+    const results = JSON.parse(process.env.CI_RESULTS);
+    const plan = JSON.parse(results.policy?.outputs?.plan || "null");
+    if (plan && plan.candidate !== process.env.GITHUB_SHA) throw new Error("CI plan does not match the current candidate");
+    requireCiSuccess(results, log);
+    if (Object.keys(plan.jobs).length || Number(process.env.GITHUB_RUN_ATTEMPT) > 1) await diagnostics(log, process.env, true);
+  } catch (error) {
+    log("本次验证未完成，查看各任务的安装步骤和上传的原始报告。");
+    await diagnostics(log, process.env, false);
+    throw error;
+  }
 }

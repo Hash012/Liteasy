@@ -52,7 +52,7 @@ export function auditViews(extraViews) {
   return [...views.values()];
 }
 
-async function runScenario(scenario, args, timeoutMs) {
+export async function runScenario(scenario, args, timeoutMs) {
   let timer;
   try {
     const deadline = new Promise((_, reject) => {

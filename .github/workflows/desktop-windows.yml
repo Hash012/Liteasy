@@ -2,7 +2,20 @@ name: Desktop Windows checks
 
 on:
   workflow_call:
+    outputs:
+      host:
+        value: ${{ jobs.windows.outputs.host }}
+      installer:
+        value: ${{ jobs.windows.outputs.installer }}
+      readingBuild:
+        value: ${{ jobs.windows.outputs.readingBuild }}
+      reading:
+        value: ${{ jobs.windows.outputs.reading }}
     inputs:
+      check-reading:
+        description: Check a Windows-only embedded frontend change on this host.
+        type: boolean
+        default: false
       build-installer:
         description: Package the validated Release executable as an NSIS installer.
         type: boolean
@@ -13,6 +26,11 @@ permissions:
 
 jobs:
   windows:
+    outputs:
+      host: ${{ steps.host.outcome == 'success' && steps.platform.outputs.windows || '' }}
+      installer: ${{ steps.smoke.outcome == 'success' && steps.installer.outputs.artifact-id && github.sha || '' }}
+      readingBuild: ${{ steps.release.outputs.readingBuild || steps.assets.outputs.readingBuild }}
+      reading: ${{ steps.pdf_report.outputs.artifact-id && steps.reading.outputs.reading || '' }}
     name: ${{ inputs.build-installer && 'Windows Release and installer' || 'Windows host checks' }}
     # Match successful installer run 34762166987, without moving -latest aliases.
     runs-on: windows-2025-vs2026
@@ -36,6 +54,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-desktop
+        id: dependencies
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master, pinned
         with:
@@ -62,18 +81,31 @@ jobs:
       - name: L3.1 - Verify tracked installer resources
         run: npm run verify:tauri-resources -- --require-git-tracked
       - name: Verify Tauri platform, permissions and window controls
+        id: platform
         run: node ../../../../.github/scripts/run-client-tests.mjs windows
+      - name: Preserve client test evidence
+        if: always() && (steps.platform.outcome == 'success' || steps.platform.outcome == 'failure')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: products/liteasy/apps/desktop/test-results/windows*.json
+          retention-days: 7
+          if-no-files-found: error
       - name: Check Windows host without Release linking or embedded frontend
         if: ${{ !inputs.build-installer }}
         # The devUrl path is a real Tauri configuration; never create fake dist assets.
         run: cargo check --locked --all-targets --no-default-features --manifest-path src-tauri/Cargo.toml
       # Default custom-protocol embeds the real frontend during tests and Release builds.
       - name: L3.2 - Build production frontend
+        id: assets
+        env:
+          LITEASY_READING_STAGE: ${{ !inputs.build-installer && inputs.check-reading && 'windows' || '' }}
         run: npm run build
       - name: L3.3 - Verify release service endpoints
         if: ${{ inputs.build-installer }}
         run: npm run verify:production-assets -- --require-release-endpoints
       - name: L3.4 - Test Windows Tauri host
+        id: host
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Measure native recommendation index and memory
         if: ${{ inputs.build-installer }}
@@ -89,7 +121,10 @@ jobs:
       # This must be the last Cargo build before bundling: tests without
       # custom-protocol can otherwise replace it with a devUrl executable.
       - name: L3.5 - Compile and link Windows Release executable
+        id: release
         if: ${{ inputs.build-installer }}
+        env:
+          LITEASY_READING_STAGE: release
         run: npm run tauri -- build --no-bundle -- --locked
       - name: Verify Release executable exists
         if: ${{ inputs.build-installer }}
@@ -102,10 +137,38 @@ jobs:
       - name: Verify assets after Tauri beforeBuildCommand
         if: ${{ inputs.build-installer }}
         run: npm run verify:production-assets -- --require-release-endpoints
+      - name: Read and highlight Chinese in the production PDF viewer
+        id: reading
+        if: inputs.build-installer || inputs.check-reading
+        timeout-minutes: 3
+        env:
+          LITEASY_READING_STAGE: ${{ inputs.build-installer && 'release' || 'windows' }}
+          PDF_NPM_CACHE: ${{ steps.dependencies.outputs.cache-hit }}
+          PDF_BUILD: ${{ steps.release.outputs.readingBuild || steps.assets.outputs.readingBuild }}
+        run: npm run verify:pdf-reading
+      - name: Preserve production PDF evidence
+        id: pdf_report
+        if: >-
+          always() && (steps.reading.outcome == 'success' || steps.reading.outcome == 'failure' ||
+          steps.assets.outputs.readingFailure == 'true' || steps.release.outputs.readingFailure == 'true')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pdf-reading-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: products/liteasy/apps/desktop/test-results/production-pdf/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Bind NSIS to the final frontend build
+        id: before_bundle
+        if: inputs.build-installer
+        env:
+          LITEASY_READING_STAGE: release
+          PDF_BUILD: ${{ steps.release.outputs.readingBuild }}
+        run: npm run verify:pdf-reading -- --check
       - name: L4 - Package validated executable with NSIS
         if: ${{ inputs.build-installer }}
         run: npm run tauri -- bundle --bundles nsis
       - name: L5 - Install and launch the packaged application
+        id: smoke
         if: ${{ inputs.build-installer }}
         timeout-minutes: 8
         shell: pwsh
@@ -119,12 +182,20 @@ jobs:
           if-no-files-found: error
       - name: Verify dependency locks and generated schemas stayed unchanged
         run: node ../../../../.github/scripts/check-clean.mjs package-lock.json src-tauri/Cargo.lock ../../packages/shared
+      - name: Reject replaced frontend assets before publishing
+        id: before_upload
+        if: inputs.build-installer
+        env:
+          LITEASY_READING_STAGE: release
+          PDF_BUILD: ${{ steps.release.outputs.readingBuild }}
+        run: npm run verify:pdf-reading -- --check
       - name: Upload Windows installer
+        id: installer
         if: ${{ inputs.build-installer }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: Liteasy-windows-x64-installer
-          path: products/liteasy/apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          path: ${{ steps.smoke.outputs.installer }}
           if-no-files-found: error
       - name: Explain validation boundary
         if: ${{ success() && !inputs.build-installer }}

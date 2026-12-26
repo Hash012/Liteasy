@@ -3,11 +3,14 @@ import { expect, test } from "@playwright/test";
 
 test("a paper Markdown attachment drags into chat and keeps its reading font size", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.addInitScript(() => localStorage.setItem("liteasy.view-settings.v1", JSON.stringify({ "view.markdown_mode": "manual" })));
   const pdf = await readFile(new URL("../../../../../../../development/test-data/pdf-selection/glyph-boundaries.pdf", import.meta.url));
   await page.route("**/manual-preview/das24a.pdf", (route) => route.fulfill({ body: pdf, contentType: "application/pdf" }));
   await page.setViewportSize({ width: 1800, height: 1050 });
   await page.goto("/?pdf-highlight-fixture#importable");
+  const nav = page.getByRole("navigation", { name: "左边栏导航" });
+  await nav.getByRole("button", { name: "文献库", exact: true }).dblclick();
   const library = page.getByRole("region", { name: "本地文献库", exact: true });
   const paper = library.getByRole("button", { name: "das24a.pdf", exact: true });
   await paper.click({ button: "right" });
@@ -32,8 +35,12 @@ test("a paper Markdown attachment drags into chat and keeps its reading font siz
   const disclosure = library.getByRole("button", { name: /展开 das24a.pdf 的\d+ 项关联内容/ });
   await disclosure.click();
   const note = library.getByRole("button", { name: "打开论文文件：CicN", exact: true });
+  await nav.getByRole("button", { name: "AI 对话", exact: true }).click();
   await note.dragTo(page.locator(".assistant-pane"));
-  await expect(page.getByRole("button", { name: "移除上下文：CicN", exact: true })).toBeVisible();
+  await page.locator(".assistant-input-highlight").getByRole("link", { name: "CicN", exact: true }).click();
+  const preview = page.getByLabel("引用内容预览", { exact: true });
+  await expect(preview.getByRole("button", { name: "移除上下文：CicN", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
   await editor.getByRole("button", { name: "编辑", exact: true }).click();
   await expect(editor.getByRole("textbox", { name: "论文笔记 Markdown 源码" })).toHaveCSS("font-size", "24px");
   await page.screenshot({ path: testInfo.outputPath("paper-note-context-font.png"), animations: "disabled" });

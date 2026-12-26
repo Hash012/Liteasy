@@ -237,7 +237,9 @@ test("shared setup installs the lockfile and workflows keep untrusted event text
 test("sharded browser results require aggregate coverage, including Build", () => {
   assert.match(frontend, /jobs\.coverage\.outputs\.checked/);
   const gate = job(frontend,"coverage");
-  assert.match(gate, /needs: ui-browser/);
+  assert.deepEqual(list(value(gate, "needs", 4)), ["tests","ui-browser"]);
+  assert.match(frontend, /jobs\.coverage\.outputs\.unit/);
+  assert.match(gate, /run-desktop-tests\.mjs verify-unit/);
   assert.match(gate, /download-artifact@/);
   assert.match(gate, /run-desktop-tests\.mjs verify-browser/);
   assert.match(job(frontend,"contracts"), /check-content-boundaries\.mjs/);
@@ -259,8 +261,6 @@ test("configured tools and native host policies actually run", () => {
     assert.ok(client.includes(name));
   }
   const android = read("../workflows/mobile-android.yml");
-  assert.match(android, /run-client-tests\.mjs mobile/);
-  assert.match(android, /run-client-tests\.mjs mobile-browser/);
   assert.match(client, /"test", "--forbid-only", "--reporter=line,json"/);
   assert.match(client, /browserCases\(report\)/);
   for (const path of ["universal/debug/app-universal-debug.apk","androidTest/universal/debug/app-universal-debug-androidTest.apk"]) {
@@ -292,7 +292,12 @@ test("the Android package check fails if either output is missing or empty", asy
 });
 
 test("rerunning one failed shard or platform retains its successful siblings from the same run", () => {
-  for (const [workflow, artifact] of [[frontend,"desktop-ui-browser-"], [read("../workflows/desktop-platform-candidates.yml"), "Liteasy-"]]) {
+  for (const prefix of ["desktop-tests", "desktop-ui-browser"]) {
+    assert.ok(frontend.includes("name: " + prefix + "-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}"));
+    assert.ok(frontend.includes("pattern: " + prefix + "-*-${{ github.run_id }}-*"));
+  }
+  assert.doesNotMatch(frontend, /overwrite: true/);
+  for (const [workflow, artifact] of [[read("../workflows/desktop-platform-candidates.yml"), "Liteasy-"]]) {
     const lines = workflow.split("\n").filter(line => line.includes(artifact) && /name: |pattern: /.test(line));
     assert.equal(lines.length, 2);
     for (const line of lines) assert.ok(line.endsWith("${{ github.run_id }}"), line);
@@ -309,5 +314,137 @@ test("shared visualization fixtures exercise their compilers and the provider pr
     assert.ok(selected.every(step => pipeline.indexOf(step) > pipeline.indexOf(install)));
     assert.ok(selected.some(step => step.includes(compiler + "VisualizationCompilers.test.mjs")));
     if (name !== "math") assert.match(selected.join("\n"), /visualizationProviderProposal\.test\.mjs/);
+  }
+});
+
+function checkMobileTests(workflow) {
+  // The first mapping key can also be the execution condition.
+  const checks = steps(workflow, "android").map(step => step.replace(/^      - /, "        "));
+  for (const [command, id, condition] of [["mobile", "unit", undefined], ["mobile-browser", "browser", "inputs.browser"]]) {
+    const run = "node ../../../../.github/scripts/run-client-tests.mjs " + command;
+    const matches = checks.filter(step => {
+      const script = value(step, "run", 8);
+      if (script !== "|") return script === run;
+      const body = block(step.replace("        run: |", "        run:"), "run", 8);
+      return body.split("\n").some(line => line.trim() === run);
+    });
+    assert.equal(matches.length, 1, command);
+    assert.equal(value(matches[0], "if", 8), condition);
+    assert.equal(value(matches[0], "id", 8), id);
+    assert.equal(value(matches[0], "continue-on-error", 8), undefined);
+  }
+}
+
+test("the mobile unit command is mandatory even when browser execution is disabled", () => {
+  const workflow = read("../workflows/mobile-android.yml");
+  const step = findStep(workflow, "android", "Require every mobile unit test");
+  checkMobileTests(workflow);
+  for (const broken of [
+    "",
+    step.replace(".mjs mobile", ".mjs mobile-browser"),
+    step.replace("run: node", "run: |\n          echo disabled\n          # node"),
+    step.replace("        run:", "        if: inputs.browser\n        run:"),
+    step.replace("- name:", "- if: inputs.browser\n        name:"),
+    step.replace(/- name: .+/, "- name: |\n          node ../../../../.github/scripts/run-client-tests.mjs mobile")
+      .replace(/run: node .+/, "run: echo disabled"),
+  ]) {
+    assert.throws(() => checkMobileTests(workflow.replace(step, broken)));
+  }
+});
+
+test("Chromium installation only retries transient transport failures, at most three attempts", async t => {
+  const { mkdtempSync, rmSync, writeFileSync, readFileSync } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const cwd = mkdtempSync(join(tmpdir(), "ci-install-"));
+  t.after(() => rmSync(cwd, { recursive:true, force:true }));
+  const step = findStep(frontend, "ui-browser", "npx playwright install --with-deps chromium");
+  const body = step.split("run: |\n")[1].replace(/^          /gm, "");
+  for (const [message, count, exit] of [["ok",1,0],["unknown option",1,1],["ECONNRESET",3,1],["503 Service Unavailable",3,1]]) {
+    writeFileSync(join(cwd, "calls"), "");
+    const script = 'set -eo pipefail\nsleep() { :; }\nnpx() { echo try >> calls; echo "$MESSAGE" >&2; test "$MESSAGE" = ok; }\n' + body;
+    const child = spawnSync("bash", ["-c", script], { cwd, env:{ ...process.env, RUNNER_TEMP:cwd, MESSAGE:message } });
+    assert.equal(child.status, exit, message);
+    assert.equal(readFileSync(join(cwd, "calls"), "utf8").trim().split("\n").length, count, message);
+  }
+});
+
+test("a failing companion tool test blocks the step even when the original suite passes", async t => {
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const cwd = mkdtempSync(join(tmpdir(), "ci-tools-"));
+  t.after(() => rmSync(cwd, { recursive:true, force:true }));
+  for (const [dir, primary, companion] of [
+    ["development/scripts", "md-to-pdf", "md-to-pdf-lib"],
+    [".agents/skills/adversarial-audit/scripts", "capture-ui", "workbench-search"],
+  ]) {
+    mkdirSync(join(cwd, dir), {recursive:true});
+    writeFileSync(join(cwd, dir, primary + ".test.mjs"), "");
+    const step = findStep(desktop, "tools", primary + ".test.mjs");
+    const body = step.slice(step.indexOf("node --test")).replace(/^          /gm, "");
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT; // This fixture starts a real, independent Node test runner.
+    const run = () => spawnSync("bash", ["-ec", body], { cwd, env }).status;
+    assert.equal(run(), 0);
+    writeFileSync(join(cwd, dir, companion + ".test.mjs"), 'throw new Error("companion")');
+    assert.notEqual(run(), 0);
+  }
+});
+
+test("desktop and client artifacts retain both the plan and the result for the relevant attempt", () => {
+  for (const [workflow, task, name] of [[windows,"windows","windows"],[read("../workflows/mobile-android.yml"),"android","mobile"]]) {
+    const step = findStep(workflow, task, "name: " + name + "-tests-");
+    assert.ok(step.includes("${{ github.run_id }}-${{ github.run_attempt }}"));
+    assert.match(step, /always\(\)/);
+    assert.ok(step.includes("/test-results/" + name + "*.json"));
+    assert.match(step, /if-no-files-found: error/);
+  }
+  const upload = findStep(windows, "windows", "name: Liteasy-windows-x64-installer");
+  assert.equal(value(upload, "path", 10), "${{ steps.smoke.outputs.installer }}");
+  const script = read("../../products/liteasy/apps/desktop/scripts/verify-windows-installer.ps1");
+  assert.ok(script.indexOf("installer=$installer") > script.indexOf("if (-not $report.uninstalled)"));
+  assert.match(script, /Get-FileHash \$installer -Algorithm SHA256\)\.Hash -ne \$report\.installerSha256/);
+});
+
+test("the producer reads its own dist once, and only the final Windows build can feed NSIS", () => {
+  const ordinary = steps(frontend, "contracts");
+  const reading = findStep(frontend, "contracts", "run: npm run verify:pdf-reading");
+  assert.equal(expression(value(reading,"if",8)), "!inputs.full-tests && fromJSON(inputs.scope).reading.job == 'frontend'");
+  assert.match(reading, /PDF_BUILD: .*steps.assets.outputs.readingBuild/);
+  assert.ok(ordinary.indexOf(reading) > ordinary.findIndex(s => s.includes("run: npm run build")));
+  assert.match(job(desktop,"windows"), /check-reading: .*\.desktop.reading.job == 'windows'/);
+  for (const [file, name] of [[frontend,"contracts"],[windows,"windows"]]) {
+    const layer = job(file, name);
+    assert.match(layer, /reading: .*steps.reading.outputs.reading/);
+    assert.match(layer, /readingBuild: .*outputs.readingBuild/);
+    assert.match(layer, /name: pdf-reading-.*github.run_id.*github.run_attempt/);
+    assert.match(layer, /path: products\/liteasy\/apps\/desktop\/test-results\/production-pdf\//);
+    assert.doesNotMatch(findStep(file, name, "id: reading\n"), /continue-on-error|\|\| true/);
+  }
+  const pipeline = steps(windows, "windows");
+  const at = token => pipeline.findIndex(s => s.includes(token));
+  const order = ["tauri -- build --no-bundle", "id: reading\n", "id: before_bundle", "tauri -- bundle --bundles nsis",
+    "verify-windows-installer.ps1", "id: before_upload", "name: Liteasy-windows-x64-installer"].map(at);
+  assert.ok(order.every((index, i) => index >= 0 && (!i || index > order[i - 1])), order.join(","));
+  assert.match(pipeline[order[0]], /LITEASY_READING_STAGE: release/);
+  assert.equal(expression(value(pipeline[order[1]],"if",8)), "inputs.build-installer || inputs.check-reading");
+  for (const index of [order[2],order[5]]) {
+    assert.match(pipeline[index], /run: npm run verify:pdf-reading -- --check/);
+    assert.match(pipeline[index], /PDF_BUILD: .*steps.release.outputs.readingBuild/);
+    assert.equal(expression(value(pipeline[index],"if",8)), "inputs.build-installer");
+  }
+  const pkg = JSON.parse(read("../../products/liteasy/apps/desktop/package.json"));
+  assert.match(pkg.scripts.build,/vite build && node scripts\/verify-production-assets.mjs --record-build$/);
+  assert.match(pkg.scripts["verify:pdf-reading"], /verify-pdf-reading.mjs/);
+});
+
+test("production reading logs the setup cache result without assuming a cache hit", () => {
+  assert.match(setup, /cache-hit:\s*\n\s*description:[^\n]*\n\s*value: .*steps.node.outputs.cache-hit/);
+  for (const [file, name] of [[frontend,"contracts"],[windows,"windows"]]) {
+    assert.equal(value(findStep(file,name,"uses: ./.github/actions/setup-desktop"),"id",8),"dependencies");
+    assert.match(findStep(file,name,"id: reading\n"), /PDF_NPM_CACHE: .*steps.dependencies.outputs.cache-hit/);
   }
 });

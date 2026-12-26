@@ -17,8 +17,9 @@ export default defineConfig({
     ? undefined
     : {
         command: "npx vite --host 127.0.0.1 --port 1425 --strictPort",
-        url: "http://127.0.0.1:1425",
-        // A fixed port may belong to another checkout; never silently reuse it.
+        // Wait for this Vite process to bind. Probing an unused loopback port
+        // before launch can stall on WSL. --strictPort rejects other checkouts.
+        wait: { stdout: /Local:.*127\.0\.0\.1.*1425/ },
         reuseExistingServer: false
       }
 });

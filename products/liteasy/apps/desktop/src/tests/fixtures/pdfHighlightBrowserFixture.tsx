@@ -59,13 +59,18 @@ export default function PdfHighlightBrowserFixture() {
   return <AppShell initialOpenReaderPaperIds={[previewPaper.id]} initialPapers={[previewPaper]}
     modelTransport={window.location.hash === "#ui-improvements" ? async ({ body }) => {
       const request = JSON.parse(body) as { prompt: string };
-      if (!request.prompt.includes("第 1 页全文") || !request.prompt.includes("摘要")) {
+      if (!request.prompt.includes("选区所在页") || !request.prompt.includes("Abstract: Compact representations") ||
+          !request.prompt.includes("摘要") || !request.prompt.includes("什么是紧凑表示？")) {
         throw new Error("Missing quick-ask context in browser test");
       }
-      return { ok: true, status: 200, json: async () => ({
-        answer: "**紧凑表示**保留了任务所需的信息，同时减少存储与计算开销。",
-        execution: { backend: "dev_cloud", mode: "live", provider: "openai" }
-      }) };
+      const answer = "**紧凑表示**保留了任务所需的信息，同时减少存储与计算开销。";
+      const execution = { backend: "dev_cloud", mode: "live", provider: "openai" };
+      return { ok: true, status: 200, json: async () => ({ answer, execution }),
+        body: new ReadableStream({ start(controller) {
+          const events = [{ type: "delta", delta: answer }, { type: "completed", answer, execution }];
+          for (const event of events) controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));
+          controller.close();
+        } }) };
     } : undefined}
   />;
 }

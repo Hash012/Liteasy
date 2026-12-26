@@ -1,8 +1,12 @@
 import { requiredAccountSuites } from "./account-boundary-policy.mjs";
+import { readingPlan } from "./pdf-reading.mjs";
 import { classification } from "../../products/liteasy/apps/desktop/scripts/ui-control-scanner.mjs";
 
 const desktopRoot = "products/liteasy/apps/desktop/";
 const mobileRoot = "products/liteasy/apps/mobile/";
+const browserPdf = "development/test-data/pdf-selection/glyph-boundaries.pdf";
+export const snapshotOwner = file => /^(src\/tests\/browser\/.+\.(?:spec|test)\.[cm]?[jt]sx?)-snapshots\//i.exec(file)?.[1];
+export const browserSupport = file => /^(?:src\/tests\/(?:browser\/|fixtures\/|helpers\/|assets\/|[^/]+Fixture\.[jt]sx?$)|public\/|development\/test-data\/)/.test(file);
 const packages = "products/liteasy/packages/";
 const desktopBrowser = {
   assistant: ["assistantViewTruth", "assistantConversationManagement", "composerContext", "contextPreview", "quickAsk"],
@@ -67,6 +71,11 @@ export function selectChecks(files, { all = false } = {}) {
     if (/^(?:products\/liteasy\/services\/api\/src\/config|platform\/identity-service\/src\/config|products\/intuecho\/services\/api\/src\/productionConfig)\.mjs$/.test(path)) deployment = true;
     if (/^\.github\/(?:scripts|workflows|actions)\//.test(path)) {
       workflow = true;
+      if (path === ".github/scripts/fixtures/reading.mjs") continue;
+      if (path === ".github/scripts/pdf-reading.mjs") {
+        desk("中文 PDF 验证规则");
+        continue;
+      }
       if (/(?:account-|run-account-)/.test(path)) continue;
       if (/\/(?:desktop-windows|desktop-platform-candidates|build)\.yml$|\/(?:installer-policy|platform-candidate|windows-startup)[.-]/.test(path)) {
         add("windows", "原生构建规则");
@@ -122,6 +131,12 @@ export function selectChecks(files, { all = false } = {}) {
       if (/^(?:src\/|public\/)/.test(file)) desktop.related.push(file);
       // Vitest imports these directly. A component test is not a browser fixture.
       if (/^src\/tests\/[^/]+\.test\.tsx?$/.test(file)) continue;
+      if (snapshotOwner(file)) {
+        desktop.ui = true;
+        desktop.snapshots = true;
+        continue;
+      }
+      if (browserSupport(file) && !file.startsWith("src/tests/browser/")) desktop.ui = true;
       if (/^(?:package(?:-lock)?\.json|vite\.|tsconfig|playwright\.|index\.html|public\/|src\/(?:main\.|App|app\/(?:layout|shared|styles)\/|tests\/(?:setup|fixtures)))/.test(file)) {
         broad();
         desktop.content = desktop.exports = true;
@@ -176,6 +191,12 @@ export function selectChecks(files, { all = false } = {}) {
     } else if (path.startsWith("development/dev-cloud/")) {
       add("devcloud", "本地开发服务");
     } else if (path.startsWith("development/test-data/")) {
+      if (path === browserPdf) {
+        desk("PDF 字形样本的桌面浏览器使用方");
+        desktop.related.push(path);
+        desktop.ui = desktop.twoShards = true;
+        continue;
+      }
       desk("共享测试数据");
       if (sharedFixtures.has(path)) {
         const [test, consumer] = sharedFixtures.get(path);
@@ -196,6 +217,8 @@ export function selectChecks(files, { all = false } = {}) {
     }
   }
 
+  desktop.reading = readingPlan(relevant, all);
+  if (desktop.reading) add(desktop.reading.job, "生产构建中文 PDF 阅读");
   if (all) {
     for (const name of Object.keys(toolSources)) toolTests.add(name);
     for (const key of ["frontend", "windows", "mobile", "site", "connector", "devcloud"]) jobs[key] = "公共工具链或范围不确定";
@@ -225,13 +248,24 @@ export function selectChecks(files, { all = false } = {}) {
   }
   if (JSON.stringify(desktop.related).length > 16000) {
     // The unit suite can expand to all. Browser selection still needs every spec and fixture.
-    desktop.related = desktop.related.filter(file => /^(?:src\/tests\/(?:browser|fixtures)|development\/test-data)\//.test(file));
+    desktop.related = desktop.related.filter(browserSupport);
     desktop.allUnits = true;
   }
+  // Actions exports this object through the environment. Leave room for
+  // pretty-printing, quoting and UTF-8 expansion on large moves.
+  if (Buffer.byteLength(JSON.stringify(desktop)) > 48 * 1024) {
+    desktop.related = [];
+    desktop.allUnits = true;
+    delete desktop.focused;
+    if (desktop.ui) {
+      broad();
+      desktop.allSpecs = true;
+    }
+  }
   desktop.allUnits = Boolean(desktop.allUnits || all || (jobs.frontend && !desktop.account && !desktop.related.length));
-  desktop.twoShards = desktop.browser === "all";
+  desktop.twoShards = Boolean(desktop.twoShards || desktop.browser === "all");
   desktop.browserOnly = !desktop.account && !desktop.allUnits && desktop.related.length > 0 &&
-    desktop.related.every(file => file.startsWith("src/tests/browser/"));
+    desktop.related.every(file => file.startsWith("src/tests/browser/") || file === browserPdf);
   const apiDependencies = deployment || fixtures.some(name => ["math", "static-science", "process-raster"].includes(name));
   return { jobs, desktop, fixtures, apiDependencies, toolTests: [...toolTests], services, clients, native, browser, controls, controlJob, agents, recommendations, deployment, reviewMcp, workflow };
 }

@@ -20,7 +20,10 @@ test("ordinary library PDF reopen records reading after a real PDF.js load", asy
   await page.getByRole("button", { name: "关闭 das24a.pdf", exact: true }).click();
 
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "文献库", exact: true }).dblclick();
-  await page.getByRole("dialog", { name: "文献库", exact: true }).getByRole("button", { name: "das24a.pdf", exact: true }).dblclick();
+  const library = page.locator('[data-region="left"]').getByRole("region", { name: "本地文献库", exact: true });
+  await expect(library).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "文献库", exact: true })).toHaveCount(0);
+  await library.getByRole("button", { name: "das24a.pdf", exact: true }).dblclick();
   await expect(page.getByRole("tab", { name: "das24a.pdf", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "展开文件元信息", exact: true }).click();
   await expect(inspector.locator(".reading-catalog-eyebrow")).toContainText("在读");

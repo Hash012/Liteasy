@@ -17,12 +17,13 @@ test("reading typography and comments stay consistent with the PDF and survive r
     pages: [{ page: 1, text }], markdown: `# 阅读测试\n\n${text}`, figures: [],
   } }));
   await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
-  await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "论文与推荐" }).click();
-  await page.getByLabel("论文内容解析").selectOption("custom");
+  await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "论文与推荐", exact: true }).press("Enter");
+  await page.getByRole("combobox", { name: "论文内容解析" }).click();
+  await page.getByRole("option", { name: "MinerU 兼容服务", exact: true }).click();
   await page.getByLabel("MinerU API 地址").fill("https://reading-parser.example.test");
   await page.getByLabel("mineru API key", { exact: true }).fill("reading-test-key");
   await page.getByRole("button", { name: "保存密钥", exact: true }).last().click();
-  await page.getByRole("button", { name: "关闭 设置", exact: true }).click();
+  await page.getByRole("button", { name: "关闭 设置与帮助", exact: true }).click();
   await page.getByRole("tab", { name: "das24a.pdf", exact: true }).click();
   await page.getByRole("button", { name: "MinerU 解析", exact: true }).click();
   await expect(page.getByRole("button", { name: "阅读模式", exact: true })).toBeVisible();
@@ -35,6 +36,7 @@ test("reading typography and comments stay consistent with the PDF and survive r
   await page.getByLabel("选中文本批注菜单").getByRole("button", { name: "高亮", exact: true }).click();
   const row = page.locator(".pdf-annotation-item.highlight").first();
   await row.locator(".pdf-annotation-summary").click();
+  await row.getByRole("button", { name: "添加批注笔记", exact: true }).click();
   await row.getByLabel("补充批注笔记").fill("来自 PDF 的评论");
   await row.getByRole("button", { name: "保存笔记", exact: true }).click();
   await page.getByRole("button", { name: "阅读模式", exact: true }).click();
@@ -84,8 +86,10 @@ test("reading typography and comments stay consistent with the PDF and survive r
   await size.focus(); await page.keyboard.press("End");
   await page.getByRole("combobox", { name: "阅读字体" }).click();
   await page.getByRole("option", { name: "无衬线 · 黑体", exact: true }).click();
-  await page.getByRole("combobox", { name: "阅读页面宽度" }).selectOption("1080");
-  await page.getByRole("combobox", { name: "阅读行距" }).selectOption("2.2");
+  await page.getByRole("combobox", { name: "阅读页面宽度" }).click();
+  await page.getByRole("option", { name: "宽版", exact: true }).click();
+  await page.getByRole("combobox", { name: "阅读行距" }).click();
+  await page.getByRole("option", { name: "宽松", exact: true }).click();
   await page.keyboard.press("Escape");
   const body = reading.locator(".mineru-markdown").first();
   await expect(body).toHaveCSS("font-size", "30px");
@@ -96,7 +100,8 @@ test("reading typography and comments stay consistent with the PDF and survive r
   await margin.getByRole("button", { name: "编辑页边批注", exact: true }).click();
   const editor = comments.getByRole("textbox", { name: "阅读批注内容" });
   await editor.focus(); await editor.press("Control+a"); await page.keyboard.insertText("阅读模式补充的评论");
-  await comments.getByRole("combobox", { name: "标记颜色" }).selectOption("pink");
+  await comments.getByRole("combobox", { name: "标记颜色" }).click();
+  await page.getByRole("option", { name: "粉色", exact: true }).click();
   await comments.getByRole("button", { name: "保存批注", exact: true }).click();
   await expect(comments).toHaveCount(0);
   await expect(margin.locator(".reading-margin-card")).toContainText("阅读模式补充的评论");
@@ -106,7 +111,8 @@ test("reading typography and comments stay consistent with the PDF and survive r
   await comments.getByRole("button", { name: "查看 PDF", exact: true }).click();
   await expect(row.getByLabel("补充批注笔记")).toHaveText("阅读模式补充的评论");
   await expect(page.locator(".pdf-overlay-mark.highlight").first()).toHaveCSS("background-color", "rgb(253, 121, 168)");
-  await row.getByRole("button", { name: /阅读模式查看批注：/ }).click();
+  await row.locator(".pdf-annotation-summary").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "在阅读模式查看批注", exact: true }).click();
   await expect(reading.locator("[data-reading-comment-match]")).toBeVisible();
   const paragraph = body.locator("p").first();
   await paragraph.evaluate((element) => {
@@ -114,9 +120,10 @@ test("reading typography and comments stay consistent with the PDF and survive r
     selection.removeAllRanges(); const range = document.createRange(); range.selectNodeContents(element); selection.addRange(range);
     element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   });
-  await expect(comments.getByRole("combobox", { name: "批注页码" })).toHaveValue("1");
-  await comments.getByRole("textbox", { name: "阅读批注内容" }).fill("阅读模式新增的评论");
-  await comments.getByRole("button", { name: "保存批注", exact: true }).click();
+  await page.getByText("补充批注与页码", { exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "批注页码" })).toHaveText("第 1 页");
+  await page.getByRole("textbox", { name: "阅读批注内容" }).fill("阅读模式新增的评论");
+  await page.getByRole("button", { name: "保存批注", exact: true }).click();
   await expect(comments.locator(".paper-reading-comment")).toHaveCount(2);
   await expect(comments.getByRole("textbox", { name: "阅读批注内容" })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("reading-comments-and-typography.png"), fullPage: true, animations: "disabled" });
@@ -147,12 +154,13 @@ test("long-form navigation, bookmarks, themes and focus retain the reading parag
   await page.setViewportSize({ width: 1600, height: 1050 });
   await page.goto("/?pdf-highlight-fixture#importable");
   await page.getByRole("button", { name: "设置与帮助", exact: true }).click();
-  await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "论文与推荐" }).click();
-  await page.getByLabel("论文内容解析").selectOption("custom");
+  await page.getByRole("region", { name: "应用设置" }).getByRole("button", { name: "论文与推荐", exact: true }).press("Enter");
+  await page.getByRole("combobox", { name: "论文内容解析" }).click();
+  await page.getByRole("option", { name: "MinerU 兼容服务", exact: true }).click();
   await page.getByLabel("MinerU API 地址").fill("https://reading-navigation.example.test");
   await page.getByLabel("mineru API key", { exact: true }).fill("reading-test-key");
   await page.getByRole("button", { name: "保存密钥", exact: true }).last().click();
-  await page.getByRole("button", { name: "关闭 设置", exact: true }).click();
+  await page.getByRole("button", { name: "关闭 设置与帮助", exact: true }).click();
   await page.getByRole("tab", { name: "das24a.pdf", exact: true }).click();
   await page.getByRole("button", { name: "MinerU 解析", exact: true }).click();
   await page.getByRole("button", { name: "阅读模式", exact: true }).click();
@@ -174,8 +182,10 @@ test("long-form navigation, bookmarks, themes and focus retain the reading parag
   await expect(reading.locator(".paper-reading-bookmark")).toContainText("Results landmark");
 
   await reading.getByRole("button", { name: "阅读排版", exact: true }).click();
-  await page.getByRole("combobox", { name: "阅读主题" }).selectOption("night");
-  await page.getByRole("combobox", { name: "阅读段间距" }).selectOption("1.5");
+  await page.getByRole("combobox", { name: "阅读主题" }).click();
+  await page.getByRole("option", { name: "夜读", exact: true }).click();
+  await page.getByRole("combobox", { name: "阅读段间距" }).click();
+  await page.getByRole("option", { name: "宽松", exact: true }).click();
   await page.getByRole("slider", { name: "阅读字号" }).focus();
   await page.keyboard.press("End");
   await page.keyboard.press("Escape");
@@ -226,7 +236,9 @@ test("long-form navigation, bookmarks, themes and focus retain the reading parag
     const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
     element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   });
-  await reading.getByRole("combobox", { name: "标记类型", exact: true }).selectOption("note");
+  await page.getByText("补充批注与页码", { exact: true }).click();
+  await page.getByRole("combobox", { name: "标记类型", exact: true }).click();
+  await page.getByRole("option", { name: "页批注", exact: true }).click();
   await reading.getByRole("textbox", { name: "阅读批注内容", exact: true }).fill("重点核对实验结果。");
   await reading.getByRole("button", { name: "保存批注", exact: true }).click();
   await expect(reading.getByRole("textbox", { name: "阅读批注内容", exact: true })).toHaveCount(0);
@@ -247,7 +259,8 @@ test("long-form navigation, bookmarks, themes and focus retain the reading parag
   await expect.poll(anchorError).toBeLessThan(2);
   await reading.locator(".paper-resource-tab").evaluate((element) => { element.scrollTop += 60; });
   await expect.poll(anchorError).toBeLessThan(2);
-  await page.setViewportSize({ width: 1050, height: 1050 });
+  await page.setViewportSize({ width: 590, height: 1050 });
+  await expect.poll(() => scroller.evaluate(node => node.clientWidth)).toBeLessThan(600);
   await expect(reading.getByRole("button", { name: "加宽阅读区可查看页边连线" })).toBeVisible();
   await expect(marginCard).toHaveCount(0);
   await page.setViewportSize({ width: 1600, height: 1050 });

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 async function expectFunctionPlotRendered(page: import("@playwright/test").Page) {
   const stage = page.getByTestId("function-plot-browser-fixture");
+  await stage.waitFor({ state: "attached" });
   await expect(stage).toBeVisible();
   const svg = stage.getByRole("img", { name: "f(x) over x" });
   await expect(svg).toBeVisible();

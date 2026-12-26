@@ -1,11 +1,30 @@
 import { openBoardWorkspace } from "./openBoardWorkspace";
 import { readFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { useAnnotationTool } from "./pdfReaderActions";
 
-async function useAnnotationTool(page: Page, name: string) {
-  await page.getByRole("button", { name: /^(PDF 批注工具|更多阅读工具)$/ }).click();
-  await page.locator(".pdf-reader-overflow").getByRole("button", { name, exact: true }).click();
-  await page.keyboard.press("Escape");
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
+async function openBoardBesidePdf(page: Page) {
+  await openBoardWorkspace(page);
+  // The tab mounts before the default board finishes loading its placements.
+  const board = page.getByRole("region", { name: "研究白板", exact: true });
+  await expect(board.getByRole("button", { name: "保存白板文件", exact: true })).toBeEnabled();
+  await page.getByRole("tab", { name: "研究白板", exact: true }).press("Alt+Shift+ArrowRight");
+  await expect(board.getByLabel("白板卡片区域", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("PDF 阅读工作区")).toBeVisible();
+  // Docking reloads the PDF. Its loading message changes height above the
+  // annotation rows and can move the drag source between hover and mouse down.
+  await expect(page.locator('.pdf-page-shell[data-page="1"] .pdf-text-layer')).not.toBeEmpty({
+    timeout: 30_000,
+  });
+}
+
+async function dragAnnotationRow(source: Locator, board: Locator) {
+  await expect(source).toHaveAttribute("draggable", "true");
+  await source.dragTo(board);
 }
 
 test("PDF highlights, annotation rows and resting text boxes drag directly to a board with collapsible source text", async ({
@@ -47,12 +66,15 @@ test("PDF highlights, annotation rows and resting text boxes drag directly to a 
   const summary = row.locator(".pdf-annotation-summary");
   const quote = await summary.locator(".pdf-annotation-excerpt").innerText();
   await summary.click();
+  await row.getByRole("button", { name: "添加批注笔记", exact: true }).click();
   await row.getByLabel("补充批注笔记").fill("这是我的批注，原文必须随附。");
   await row.getByRole("button", { name: "保存笔记", exact: true }).click();
-  await openBoardWorkspace(page);
+  await openBoardBesidePdf(page);
+  const expand = page.getByRole("button", { name: "展开 PDF 左侧栏", exact: true });
+  if (await expand.isVisible()) await expand.click();
   const board = page.getByLabel("白板卡片区域", { exact: true });
   const cards = page.locator(".object-placement");
-  await summary.dragTo(board);
+  await dragAnnotationRow(summary, board);
   await expect(cards).toHaveCount(1);
   await expect(cards.first().locator(".object-body")).toContainText(
     "这是我的批注，原文必须随附。",
@@ -145,20 +167,21 @@ test("PDF annotation rows show metadata only in the context menu and reveal edit
     summary.getByRole("img", { name: "高亮", exact: true }),
   ).toBeVisible();
   await summary.click();
+  await row.getByRole("button", { name: "添加批注笔记", exact: true }).click();
   await row.getByLabel("补充批注笔记").fill("需要结合实验设置理解这一结论。");
   await row.getByRole("button", { name: "保存笔记", exact: true }).click();
+  await expect(row.getByRole("button", { name: "编辑批注正文" })).toContainText("需要结合实验设置理解这一结论。");
+  await summary.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "收起批注", exact: true }).click();
   await expect(summary).toContainText("需要结合实验设置理解这一结论。");
   await expect(row.getByRole("toolbar")).toHaveCount(0);
   await summary.click();
-  await expect(
-    row.getByRole("button", { name: "删除", exact: true }),
-  ).toHaveText("");
-  await expect(
-    row.getByRole("checkbox", { name: /公开到论坛/ }),
-  ).not.toBeChecked();
+  await expect(row.getByRole("status", { name: "未公开到论坛", exact: true })).toHaveCount(1);
   await expect(summary.locator(".pdf-annotation-page, .pdf-annotation-status-icon")).toHaveCount(0);
   await summary.click({ button: "right" });
   const menu = page.getByRole("menu", { name: /^批注信息：/ });
+  await expect(menu.getByRole("menuitem", { name: "删除批注", exact: true })).toBeEnabled();
+  await expect(menu.getByRole("menuitem", { name: "公开到论坛", exact: true })).toBeEnabled();
   await expect(menu.getByRole("menuitem", { name: "定位原文 · 第 1 页" })).toBeVisible();
   await menu.getByRole("img", { name: "未公开到论坛", exact: true }).hover();
   await expect(
@@ -170,7 +193,9 @@ test("PDF annotation rows show metadata only in the context menu and reveal edit
     path: testInfo.outputPath("annotations.png"),
     fullPage: true,
   });
-  await row.getByRole("button", { name: "收起批注操作", exact: true }).click();
+  await summary.click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "收起批注", exact: true }).click();
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
   await expect(row.getByRole("toolbar")).toHaveCount(0);
 });
 
@@ -260,21 +285,16 @@ test("PDF drawing groups, resizable notes and annotation transfers survive reope
   const savedWidth = await box.evaluate(
     (element) => (element as HTMLElement).style.width,
   );
-  await openBoardWorkspace(page);
+  await openBoardBesidePdf(page);
+  const expand = page.getByRole("button", { name: "展开 PDF 左侧栏", exact: true });
+  if (await expand.isVisible()) await expand.click();
   const board = page.getByLabel("白板卡片区域", { exact: true });
-  await page
-    .locator(".pdf-annotation-item.text")
-    .locator(".pdf-annotation-summary")
-    .dragTo(board);
+  await dragAnnotationRow(page.locator(".pdf-annotation-item.text .pdf-annotation-summary"), board);
   await expect(page.locator(".object-placement")).toHaveCount(1);
   await expect(page.locator(".object-placement")).toContainText(
     "可拖动的研究笔记",
   );
-  await page
-    .locator(".pdf-annotation-item.ink")
-    .first()
-    .locator(".pdf-annotation-summary")
-    .dragTo(board);
+  await dragAnnotationRow(page.locator(".pdf-annotation-item.ink").first().locator(".pdf-annotation-summary"), board);
   await expect(page.locator(".object-placement")).toHaveCount(2);
   await expect(page.locator(".object-placement img")).toHaveCount(1);
   await useAnnotationTool(page, "关闭 PDF 白板");
@@ -292,7 +312,7 @@ test("PDF drawing groups, resizable notes and annotation transfers survive reope
     )
     .toBe(savedWidth);
   await expect(box).toContainText("可拖动的研究笔记");
-  await openBoardWorkspace(page);
+  await openBoardBesidePdf(page);
   await expect(page.locator(".object-placement")).toHaveCount(2);
   await expect(paper.locator(".pdf-text-layer")).not.toBeEmpty();
   const drawing = page.locator(".object-placement img");

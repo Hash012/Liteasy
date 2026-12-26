@@ -1,3 +1,4 @@
+import { readingOutputs } from "./fixtures/reading.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -46,19 +47,32 @@ test("all 15 nonempty requests require each selected job and reject unintended b
       "build-android": inputs.android,
     };
     const jobs = Object.fromEntries(Object.entries(expected).map(([id, run]) => [id, { result: run ? "success" : "skipped" }]));
+    const sha = "1".repeat(40);
     jobs.select.outputs = {candidates:plan.candidates};
+    if (plan.desktop) jobs["test-desktop"].outputs = { contracts:"success", unit:"success", browser:"success" };
+    if (plan.android) jobs["build-android"].outputs = { unit:sha, browser:sha, apk:sha };
+    if (plan.windows) jobs["build-windows"].outputs = { host:sha, installer:sha, ...readingOutputs(sha, "release") };
     if (plan.candidates) {
       jobs["build-candidates"].outputs = {verified:plan.candidates};
       for (const bad of [undefined, "", plan.candidates === "both" ? "linux-x64" : "both"]) {
         for (const [id, key] of [["select","candidates"], ["build-candidates","verified"]]) {
-          assert.throws(() => requireBuildSuccess(plan, {...jobs,[id]:{result:"success", outputs:{[key]:bad}}}));
+          assert.throws(() => requireBuildSuccess(plan, {...jobs,[id]:{result:"success", outputs:{[key]:bad}}},sha));
         }
       }
     }
-    requireBuildSuccess(plan, jobs);
+    const verify = results => requireBuildSuccess(plan, results, sha);
+    verify(jobs);
+    for (const id of ["build-windows", "build-android", "test-desktop"]) {
+      for (const field of Object.keys(jobs[id].outputs ?? {})) {
+        for (const value of [undefined, "2".repeat(40), "skipped"]) {
+          const outputs = { ...jobs[id].outputs, [field]:value };
+          assert.throws(() => verify({ ...jobs, [id]:{ result:"success", outputs } }), new RegExp(id));
+        }
+      }
+    }
     for (const [id, run] of Object.entries(expected)) {
       for (const result of ["failure", "cancelled", undefined, run ? "skipped" : "success"]) {
-        assert.throws(() => requireBuildSuccess(plan, { ...jobs, [id]: { result } }), new RegExp(id));
+        assert.throws(() => verify({ ...jobs, [id]: { result } }), new RegExp(id));
       }
     }
   }
@@ -95,4 +109,17 @@ test("CLI rejects empty selection and malformed event JSON without logging event
     assert.doesNotMatch(result.stderr, /secret-event-text|windows-installer|pwned/);
     assert.equal(readFileSync(input.outputPath, "utf8"), "existing-output=preserved\n");
   }
+});
+
+test("desktop structure checks cannot advertise Windows reading or use a pre-release receipt", () => {
+  const sha = "1".repeat(40);
+  const win = dispatch({windows:true});
+  const jobs = { select:{result:"success"}, "build-android":{result:"skipped"}, "build-candidates":{result:"skipped"},
+    "test-desktop":{result:"success",outputs:{contracts:"success",unit:"success",browser:"success"}},
+    "build-windows":{result:"success",outputs:{host:sha,installer:sha,...readingOutputs(sha,"windows")}} };
+  assert.throws(() => requireBuildSuccess(win, jobs, sha), /build-windows/);
+  jobs["build-windows"].outputs = {host:sha,installer:sha,...readingOutputs(sha,"release")};
+  requireBuildSuccess(win,jobs,sha);
+  Object.assign(jobs["test-desktop"].outputs,readingOutputs(sha,"frontend"));
+  assert.throws(() => requireBuildSuccess(win,jobs,sha), /test-desktop/);
 });

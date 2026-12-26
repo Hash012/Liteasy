@@ -6,7 +6,8 @@ const help = `用法
   node development/scripts/agent-check.mjs [names|rust|ui|ci] [选项]
 
 省略子命令时执行 git diff --check、命名、CI 范围预览、Rust 格式和 UI 检查。
-ci 只显示当前改动在正式 PR 中预计触发的检查。
+ci 默认预览正式 PR 的检查范围。
+  --run               配合 ci 运行本地测试，选中生产 PDF 阅读时重建桌面 dist，列出未验证项
   --base <ref>        从 ref 和 HEAD 的共同祖先检查到当前工作区
                       默认依次查找本地 origin/main、main、HEAD
   --branch <name>     验证拟用分支名，默认使用当前分支
@@ -26,7 +27,7 @@ function options(args) {
     options: {
       base: { type: "string" }, branch: { type: "string" }, "pr-title": { type: "string" },
       all: { type: "boolean" }, strict: { type: "boolean" }, json: { type: "boolean" },
-      browser: { type: "boolean" }, help: { type: "boolean", short: "h" },
+      browser: { type: "boolean" }, run: { type: "boolean" }, help: { type: "boolean", short: "h" },
     },
   });
   const [only] = positionals;
@@ -36,6 +37,7 @@ function options(args) {
   if (only && only !== "names" && (values.branch !== undefined || values["pr-title"] !== undefined)) {
     throw new Error("--branch 和 --pr-title 用于命名检查。");
   }
+  if (values.run && only !== "ci") throw new Error("--run 仅用于 ci 子命令。");
   if (only && only !== "ui" && values.browser) throw new Error("--browser 用于 UI 检查。");
   if (["names", "ci"].includes(only) && values.all) throw new Error("--all 用于 Rust 和 UI 检查。");
   if (values.base === "") throw new Error("--base 需要本地可解析的 Git 引用。");
@@ -74,8 +76,19 @@ export async function agentCheck(args) {
       const { selectChecks } = await import("../../.github/scripts/ci-scope.mjs");
       scope.ci = selectChecks([...changed.keys()]);
       const jobs = Object.entries(scope.ci.jobs).map(([name, why]) => name + "（" + why + "）");
+      const reading = scope.ci.desktop.reading;
+      if (reading) jobs.push("生产构建中文 PDF 阅读（" + reading.job + " · " + reading.reasons.join("、") + "）");
       return { summary: "正式 PR 预估 → " + (jobs.join("、") || "轻量文件检查") };
     });
+    if (opts.run && scope.ci) {
+      const { runLocalChecks, validateDocuments } = await import("./agent-check/ci.mjs");
+      await check("diff", () => checkDiff(scope.base));
+      await check("documents", () => validateDocuments(changed.keys()));
+      await runLocalChecks(scope, check);
+      const { writeFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      writeFileSync(join(scope.localEvidence, "result.json"), JSON.stringify(report, null, 2));
+    }
     if (enabled("rust")) await check("rust", async () => {
       const { checkRust } = await import("./agent-check/rust.mjs");
       return checkRust(changed, opts.all);
@@ -100,6 +113,7 @@ function render(report) {
   if (report.error) return report.error + "\n使用 --help 查看参数。";
   const { ref, base, head, branch } = report.scope;
   const lines = [(branch ?? "detached HEAD") + " @ " + head.slice(0, 10) + "，基线 " + ref + " @ " + base.slice(0, 10)];
+  if (report.scope.localEvidence) lines.push("本地预检记录 " + report.scope.localEvidence);
   for (const { id, status, summary, findings } of report.checks) {
     lines.push("[" + status + "] " + id + "  " + summary);
     for (const item of findings.slice(0, 15)) {

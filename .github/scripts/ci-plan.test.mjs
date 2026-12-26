@@ -25,7 +25,7 @@ test("draft, closed and unrelated edits cannot issue a plan", async () => {
 test("main verifies cumulative changes unless the exact merge is proven, and unknown history expands", async () => {
   const event = { before: common, after: head, ref:"refs/heads/main" };
   const lookup = (result) => changedInputs("push", event, head, {
-    baseline: async () => result, recovery: () => null, compare: (a,b) => { assert.deepEqual([a,b], [base,head]); return ["previous", "README.md"]; },
+    history: () => [], baseline: async () => result, recovery: () => null, compare: (a,b) => { assert.deepEqual([a,b], [base,head]); return ["previous", "README.md"]; },
   });
   assert.deepEqual((await lookup({ base })).files, ["previous","README.md"]);
   assert.deepEqual((await lookup({ base: common, reused:true })).files, []);
@@ -42,7 +42,7 @@ test("unknown history replays the rollout range or marks the candidate incomplet
   const event = { before:common, after:head, ref:"refs/heads/main" };
   for (const anchor of [base,null]) {
     const plan = await changedInputs("push", event, head, {
-      baseline:async () => ({base:null,reused:false}), recovery:() => anchor,
+      history: () => [], baseline:async () => ({base:null,reused:false}), recovery:() => anchor,
       compare:from => from === base ? [change,"README.md"] : ["README.md"],
     });
     assert.ok(plan.all);
@@ -64,13 +64,17 @@ test("document checks distinguish links and images from code and parse optional 
   writeFileSync(folder + "/a (b).md", "");
   for (const text of ["text](missing.md)", "\\[example](missing.md)", '`[x](missing.md)`', '```md\n[x](missing.md)\n```', "~~~md\n[x](missing.md)\n~~~",
     ">     [sample](missing.md)", "> ```md\n> [sample](missing.md)\n> ```",
-    "[unused]: missing.md", "[x][ok]\n\n[ok]: guide.md",
+    "[unused]: missing.md", "[x][ok]\n\n[ok]: guide.md", "[unused]:\n  missing.md",
+    "[x][ok]\n\n[ok]:\n  <a (b).md> \"title\"", "[x][example]\n\n[example]:\n\nmissing.md",
+    "`[![logo](missing.png)](guide.md)`", "```md\n[x][ref]\n\n[ref]:\n  missing.md\n```",
     "Note\n\n    [sample](missing.md)", "# Heading\n    [sample](missing.md)",
     "Start `sample\n    [sample](missing.md)`", "```\ntext\n```\n    [sample](missing.md)",
     "- Item\n\n      [indented example](missing.md)", "- Item\n    ~~~\n    [sample](missing.md)\n    ~~~",
     '![title](<a (b).md> "image")','[ok](guide.md "title")', '[ok](a%20(b).md#anchor)', '    [example](missing.md)']) check(text);
-  for (const link of ['[x](missing.md)', '[text](missing.md "title")', "![image](missing.png 'title')",
+  for (const link of ['[![logo](missing.png)](guide.md)', '[![ok](guide.md)](missing.md)', '[x](missing.md)', '[text](missing.md "title")', "![image](missing.png 'title')",
     "\\` [link](missing.md) `ok`", "[text][ref]\n\n[ref]: missing.md", "[ref][]\n\n[ref]: missing.md",
+    "[text][ref]\n\n[ref]:\n  missing.md", "![ref][]\n\n[ref]:\n<missing.png> \"image\"",
+    "[![logo][img]](guide.md)\n\n[img]:\n  missing.png",
     "[x](a(b(c)).md)", "> `first\n>\n> [x](missing.md)\n>\n> end`", "- ```md\n  example\n\n[x](missing.md)",
     "Note\n    [link](missing.md)", "Read the character `\n\n[link](missing.md)\n\nThen use `ok`.",
     "- Root\n  - Level\n    - [child](missing.md)", "- Root\n    - [child](missing.md)",
@@ -78,4 +82,16 @@ test("document checks distinguish links and images from code and parse optional 
     '[x](<missing.file> (title))', '[x](nested(b).md)', '`[x](guide.md)` [link](missing.md)']) {
     assert.throws(() => check(link), /不存在/, link);
   }
+});
+
+test("main retains a failing scope even after its change disappears from the net diff", async () => {
+  const event = { before: common, after: head, ref: "refs/heads/main" };
+  const plan = await changedInputs("push", event, head, {
+    baseline: async () => ({ base }), compare: () => ["README.md"],
+    history: (from, to) => {
+      assert.deepEqual([from, to], [base, head]);
+      return ["products/liteasy/apps/admin/package.json", "README.md"];
+    }
+  });
+  assert.deepEqual(plan.files.sort(), ["README.md", "products/liteasy/apps/admin/package.json"]);
 });

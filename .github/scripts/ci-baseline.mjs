@@ -49,8 +49,12 @@ async function verifiedBase(get, git, before, head) {
 }
 
 async function checkedMerge(get, git, repository, before, head) {
+  const desktop = "products/liteasy/apps/desktop/";
   if (git("diff", "--no-renames", "--name-only", before, head, "--",
-      ".github", "development/scripts/agent-check*", "products/liteasy/apps/desktop/.nvmrc")) return false;
+      ".github", "development/scripts/agent-check*", desktop + ".nvmrc", desktop + "package.json",
+      desktop + "scripts/verify-production-assets.mjs", desktop + "scripts/production-page.mjs",
+      desktop + "scripts/pdf-assets.mjs", desktop + "scripts/verify-pdf-reading.mjs",
+      desktop + "src/tests/browser/chinesePdf.mjs")) return false;
   const pulls = await get(`commits/${head}/pulls`);
   const pr = pulls.find(item => item.merged_at && item.merge_commit_sha === head && item.base.ref === "main" &&
     item.base.repo.full_name === repository && sha(item.head.sha));

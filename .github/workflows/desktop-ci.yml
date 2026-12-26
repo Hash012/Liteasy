@@ -51,6 +51,7 @@ jobs:
     uses: ./.github/workflows/desktop-windows.yml
     with:
       build-installer: false
+      check-reading: ${{ fromJSON(needs.policy.outputs.plan).desktop.reading.job == 'windows' }}
 
   account:
     needs: policy
@@ -120,7 +121,11 @@ jobs:
         if: fromJSON(needs.policy.outputs.plan).agents || fromJSON(needs.policy.outputs.plan).controlJob == 'tools' || contains(fromJSON(needs.policy.outputs.plan).toolTests, 'capture-ui')
         uses: ./.github/actions/setup-desktop
       - if: contains(fromJSON(needs.policy.outputs.plan).toolTests, 'md-to-pdf')
-        run: node --test development/scripts/md-to-pdf.test.mjs
+        run: |
+          node --test development/scripts/md-to-pdf.test.mjs
+          if [[ -f development/scripts/md-to-pdf-lib.test.mjs ]]; then
+            node --test development/scripts/md-to-pdf-lib.test.mjs
+          fi
       - if: contains(fromJSON(needs.policy.outputs.plan).toolTests, 'smoke-dev-cloud')
         run: node --test development/scripts/smoke-dev-cloud.test.mjs
       - if: contains(fromJSON(needs.policy.outputs.plan).toolTests, 'verify-filesystem-release-evidence')
@@ -130,6 +135,9 @@ jobs:
         run: |
           (cd products/liteasy/apps/desktop && npx playwright install --with-deps chromium)
           node --test .agents/skills/adversarial-audit/scripts/capture-ui.test.mjs
+          if [[ -f .agents/skills/adversarial-audit/scripts/workbench-search.test.mjs ]]; then
+            node --test .agents/skills/adversarial-audit/scripts/workbench-search.test.mjs
+          fi
       - name: Verify contributor tooling
         if: fromJSON(needs.policy.outputs.plan).agents
         run: node --test development/scripts/agent-check.test.mjs development/scripts/agent-check/*.test.mjs
@@ -232,6 +240,9 @@ jobs:
       - run: npm test
 
   ready:
+    permissions:
+      contents: read
+      actions: read
     name: ${{ needs.policy.result == 'skipped' && 'No checks requested' || 'CI ready' }}
     if: always() && needs.policy.result != 'skipped'
     needs: [policy, frontend, windows, account, mobile, tools, site, forum, connector, devcloud]
@@ -244,5 +255,6 @@ jobs:
           sparse-checkout: .github/scripts
       - name: Require each selected job
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           CI_RESULTS: ${{ toJSON(needs) }}
         run: node .github/scripts/require-ci-success.mjs

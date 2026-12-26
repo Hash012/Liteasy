@@ -141,9 +141,15 @@ test("Android host checks compile the app and test sources without producing APK
   assert.match(test, /if: inputs\.native/);
   assert.match(test, /:app:compileUniversalDebugAndroidTestKotlin/);
   assert.match(test, /DavModelTest\.xml/);
-  for (const command of ["npm run android:build", "verify-android-apk.py", ":app:assembleUniversalDebugAndroidTest", "actions/upload-artifact"]) {
+  for (const command of ["npm run android:build", "verify-android-apk.py", ":app:assembleUniversalDebugAndroidTest", "name: Liteasy-android-debug-arm64"]) {
     assert.match(step(command), /^        if: inputs\.build-apk$/m, command);
   }
+  const uploads = steps.filter(item => item.includes("actions/upload-artifact"));
+  assert.equal(uploads.length, 2);
+  assert.match(step("name: Liteasy-android-debug-arm64"), /actions\/upload-artifact/);
+  const evidence = step("name: mobile-tests-");
+  assert.match(evidence, /test-results\/mobile\*\.json/);
+  assert.doesNotMatch(evidence, /\.apk|app\/build/);
   const buildAndroid = mapping(build, "build-android", 2);
   assert.match(buildAndroid, /needs: select\n    if: needs\.select\.outputs\.android == 'true'/);
   assert.match(buildAndroid, /build-apk: true\n      native: true\n      browser: true/);

@@ -38,7 +38,9 @@ function fixture() {
   function git(...args) {
     state.gitCalls.push(args);
     if (args[0] === "rev-list") return state.history.join("\n");
-    if (args[0] === "diff") return state.rules;
+    if (args[0] === "diff") return state.changedRule
+      ? args.includes(state.changedRule) ? state.changedRule : ""
+      : state.rules;
     if (args[0] === "rev-parse" && args[1] === head + "^{tree}") return tree;
     throw new Error("unexpected Git command");
   }
@@ -85,6 +87,15 @@ test("a merged PR can reuse a successful check of the exact candidate and parent
     assert.equal(options.method ?? "GET", "GET");
     assert.equal(options.redirect, "error");
     assert.ok(options.signal instanceof AbortSignal);
+  }
+});
+
+test("changed PDF evidence rules and sample require fresh main verification", async () => {
+  for (const path of ["scripts/verify-pdf-reading.mjs","scripts/pdf-assets.mjs","scripts/production-page.mjs",
+    "scripts/verify-production-assets.mjs","src/tests/browser/chinesePdf.mjs","package.json"]) {
+    const state = fixture();
+    state.changedRule = "products/liteasy/apps/desktop/" + path;
+    assert.deepEqual(await state.resolve(), check, path);
   }
 });
 

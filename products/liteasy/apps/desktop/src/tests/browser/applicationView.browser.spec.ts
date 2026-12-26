@@ -1,11 +1,17 @@
 import { openBoardWorkspace } from "./openBoardWorkspace";
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
 test("application zoom and font settings persist while the frame stays inside the viewport", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/");
+  // The app imports the workbench asynchronously after the document loads.
+  await page.getByTestId("workbench-layout").waitFor();
   const frame = page.locator(".app-frame");
   const root = page.locator("html");
   const expectViewportFit = async () => {
@@ -40,6 +46,7 @@ test("application zoom and font settings persist while the frame stays inside th
   const originalFont = await fontPicker.evaluate((element) =>
     parseFloat(getComputedStyle(element).fontSize),
   );
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   const assistantText = page.getByPlaceholder("输入你的问题或命令");
   const originalAssistantFont = await assistantText.evaluate((element) =>
     parseFloat(getComputedStyle(element).fontSize),
@@ -113,7 +120,11 @@ test("the PDF reader and research board retain reachable edges at 200 percent", 
   const panel = await workbench.boundingBox();
   expect(panel!.x + panel!.width).toBeLessThanOrEqual(1600);
   expect(panel!.y + panel!.height).toBeLessThanOrEqual(1000);
+  // The board and the PDF now share the main tab group.
+  const documentTab = page.getByRole("tab", { name: "das24a.pdf", exact: true });
+  await documentTab.click();
   await assertReaderBounds();
+  await page.getByRole("tab", { name: "研究白板", exact: true }).click();
   const close = workbench.getByRole("button", {
     name: "关闭白板",
     exact: true,

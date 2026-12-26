@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { requireReading } from "./pdf-reading.mjs";
 
 export function selectBuild(eventName, event) {
   assert.equal(eventName, "workflow_dispatch", "Only a manual Build can request packages");
@@ -15,7 +16,7 @@ export function selectBuild(eventName, event) {
   return { desktop, windows, candidates, android };
 }
 
-export function requireBuildSuccess(plan, results) {
+export function requireBuildSuccess(plan, results, candidate = process.env.GITHUB_SHA) {
   if (plan.candidates) {
     assert.equal(results?.select?.outputs?.candidates, plan.candidates, "select: candidate selection differs from dispatch");
     assert.equal(results?.["build-candidates"]?.outputs?.verified, plan.candidates, "build-candidates: incomplete platform evidence");
@@ -30,7 +31,27 @@ export function requireBuildSuccess(plan, results) {
   for (const [job, enabled] of Object.entries(required)) {
     const status = results?.[job]?.result;
     assert.equal(status, enabled ? "success" : "skipped", `${job}: ${status ?? "missing result"}`);
+    const outputs = results?.[job]?.outputs;
+    if ((job !== "build-windows" || !plan.windows) && (outputs?.reading || outputs?.readingBuild)) {
+      throw new Error(job + ": unexpected production reading");
+    }
   }
+  if (plan.desktop) for (const layer of ["contracts","unit","browser"]) {
+    assert.equal(results["test-desktop"].outputs?.[layer], "success", "test-desktop: missing " + layer);
+  }
+  if (plan.windows || plan.android) assert.match(candidate ?? "", /^[a-f0-9]{40}$/, "Missing build revision");
+  const evidence = (job, fields) => {
+    for (const field of fields) assert.equal(results[job].outputs?.[field], candidate, job + ": missing or stale " + field);
+  };
+  if (plan.windows) {
+    evidence("build-windows", ["host", "installer"]);
+    try {
+      requireReading(results["build-windows"].outputs, candidate, "release");
+    } catch (error) {
+      throw new Error("build-windows: final PDF reading " + error.message);
+    }
+  }
+  if (plan.android) evidence("build-android", ["unit", "browser", "apk"]);
 }
 
 function main() {
@@ -44,6 +65,13 @@ function main() {
   if (process.argv[2] === "require-success") {
     // Recompute the requested set from the original dispatch, independently of job outputs.
     requireBuildSuccess(plan, JSON.parse(process.env.CI_RESULTS ?? "{}"));
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      const lines = ["Build · " + process.env.GITHUB_SHA];
+      if (plan.windows) lines.push("- Windows · 最终静态资源中文 PDF 阅读、宿主测试、NSIS 安装启动卸载和上传通过。");
+      if (plan.candidates) lines.push("- " + plan.candidates + " · 已核对候选包结构、版本和校验和，未验证安装和阅读。");
+      if (plan.android) lines.push("- Android · 调试包与设备测试包已上传，未进行真机验收。");
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+    }
     return;
   }
   const lines = Object.entries(plan).map(([key, value]) => `${key}=${value}\n`);

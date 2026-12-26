@@ -1,6 +1,10 @@
 import { openBoardWorkspace } from "./openBoardWorkspace";
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
 test("offline board persists references, relations, keyboard movement and context after reopening", async ({
   page,
 }, testInfo) => {
@@ -58,6 +62,7 @@ test("offline board persists references, relations, keyboard movement and contex
     fullPage: true,
   });
   await page.reload();
+  await openBoardWorkspace(page);
   await expect(page.locator("section.object-workbench")).toBeVisible();
   await page.getByRole("button", { name: "切换或新建白板", exact: true }).click();
   await page.getByRole("combobox", { name: "选择白板", exact: true }).click();
@@ -72,7 +77,6 @@ test("offline board persists references, relations, keyboard movement and contex
 });
 
 test("the whiteboard context menu opens and closes the shared trash", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
   await openBoardWorkspace(page);
@@ -108,6 +112,7 @@ test("PDF drag captures a real document fragment and preserves its source after 
     page.locator('.pdf-page-shell[data-page="1"] .pdf-text-layer'),
   ).not.toBeEmpty({ timeout: 30000 });
   await openBoardWorkspace(page);
+  await page.getByRole("tab", { name: "研究白板", exact: true }).press("Alt+Shift+ArrowRight");
   const span = page
     .locator('.pdf-page-shell[data-page="1"] .pdf-text-layer span')
     .filter({ hasText: /\S{4}/ })
@@ -143,6 +148,7 @@ test("PDF drag captures a real document fragment and preserves its source after 
     /第 1 页/,
   );
   await page.reload();
+  await openBoardWorkspace(page);
   await expect(page.locator("section.object-workbench")).toBeVisible();
   await expect(page.locator(".object-placement")).toHaveCount(1);
   await page.locator(".object-placement").click({ button: "right" });
@@ -182,6 +188,7 @@ test("a saved answer can be dragged into the board without a new model call", as
   });
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
+  await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   const answer = page.getByRole("article", { name: "AI 回复", exact: true });
   await expect(answer).toContainText("This saved answer");
   await answer.hover();

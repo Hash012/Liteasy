@@ -1,10 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { accountCommands, clientTestPath, requireClientTests } from "./run-account-boundary-suite.mjs";
 import { browserEntries, browserCases } from "./browser-report.mjs";
+import { browserSupport, snapshotOwner } from "./ci-scope.mjs";
 export { browserCases };
 
 const desktop = fileURLToPath(new URL("../../products/liteasy/apps/desktop/", import.meta.url));
@@ -50,6 +51,30 @@ function optionalCases(env) {
   return cases.filter(([, , enabled]) => !enabled).map(([name, title]) => ["src/tests/" + name + ".test.ts", title]);
 }
 
+// Only store decisions and public case identifiers. Never persist live URLs, keys or paths.
+export function unitConditions(env) {
+  const mode = env.LITEASY_THIN_READING_LIVE_EVAL_MODE || "";
+  const id = env.LITEASY_THIN_READING_LIVE_EVAL_CASE ?? "colbert";
+  return {
+    disabled: optionalCases(env),
+    mode: ["", "fast", "rigorous"].includes(mode) ? mode : "other",
+    case: ["bert","colbert","glue-benchmark","squad-dataset","colbert-zh","bert-external","bert-zh-branch"].includes(id) ? id : "other"
+  };
+}
+
+export function requireReplayConditions(plan, env) {
+  if (JSON.stringify(plan.conditions) !== JSON.stringify(unitConditions(env))) {
+    throw new Error("Optional test conditions changed or missing. Stopped before test discovery. " +
+      "Restore the original conditions to replay, or use node development/scripts/agent-check.mjs ci --run for a fresh local check without live opt-ins.");
+  }
+}
+
+function skippedUnits(report) {
+  return report.testResults.flatMap(suite => suite.assertionResults
+    .filter(test => test.status === "skipped")
+    .map(test => JSON.stringify([clientTestPath(suite.name, desktop), test.fullName]))).sort();
+}
+
 // Vitest tracks imports, but these tests also read source files directly.
 const sourceReaders = new Map([
   ["src/app/controllers/assistant/AssistantSessionController.tsx", ["generativeUiBoundary"]],
@@ -73,7 +98,7 @@ export async function relatedUnits(sources, lookup) {
 
 export async function unitFiles(scope) {
   if (scope.allUnits) return [];
-  const sources = scope.related.filter(file => !file.startsWith("src/tests/browser/"));
+  const sources = scope.related.filter(file => !file.startsWith("src/tests/browser/") && !sharedData(file));
   const tests = new Set();
   if (sources.length) {
     if (sources.length > 8 || sources.some(file => !existsSync(resolve(desktop, file)))) return [];
@@ -108,16 +133,16 @@ const specFile = file => file.startsWith(browserRoot) && !file.split("/").some(p
 
 // Follow relative imports, Vite HTML entry points and page.goto paths. Matching
 // by basename also covers fixtures shared between directories and omitted extensions.
-function fixtureConsumers(inputs) {
+function fixtureConsumers(inputs, explain) {
   if (!inputs.length) return [];
   const sources = new Map();
-  for (const directory of [browserRoot, "src/tests/fixtures/"]) {
-    const root = join(desktop, directory);
-    if (!existsSync(root)) continue;
+  const root = join(desktop, "src/tests");
+  if (existsSync(root)) {
     for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile() || !/\.(?:[cm]?[jt]sx?|html|css)$/.test(entry.name)) continue;
       const file = join(entry.parentPath, entry.name);
-      sources.set(slash(relative(desktop, file)), readFileSync(file, "utf8"));
+      const name = slash(relative(desktop, file));
+      if (browserSupport(name)) sources.set(name, readFileSync(file, "utf8"));
     }
   }
   // App.tsx exposes lazy browser fixtures through query strings, without a
@@ -134,7 +159,6 @@ function fixtureConsumers(inputs) {
   let unitImports;
   function importedByUnit(file) {
     if (!file.startsWith("src/tests/fixtures/")) return false;
-    const root = join(desktop, "src/tests");
     unitImports ??= new Set(readdirSync(root).filter(name => /\.test\.tsx?$/.test(name)).flatMap(name =>
       [...readFileSync(join(root, name), "utf8").matchAll(/(?:from\s*|import\s*\(\s*)["']\.\/(fixtures\/[^"']+)["']/g)]
         .map(match => "src/tests/" + match[1].replace(/\.tsx?$/, ""))));
@@ -157,27 +181,34 @@ function fixtureConsumers(inputs) {
       }
     }
     // A computed path may hide the specific consumer. Retain the fixture suite.
-    if (!found && (affected.size > 1 || (!sharedData(input) && !importedByUnit(input)))) {
+    if (!found && (affected.size > 1 || !importedByUnit(input))) {
+      explain("未找到确定的夹具或资源使用方，扩大到所有读取夹具的浏览器用例。");
       for (const [file, text] of sources) if (specFile(file) && /fixture/i.test(text)) specs.add(file);
     }
   }
   return [...specs].sort();
 }
 
-export function browserFiles(scope, present = file => existsSync(join(desktop, file))) {
-  const changed = scope.related.filter(specFile);
+export function browserFiles(scope, present = file => existsSync(join(desktop, file)), explain = () => {}) {
+  const changed = scope.related.map(file => snapshotOwner(file) ?? file).filter(specFile);
   const manifest = json(join(desktop, "package.json")).scripts["ci:ui-browser"].split(/\s+/).filter(file => file.startsWith(browserRoot));
   if (!manifest.length || manifest.some(file => !specFile(file) || !present(file))) throw new Error("Missing browser manifest or referenced file");
   const deleted = changed.filter(file => !present(file));
   const selected = new Set(scope.browser === "all" || deleted.length ? manifest : []);
+  if (scope.allSpecs) {
+    for (const path of readdirSync(join(desktop, browserRoot), { recursive:true }).sort()) {
+      const file = browserRoot + slash(path);
+      if (specFile(file)) selected.add(file);
+    }
+  }
   for (const name of scope.browser === "all" ? scope.focused ?? [] : scope.browser) {
     if (!/^[\w-]+$/.test(name) || name.startsWith("-")) throw new Error("Invalid browser name");
     const file = browserRoot + name + ".browser.spec.ts";
     if (!deleted.includes(file)) selected.add(file);
   }
   for (const file of changed) if (present(file)) selected.add(file);
-  const fixtures = scope.related.filter(file => sharedData(file) || file.startsWith("src/tests/fixtures/") || (file.startsWith(browserRoot) && !specFile(file)));
-  for (const file of fixtureConsumers(fixtures)) selected.add(file);
+  const fixtures = scope.related.filter(file => browserSupport(file) && !specFile(file) && !snapshotOwner(file));
+  for (const file of fixtureConsumers(fixtures, explain)) selected.add(file);
   if (!selected.size || [...selected].some(file => !present(file))) throw new Error("Invalid or missing browser selection");
   return [...selected];
 }
@@ -197,6 +228,7 @@ export function replayMembers(type, report, replay) {
   if (replay) {
     if (!replay.members?.length) throw new Error("Missing replay members");
     sameSelection(members, replay.members);
+    if (type === "unit" && replay.skipped) sameSelection(skippedUnits(report), replay.skipped);
   }
   return members;
 }
@@ -229,6 +261,45 @@ export function verifyBrowserShards(parts, files, commit) {
   console.log("Verified", actual.length, "browser tests from", files.length, "files");
 }
 
+export function verifyUnitShards(parts, commit) {
+  if (parts.length !== 2 || !parts[0].plan.discovered?.length) throw new Error("Expected both unit shards and discovery");
+  const files = [];
+  for (const [i, {plan, report}] of parts.entries()) {
+    if (plan.type !== "unit" || plan.commit !== commit || plan.index !== String(i + 1)) throw new Error("Wrong unit shard or commit");
+    sameSelection(plan.discovered, parts[0].plan.discovered);
+    if (!Array.isArray(plan.skipped)) throw new Error("Missing unit skip list");
+    requireReplayConditions(plan, {});
+    checkReport("unit", report, [], {});
+    sameSelection(replayMembers("unit", report, plan), plan.cases);
+    for (const suite of report.testResults) files.push(clientTestPath(suite.name, desktop));
+  }
+  sameSelection(files.sort(), parts[0].plan.discovered);
+  if (new Set(files).size !== files.length) throw new Error("Duplicate unit file");
+  console.log("Verified both unit shards from", files.length, "files");
+}
+
+export function latestArtifact(names, group, index, run, attempt) {
+  const prefix = group + "-" + index + "-" + run + "-";
+  const attempts = names.filter(name => name.startsWith(prefix)).map(name => name.slice(prefix.length));
+  if (!attempts.length || !attempts.every(value => /^[1-9][0-9]*$/.test(value) && Number(value) <= Number(attempt))) {
+    throw new Error("Missing or invalid artifact for " + prefix);
+  }
+  return prefix + Math.max(...attempts.map(Number));
+}
+
+function readShards(reports, suite) {
+  const names = readdirSync(reports);
+  const group = suite === "unit" ? "desktop-tests" : "desktop-ui-browser";
+  const { GITHUB_RUN_ID:run, GITHUB_RUN_ATTEMPT:attempt } = process.env;
+  return ["1","2"].map(index => {
+    const name = latestArtifact(names, group, index, run, attempt);
+    const dir = join(reports, name);
+    const plan = json(join(dir, suite + "-plan-" + index + ".json"));
+    if (plan.run !== run || plan.attempt !== name.split("-").at(-1)) throw new Error("Artifact run or attempt mismatch");
+    return { plan, report:json(join(dir, suite + "-" + index + ".json")) };
+  });
+}
+
 export function checkReport(type, report, expected = [], env = process.env) {
   if (type === "browser") return browserCases(report, expected);
   const optional = optionalCases(env);
@@ -241,6 +312,7 @@ export function checkReport(type, report, expected = [], env = process.env) {
 function replayable(plan, type, index, commit) {
   return commit && plan?.commit === commit && plan.type === type && plan.index === index &&
     plan.scope && Array.isArray(plan.files) && Array.isArray(plan.members) && plan.members.length > 0 &&
+    (type !== "unit" || (plan.conditions && Array.isArray(plan.skipped))) &&
     (type !== "browser" || (Array.isArray(plan.cases) && plan.cases.length > 0));
 }
 
@@ -269,32 +341,46 @@ async function main() {
   const reports = resolve(index);
   process.chdir(desktop);
   const commit = execFileSync("git", ["rev-parse","HEAD"], { encoding:"utf8" }).trim();
+  if (process.env.GITHUB_ACTIONS === "true" && commit !== process.env.GITHUB_SHA) throw new Error("Unexpected desktop checkout");
+  if (type === "verify-unit") {
+    verifyUnitShards(readShards(reports, "unit"), commit);
+    return;
+  }
   if (type === "verify-browser") {
     const scope = await desktopScope(process.env.DESKTOP_SCOPE);
-    const parts = ["1","2"].map(n => {
-      const dir = join(reports, "desktop-ui-browser-" + n + "-" + process.env.GITHUB_RUN_ID);
-      return {plan:json(join(dir, "browser-plan-" + n + ".json")), report:json(join(dir, "browser-" + n + ".json"))};
-    });
-    verifyBrowserShards(parts, browserFiles(scope), commit);
+    verifyBrowserShards(readShards(reports, "browser"), browserFiles(scope), commit);
     return;
   }
   if (!["unit", "browser"].includes(type) || !["0", "1", "2"].includes(index)) throw new Error("Expected unit|browser [0|1|2] [base|--plan file]");
   if (base === "--plan" && (process.env.GITHUB_ACTIONS === "true" || !replayable(replay, type, index, commit))) {
     throw new Error("Replay requires the same checkout, suite and shard outside CI, with a plan that recorded the executed tests.");
   }
+  if (type === "unit" && replay) requireReplayConditions(replay, process.env);
   const shard = index !== "0";
   const scope = replay?.scope ?? await desktopScope(process.env.DESKTOP_SCOPE, base);
-  if (shard && type === "browser" && scope.browser !== "all") {
+  if (shard && type === "browser" && !scope.twoShards && scope.browser !== "all") {
     scope.focused = scope.browser;
     scope.browser = "all";
   }
-  const dir = "test-results";
-  mkdirSync(dir, { recursive:true });
+  let dir = "test-results";
+  if (process.env.GITHUB_ACTIONS !== "true") {
+    const root = process.env.LITEASY_CI_RESULTS_DIR || resolve(desktop, "../../../../tmp/ci/runs");
+    mkdirSync(root, { recursive:true });
+    dir = mkdtempSync(join(root, type + "-" + index + "-"));
+    console.log("Local test evidence:", dir);
+  } else {
+    mkdirSync(dir, { recursive:true });
+  }
   const result = join(dir, type + "-" + (shard ? index : "affected") + ".json");
   const planPath = join(dir, type + "-plan-" + index + ".json");
   const plan = {type, index, commit, base:scope.base ?? (replay ? replay.base : base) ?? null, scope};
+  if (process.env.GITHUB_ACTIONS === "true") {
+    plan.run = process.env.GITHUB_RUN_ID;
+    plan.attempt = process.env.GITHUB_RUN_ATTEMPT;
+  }
+  if (type === "unit") plan.conditions = unitConditions(process.env);
   function savePlan() {
-    if (!replay) writeFileSync(planPath, JSON.stringify(plan));
+    writeFileSync(planPath, JSON.stringify(plan));
   }
   function execute(args, env = {}) {
     savePlan();
@@ -303,18 +389,37 @@ async function main() {
     if (child.error) throw child.error;
     if (!existsSync(result)) throw new Error("Test runner produced no report: " + result);
     const report = json(result);
-    plan.members = replayMembers(type, report, replay);
+    plan.members = replayMembers(type, report);
+    if (type === "unit") {
+      plan.skipped = skippedUnits(report);
+      const collected = readFileSync(env.LITEASY_CI_COLLECTION, "utf8").trim().split("\n");
+      plan.cases = collected.flatMap(line => JSON.parse(line).map(test => JSON.stringify(test))).sort();
+    }
     savePlan();
+    if (replay) {
+      sameSelection(plan.members, replay.members);
+      if (type === "unit") sameSelection(plan.skipped, replay.skipped);
+    }
+    if (plan.skipped?.length && process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, "缺少外部输入或授权，未验证 " + plan.skipped.length + " 项。详见本片计划的 skipped 字段。\n");
+    }
     if (child.status !== 0) throw new Error(type + " tests failed, see " + result);
     return report;
   }
   rmSync(result, { force: true });
   savePlan();
   if (type === "browser") {
-    const files = browserFiles(scope);
+    const reasons = new Set();
+    const files = browserFiles(scope, undefined, text => reasons.add(text));
+    if (reasons.size) plan.reasons = [...reasons];
+    for (const reason of reasons) {
+      console.log(reason);
+      if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, reason + "\n");
+    }
     if (replay?.files) sameSelection(files, replay.files);
     plan.files = files;
-    const args = [cli("playwright"), "test", "--forbid-only", ...files.map(file => file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$")];
+    const args = [cli("playwright"), "test", "--forbid-only", "--update-snapshots=none",
+      ...files.map(file => file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$")];
     const listing = spawnSync(process.execPath, [...args, "--list", "--reporter=json"], {
       encoding:"utf8", maxBuffer:32 * 1024 * 1024, env:{...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE:"", PLAYWRIGHT_JSON_OUTPUT_NAME:""}
     });
@@ -327,7 +432,7 @@ async function main() {
     const cases = browserCases(discovered, files, true);
     if (replay?.cases) sameSelection(cases, replay.cases);
     plan.cases = cases;
-    args.push("--workers=1", "--reporter=line,json", "--output=test-results/ui-browser-ci/" + index);
+    args.push("--workers=1", "--reporter=line,json", "--output=" + join(dir,"ui-browser-ci",index));
     if (shard) args.push("--shard=" + index + "/2");
     const report = execute(args, { PLAYWRIGHT_JSON_OUTPUT_FILE: resolve(result) });
     const actual = browserCases(report, shard ? [] : files);
@@ -337,8 +442,17 @@ async function main() {
     if (replay?.files) sameSelection(files, replay.files);
     plan.files = files;
     const args = ["run", ...files, "--allowOnly=false", "--reporter=default", "--reporter=json", "--outputFile.json=" + result];
-    if (shard) args.push("--shard=" + index + "/2", "--reporter=junit", "--outputFile.junit=test-results/unit-" + index + ".xml");
-    checkReport(type, execute([cli("vitest"), ...args]), files);
+    if (shard) args.push("--shard=" + index + "/2", "--reporter=junit", "--outputFile.junit=" + join(dir,"unit-" + index + ".xml"));
+    const collected = join(dir, "unit-collected-" + index + ".jsonl");
+    rmSync(collected, { force:true });
+    plan.discovered = JSON.parse(execFileSync(process.execPath, [cli("vitest"), "list", ...files, "--filesOnly", "--json"],
+      { encoding:"utf8", maxBuffer:32 * 1024 * 1024 })).map(test => clientTestPath(test.file, desktop)).sort();
+    if (!plan.discovered.length) throw new Error("Empty unit discovery");
+    args.push("--reporter=" + "./scripts/ci-unit-reporter.mjs");
+    const report = execute([cli("vitest"), ...args], { LITEASY_CI_COLLECTION:collected });
+    checkReport(type, report, files);
+    sameSelection(plan.members, plan.cases);
+    if (!shard) sameSelection(report.testResults.map(suite => clientTestPath(suite.name, desktop)).sort(), plan.discovered);
   }
 }
 
