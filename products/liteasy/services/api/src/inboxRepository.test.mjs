@@ -29,10 +29,11 @@ test("PostgreSQL inbox isolates recipients, serializes retries, and removes priv
   const other = `inbox-other-${randomUUID()}`;
   const actor = { subjectId: `inbox-admin-${randomUUID()}`, traceId: `trace_${randomUUID()}` };
   const noticeIds = [randomUUID(), randomUUID(), randomUUID()];
+  const controlId = randomUUID();
   context.after(async () => {
     try {
-      await pool.query("DELETE FROM inbox_notices WHERE notice_id = ANY($1::uuid[])", [noticeIds]);
-      await pool.query("DELETE FROM inbox_feedback WHERE subject_id = $1", [owner]);
+      await pool.query("DELETE FROM inbox_notices WHERE notice_id = ANY($1::uuid[])", [[...noticeIds, controlId]]);
+      await pool.query("DELETE FROM inbox_feedback WHERE subject_id = ANY($1::text[])", [[owner, other]]);
       await pool.query("DELETE FROM account_deletion_jobs WHERE subject_id = $1", [owner]);
     } finally { await pool.end(); }
   });
@@ -94,14 +95,32 @@ test("PostgreSQL inbox isolates recipients, serializes retries, and removes priv
   const { rows: [{ count }] } = await pool.query("SELECT count(*)::int AS count FROM audit_events WHERE actor_id = $1 AND resource_id = $2", [actor.subjectId, draft.id]);
   assert.equal(count, 2);
 
-  const deletion = { ...actor, actorId: actor.subjectId, subjectId: owner, reason: "Remove test account data" };
-  await lifecycle.beginDeletion(deletion);
-  await lifecycle.purgeLiteasyData(deletion);
-  assert.equal((await repository.feedback(owner, { after: null })).items.length, 0);
-  const { rows: [privateData] } = await pool.query(`SELECT
+  // Both subjects have rows in every private inbox table before the deletion.
+  await repository.saveDraft(actor, { ...draft, id: controlId, recipients: [other], showOnStartup: true });
+  await repository.changeNotice(actor, { id: controlId, expectedRevision: 1 }, "publish");
+  await repository.dismissReminders(other, [controlId]);
+  await repository.markRead(other, controlId);
+  const control = await repository.submitFeedback(other, { ...feedback, idempotencyKey: randomUUID() });
+  const counts = async (subject) => (await pool.query(`SELECT
     (SELECT count(*) FROM inbox_notice_dismissals WHERE subject_id = $1)::int AS dismissals,
     (SELECT count(*) FROM inbox_notice_reads WHERE subject_id = $1)::int AS reads,
-    (SELECT count(*) FROM inbox_notice_recipients WHERE subject_id = $1)::int AS recipients`, [owner]);
-  assert.deepEqual(privateData, { dismissals: 0, reads: 0, recipients: 0 });
+    (SELECT count(*) FROM inbox_notice_recipients WHERE subject_id = $1)::int AS recipients,
+    (SELECT count(*) FROM inbox_feedback WHERE subject_id = $1)::int AS feedback`, [subject])).rows[0];
+  const controlCounts = { dismissals: 1, reads: 1, recipients: 1, feedback: 1 };
+  assert.deepEqual(await counts(owner), { ...controlCounts, feedback: 5 });
+  assert.deepEqual(await counts(other), controlCounts);
+
+  const deletion = { ...actor, actorId: actor.subjectId, subjectId: owner, reason: "Remove test account data" };
+  await lifecycle.beginDeletion(deletion);
+  const { result } = await lifecycle.purgeLiteasyData(deletion);
+  assert.equal(result.deletedInboxFeedback, 5);
+  assert.equal(result.deletedInboxNoticeDismissals, 1);
+  assert.equal(result.deletedInboxNoticeReads, 1);
+  assert.equal(result.deletedInboxNoticeRecipients, 1);
+  assert.equal((await repository.feedback(owner, { after: null })).items.length, 0);
+  assert.deepEqual(await counts(owner), { dismissals: 0, reads: 0, recipients: 0, feedback: 0 });
+  assert.deepEqual(await counts(other), controlCounts);
+  assert.equal((await repository.feedback(other, { after: null })).items[0].id, control.feedback.id);
+  assert.ok((await repository.notices(other, { after: null })).items.some((item) => item.id === controlId && item.readAt));
   await assert.rejects(repository.submitFeedback(owner, feedback), { code: "account_deletion_started" });
 });

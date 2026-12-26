@@ -8,6 +8,7 @@ try {
   $output = [System.IO.Path]::GetFullPath("test-results/windows-installer-smoke")
   New-Item -ItemType Directory -Force -Path $output | Out-Null
   $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+  if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid installer version: $version" }
   $installer = [System.IO.Path]::GetFullPath("src-tauri/target/release/bundle/nsis/Liteasy_${version}_x64-setup.exe")
   $release = [System.IO.Path]::GetFullPath("src-tauri/target/release/liteasy-desktop.exe")
   $installDirectory = Join-Path $env:RUNNER_TEMP "liteasy-installer-smoke-$([Guid]::NewGuid())"
@@ -65,5 +66,7 @@ try {
     $report | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 (Join-Path $output "installer.json")
   }
   if (-not $report.uninstalled) { throw "Installed executable remained after uninstallation." }
+  if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $report.installerSha256) { throw "Installer changed during verification." }
+  "installer=$installer" >> $env:GITHUB_OUTPUT
   "Installed v$version, verified bundled UI and native IPC, then uninstalled successfully." >> $env:GITHUB_STEP_SUMMARY
 } finally { Pop-Location }

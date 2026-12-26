@@ -115,7 +115,7 @@ test("settings migration previews incompatible fields and atomically retains the
   expect((await storage.list("extension-config-history/"))[0].value).toMatchObject({ values: { oldName: "preserved" } });
 });
 
-test("a contributed Markdown editor uses real revision writes and keeps a draft after a conflicting external edit", async () => {
+test("a contributed Markdown editor uses real revision writes and keeps a draft after a conflicting external edit", async ({ onTestFinished }) => {
   const { render, screen, fireEvent, waitFor } = await import("@testing-library/react");
   const { VisualAssetContext } = await import("../app/features/visual-blocks/AssetImage");
   const { ComponentTreeView } = await import("../app/features/visual-blocks/ComponentTreeView");
@@ -131,7 +131,9 @@ test("a contributed Markdown editor uses real revision writes and keeps a draft 
   await repository.editNote(refOf(note), "external change");
   fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("草稿仍保留"));
-  view.unmount(); render(ui());
+  view.unmount();
+  const reopened = render(ui());
+  onTestFinished(() => reopened.unmount());
   await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("my draft"));
   fireEvent.click(screen.getByRole("button", { name: "读取笔记" }));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("源文已变化"));

@@ -32,7 +32,12 @@ test("PostgreSQL enforces cloud token holds, adjustments, settlement and seven B
   const pool = new pg.Pool({ connectionString, options: `-c search_path=${schema},public -c timezone=America/New_York` });
   try {
     await owner.query(`CREATE SCHEMA ${schema}`);
-    await migratePostgres(pool);
+    // This scenario covers requests wholly after metering starts. A fresh migration
+    // otherwise puts the cutoff just milliseconds before the first reservation.
+    const statisticsStart = new Date(Date.now() - 86_400_000).toISOString();
+    await migratePostgres(pool, { statisticsStart });
+    const cutoff = await pool.query("UPDATE cloud_model_capability_statistics SET available_from = $1 WHERE singleton", [statisticsStart]);
+    assert.equal(cutoff.rowCount, 1);
     const usage = new PostgresCloudModelUsageRepository(pool, { meteringEnabled: true, sourceKeySecret: "integration-source-key" });
     const admin = new PostgresPlatformAdminRepository(pool, { environment: "test" });
     const inbox = new PostgresInboxRepository(pool);

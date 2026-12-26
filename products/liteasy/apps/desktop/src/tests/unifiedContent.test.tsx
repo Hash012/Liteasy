@@ -19,6 +19,14 @@ test("evidence preserves the full fetched payload past the old 4000 character bo
   expect(report.passages[0].quote).toBe(read.text);
 });
 
+test("evidence keeps the entire retrieved passage beyond 32000 characters", () => {
+  const text = "正文".repeat(16500) + "最后一行";
+  const read = readAgentAssetText(asset, text, { maxCharacters: 80000 });
+  expect(read.text).toBe(text);
+  const report = evidenceReportFromAssetReads({ id: "long", answer: "", scopeId: "local", reads: [read] });
+  expect(report.passages[0].quote).toBe(text);
+});
+
 test("selection inside an HTML attribute preserves exact quote and expands only display context", () => {
   const text = fixture("mixed-content.md");
   const offset = text.indexOf('colspan="2"') + 3;

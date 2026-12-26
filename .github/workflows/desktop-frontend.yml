@@ -2,7 +2,22 @@ name: Desktop frontend checks
 
 on:
   workflow_call:
+    outputs:
+      contracts:
+        value: ${{ jobs.contracts.outputs.checked || 'skipped' }}
+      readingBuild:
+        value: ${{ jobs.contracts.outputs.readingBuild }}
+      reading:
+        value: ${{ jobs.contracts.outputs.reading }}
+      unit:
+        value: ${{ jobs.tests.outputs.single || jobs.coverage.outputs.unit || 'skipped' }}
+      browser:
+        value: ${{ jobs.ui-browser.outputs.single || jobs.coverage.outputs.checked || 'skipped' }}
     inputs:
+      scope:
+        description: Desktop tasks chosen for the current merge candidate
+        type: string
+        default: '{"browser":"all","related":[],"twoShards":true,"allUnits":true,"ui":true,"content":true,"exports":true}'
       full-tests:
         description: Run both shards of the complete desktop suite.
         type: boolean
@@ -11,66 +26,128 @@ on:
 permissions:
   contents: read
 
+env:
+  DESKTOP_SCOPE: ${{ inputs.scope }}
+
 jobs:
   contracts:
+    outputs:
+      checked: ${{ steps.validation.outcome }}
+      readingBuild: ${{ steps.assets.outputs.readingBuild }}
+      reading: ${{ steps.pdf_report.outputs.artifact-id && steps.reading.outputs.reading || '' }}
     name: L1 - Configuration and types
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - name: Validate workflow syntax
+        if: inputs.full-tests
         run: bash .github/scripts/lint-workflows.sh
       - name: Check CI result gate
+        if: inputs.full-tests
         run: node --test .github/scripts/*.test.mjs
       - name: Check reviewed UI control sources before installing dependencies
+        if: inputs.full-tests || fromJSON(inputs.scope).controls || fromJSON(inputs.scope).ui
         run: node --test development/scripts/agent-check/ui-control-sources.test.mjs
       - uses: ./.github/actions/setup-desktop
+        id: dependencies
       - name: Verify resources, generated contracts and TypeScript
         working-directory: products/liteasy/apps/desktop
         run: npm run ci:contracts
+      - name: Scan application sources outside the full content suite
+        if: ${{ !inputs.full-tests && fromJSON(inputs.scope).scanContent && !fromJSON(inputs.scope).content }}
+        working-directory: products/liteasy/apps/desktop
+        run: node scripts/check-content-boundaries.mjs
       - name: Enforce content and asset contracts
+        if: inputs.full-tests || fromJSON(inputs.scope).content
         working-directory: products/liteasy/apps/desktop
         run: npm run ci:content
       - name: Enforce document export contracts
+        if: inputs.full-tests || fromJSON(inputs.scope).exports
         working-directory: products/liteasy/apps/desktop
         run: npm run ci:export
       - name: Check UI state and geometry contracts
+        if: inputs.full-tests || fromJSON(inputs.scope).ui
         working-directory: products/liteasy/apps/desktop
         run: npm run ci:ui
+      - name: Verify the full control inventory for script changes
+        if: ${{ !inputs.full-tests && fromJSON(inputs.scope).controls && !fromJSON(inputs.scope).ui }}
+        run: node products/liteasy/apps/desktop/scripts/check-ui-controls.mjs
+      - name: Build the affected desktop frontend
+        id: assets
+        if: ${{ !inputs.full-tests }}
+        working-directory: products/liteasy/apps/desktop
+        env:
+          LITEASY_READING_STAGE: ${{ fromJSON(inputs.scope).reading.job == 'frontend' && 'frontend' || '' }}
+        run: npm run build
+      - name: Read and highlight Chinese in the production PDF viewer
+        id: reading
+        if: ${{ !inputs.full-tests && fromJSON(inputs.scope).reading.job == 'frontend' }}
+        timeout-minutes: 3
+        working-directory: products/liteasy/apps/desktop
+        env:
+          LITEASY_READING_STAGE: frontend
+          PDF_NPM_CACHE: ${{ steps.dependencies.outputs.cache-hit }}
+          PDF_BUILD: ${{ steps.assets.outputs.readingBuild }}
+        run: npm run verify:pdf-reading
+      - name: Preserve production PDF evidence
+        id: pdf_report
+        if: always() && (steps.reading.outcome == 'success' || steps.reading.outcome == 'failure' || steps.assets.outputs.readingFailure == 'true')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pdf-reading-frontend-${{ github.run_id }}-${{ github.run_attempt }}
+          path: products/liteasy/apps/desktop/test-results/production-pdf/
+          retention-days: 7
+          if-no-files-found: error
       - name: Check Windows resource and module naming regressions
+        id: validation
         working-directory: products/liteasy/apps/desktop
         run: npm run ci:smoke
 
   tests:
-    name: L2 - Desktop tests (${{ matrix.shard }}/2)
-    if: ${{ inputs.full-tests }}
+    outputs:
+      single: ${{ matrix.shard == 0 && steps.validation.outcome || '' }}
+    name: Desktop tests (${{ matrix.shard }})
+    if: inputs.full-tests || !fromJSON(inputs.scope).browserOnly
     needs: contracts
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
-      # Keep both failure reports if one shard fails. No tests are omitted.
+      # Shard 0 runs the affected set. Full runs always use both shards.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON((inputs.full-tests || fromJSON(inputs.scope).allUnits) && '[1,2]' || '[0]') }}
     defaults:
       run:
         working-directory: products/liteasy/apps/desktop
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-desktop
-      - name: Run complete desktop suite shard
-        run: npm test -- --shard=${{ matrix.shard }}/2 --reporter=default --reporter=junit --outputFile.junit=test-results/unit-${{ matrix.shard }}.xml
+      - name: Run affected tests or complete desktop shard
+        id: validation
+        run: node ../../../../.github/scripts/run-desktop-tests.mjs unit ${{ matrix.shard }}
       - name: Upload test report
+        id: upload
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: desktop-tests-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: products/liteasy/apps/desktop/test-results/unit-*.xml
+          name: desktop-tests-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: products/liteasy/apps/desktop/test-results/unit-*
           retention-days: 7
           if-no-files-found: error
+      - name: Explain how to reproduce the failed unit shard
+        if: always() && steps.validation.outcome == 'failure'
+        run: node ../../../../.github/scripts/run-desktop-tests.mjs summarize-failure unit ${{ matrix.shard }} ${{ steps.upload.outcome }}
 
   ui-browser:
-    name: L1 - UI browser contracts (${{ matrix.shard }}/2)
+    outputs:
+      single: ${{ matrix.shard == 0 && steps.validation.outcome || '' }}
+    name: UI browser contracts (${{ matrix.shard }})
+    if: inputs.full-tests || fromJSON(inputs.scope).ui
     needs: contracts
     runs-on: ubuntu-24.04
     # Ubuntu mirror downloads can consume ten minutes before browser tests begin.
@@ -80,18 +157,25 @@ jobs:
       # Split files without omitting tests; preserve evidence from both shards.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON((inputs.full-tests || fromJSON(inputs.scope).twoShards) && '[1,2]' || '[0]') }}
     defaults:
       run:
         working-directory: products/liteasy/apps/desktop
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-desktop
       - name: Install Chromium
         run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/chromium-install.log"
           for attempt in 1 2 3; do
-            if npx playwright install --with-deps chromium; then
+            if npx playwright install --with-deps chromium 2>&1 | tee "$log"; then
               exit 0
+            fi
+            if ! grep -Eqi 'ECONNRESET|ETIMEDOUT|EAI_AGAIN|temporary failure resolving|connection timed out|socket hang up|429 Too Many Requests|50[234] (Bad Gateway|Service Unavailable|Gateway Timeout)' "$log"; then
+              exit 1
             fi
             if [ "$attempt" -lt 3 ]; then
               echo "::warning::Chromium installation failed on attempt $attempt. Retrying."
@@ -99,13 +183,56 @@ jobs:
             fi
           done
           exit 1
+      - name: Install Chinese fonts for Linux screenshot comparisons
+        run: sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 fonts-noto-cjk
       - name: Exercise real UI components and Dock
-        run: npm run ci:ui-browser -- --shard=${{ matrix.shard }}/2
+        id: validation
+        run: node ../../../../.github/scripts/run-desktop-tests.mjs browser ${{ matrix.shard }}
       - name: Preserve UI evidence
+        id: upload
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: desktop-ui-browser-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: products/liteasy/apps/desktop/test-results/ui-browser-ci
+          name: desktop-ui-browser-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            products/liteasy/apps/desktop/test-results/browser-*.json
+            products/liteasy/apps/desktop/test-results/ui-browser-ci
           retention-days: 7
           if-no-files-found: error
+      - name: Explain how to reproduce the failed browser shard
+        if: always() && steps.validation.outcome == 'failure'
+        run: node ../../../../.github/scripts/run-desktop-tests.mjs summarize-failure browser ${{ matrix.shard }} ${{ steps.upload.outcome }}
+
+  coverage:
+    name: Verify combined browser coverage and unit files
+    needs: [tests, ui-browser]
+    if: >-
+      !cancelled() && (
+        (needs.tests.result == 'success' && (inputs.full-tests || fromJSON(inputs.scope).allUnits)) ||
+        (needs.ui-browser.result == 'success' && (inputs.full-tests || fromJSON(inputs.scope).twoShards))
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      unit: ${{ steps.units.outcome }}
+      checked: ${{ steps.validation.outcome }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: needs.tests.result == 'success' && (inputs.full-tests || fromJSON(inputs.scope).allUnits)
+        with:
+          pattern: desktop-tests-*-${{ github.run_id }}-*
+          path: unit-reports
+      - id: units
+        if: needs.tests.result == 'success' && (inputs.full-tests || fromJSON(inputs.scope).allUnits)
+        run: node .github/scripts/run-desktop-tests.mjs verify-unit unit-reports
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: needs.ui-browser.result == 'success' && (inputs.full-tests || fromJSON(inputs.scope).twoShards)
+        with:
+          pattern: desktop-ui-browser-*-${{ github.run_id }}-*
+          path: browser-reports
+      - id: validation
+        if: needs.ui-browser.result == 'success' && (inputs.full-tests || fromJSON(inputs.scope).twoShards)
+        run: node .github/scripts/run-desktop-tests.mjs verify-browser browser-reports

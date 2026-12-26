@@ -5,6 +5,11 @@ import { resolve } from "node:path";
 // These cases include two PDF loads plus interaction and persistence checks.
 test.setTimeout(60_000);
 
+test.beforeEach(async ({ page }) => {
+  // Open the local reader directly, including on the persistence reload.
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
 for (const scenario of [
   { reverse: false, zoom: 100 },
   { reverse: true, zoom: 100 },

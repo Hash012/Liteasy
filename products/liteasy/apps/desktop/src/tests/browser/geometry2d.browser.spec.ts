@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 async function expectGeometry2DRendered(page: import("@playwright/test").Page) {
   const stage = page.getByTestId("geometry-2d-browser-fixture");
+  await stage.waitFor({ state: "attached" });
   await expect(stage).toBeVisible();
   const svg = stage.getByRole("img", { name: "circle, line, 切点 1" });
   await expect(svg).toBeVisible();

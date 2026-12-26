@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 async function expectGeometry3DRendered(page: import("@playwright/test").Page) {
   const stage = page.getByTestId("geometry-3d-browser-fixture");
+  await stage.waitFor({ state: "attached" });
   await expect(stage).toBeVisible();
   const webglProbe = await page.evaluate(() => {
     const canvas = document.createElement("canvas");

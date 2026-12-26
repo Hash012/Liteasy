@@ -270,7 +270,6 @@ resultButtons.forEach((button) => {
   });
 });
 
-const releaseMedia = JSON.parse(document.querySelector("#release-media-config").textContent);
 const deviceAgent = navigator.userAgent;
 const isDesktopDevice = /Windows NT|Macintosh|X11|CrOS/i.test(deviceAgent) &&
   !/Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(deviceAgent) &&
@@ -281,19 +280,43 @@ if (isDesktopDevice) {
   document.querySelectorAll("[data-desktop-download]").forEach((element) => { element.hidden = false; });
 }
 
-document.querySelectorAll("[data-release]").forEach((platform) => {
-  const release = releaseMedia[platform.dataset.release];
-  if (!release?.url) return;
+function isMediaUrl(value) {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    const url = new URL(value, document.baseURI);
+    return url.protocol === "https:" || (url.protocol === "http:" && url.origin === location.origin);
+  } catch {
+    return false;
+  }
+}
 
-  const link = platform.querySelector("[data-release-link]");
-  link.href = release.url;
-  link.removeAttribute("aria-disabled");
-  const status = platform.querySelector("[data-release-status]");
-  status.textContent = [
-    release.version, release.requirements, release.size
-  ].filter(Boolean).join(" · ");
-  status.hidden = !status.textContent;
-});
+async function configureMedia() {
+  let media;
+  try {
+    const response = await fetch("release-media.json", { cache: "no-cache" });
+    if (!response.ok) return;
+    media = await response.json();
+  } catch {
+    // Keep the static placeholders if the release data is unavailable.
+    return;
+  }
+  document.querySelectorAll("[data-release]").forEach((platform) => {
+    const release = media?.[platform.dataset.release];
+    if (!isMediaUrl(release?.url)) return;
+
+    const link = platform.querySelector("[data-release-link]");
+    link.href = release.url;
+    link.removeAttribute("aria-disabled");
+    const status = platform.querySelector("[data-release-status]");
+    status.textContent = [
+      release.version, release.requirements, release.size
+    ].filter(Boolean).join(" · ");
+    status.hidden = !status.textContent;
+  });
+  if (isMediaUrl(media?.video?.url)) configureFilm(media.video);
+}
+
+configureMedia();
 
 const installHelpEntry = document.querySelector("[data-install-help-open]");
 const installHelpPicker = document.querySelector("[data-install-help-picker]");
@@ -339,8 +362,7 @@ installHelpPicker.querySelectorAll("[data-install-help-platform]").forEach((card
   });
 });
 
-const film = releaseMedia.video;
-if (film?.url) {
+function configureFilm(film) {
   const cover = document.querySelector("[data-film-cover]");
   const player = document.querySelector("[data-film-player]");
   const play = document.querySelector("[data-film-play]");

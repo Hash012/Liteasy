@@ -1,55 +1,44 @@
 name: Desktop platform candidates
 
 on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  workflow_call:
+    outputs:
+      verified:
+        value: ${{ jobs.ready.outputs.verified }}
     inputs:
       platform:
-        description: Build an internal candidate without distribution signing on the selected native runner.
+        description: Selected Linux, macOS or both native candidates.
         required: true
-        type: choice
-        default: linux-x64
-        options:
-          - linux-x64
-          - macos-arm64
-          - both
+        type: string
       use-rust-cache:
-        description: Restore native compiled dependencies; leave false for a clean build.
         type: boolean
         default: false
 
 permissions:
   contents: read
 
-concurrency:
-  group: desktop-platform-candidates-${{ github.ref }}-${{ inputs.platform || (contains(github.event.head_commit.message, '[macos-installer]') && 'macos-arm64') || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
   select:
-    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[macos-installer]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       rust: ${{ steps.select.outputs.rust }}
     steps:
+      - name: Block automatic packaging
+        if: github.event_name != 'workflow_dispatch'
+        run: exit 1
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - id: select
         env:
-          CANDIDATE_SELECTION: ${{ inputs.platform || 'macos-arm64' }}
+          CANDIDATE_SELECTION: ${{ inputs.platform }}
         run: node .github/scripts/platform-candidate.mjs select
-
-  frontend:
-    needs: select
-    uses: ./.github/workflows/desktop-frontend.yml
-    with:
-      full-tests: true
 
   candidate:
     name: Candidate ${{ matrix.id }}
-    needs: [select, frontend]
+    needs: select
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -70,6 +59,8 @@ jobs:
       NODE_OPTIONS: ${{ matrix.id == 'macos-arm64' && '--max-old-space-size=6144' || '' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - name: Create evidence directory
         run: |
           candidate_logs="$RUNNER_TEMP/liteasy-candidate/$CANDIDATE_ID/logs"
@@ -135,20 +126,33 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: Liteasy-${{ matrix.id }}-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          name: Liteasy-${{ matrix.id }}-candidate-${{ github.sha }}-${{ github.run_id }}
+          overwrite: true
           path: ${{ runner.temp }}/liteasy-candidate/${{ matrix.id }}/
           if-no-files-found: error
           retention-days: 7
 
   ready:
     name: Selected candidate build checks
-    if: ${{ always() && needs.select.result != 'skipped' }}
-    needs: [select, frontend, candidate]
+    if: ${{ always() }}
+    needs: [select, candidate]
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Download selected packages and reports
+        if: needs.candidate.result == 'success'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: Liteasy-*-candidate-${{ github.sha }}-${{ github.run_id }}
+          path: candidate-reports
       - name: Require every selected layer and state acceptance boundaries
+        id: verify
         env:
+          CANDIDATE_SELECTION: ${{ inputs.platform }}
           CI_RESULTS: ${{ toJSON(needs) }}
         run: node .github/scripts/platform-candidate.mjs require-success

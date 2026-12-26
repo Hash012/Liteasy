@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { determineInstallerPolicy } from "../../../.github/scripts/installer-policy.mjs";
 
 export const root = fileURLToPath(new URL("../../../", import.meta.url)).replace(/[\\/]$/, "");
 export const desktop = "products/liteasy/apps/desktop";
@@ -88,17 +87,5 @@ export function checkTitle(title) {
   } else if (!/^[a-z]+(?:\([\w./-]+\))?!?: \S.*$/u.test(title)) {
     findings.push({ rule: "pr-style", severity: "warning", message: "建议写成 type(scope): 动作和对象，scope 可省略，例如 fix(desktop): 恢复滚动位置。" });
   }
-  if (determineInstallerPolicy("pull_request", { pull_request: { title } }).buildInstaller) {
-    findings.push({ rule: "pr-installer", severity: "warning", message: "标题会触发完整 Windows 安装包流程，普通 PR 请移除标记。" });
-  }
   return { summary: "候选 PR 标题", findings };
-}
-
-export function checkPush() {
-  const message = git("log", "-1", "--format=%B", "HEAD");
-  const { buildInstaller } = determineInstallerPolicy("push", { head_commit: { message } });
-  return {
-    summary: "HEAD 安装包标记",
-    findings: buildInstaller ? [{ rule: "push-installer", severity: "warning", message: "推送此 HEAD 会触发完整 Windows 安装包流程。" }] : [],
-  };
 }

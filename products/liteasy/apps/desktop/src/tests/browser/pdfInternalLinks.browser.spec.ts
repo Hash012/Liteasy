@@ -19,6 +19,7 @@ function linkedPdf() {
 
 test("real PDF internal links share previews, navigate named/explicit destinations and obey saved sizes", async ({ page }) => {
   test.setTimeout(90_000);
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
   await page.route("**/manual-preview/das24a.pdf", route => route.fulfill({ body: linkedPdf(), contentType: "application/pdf" }));
   await page.setViewportSize({ width: 1680, height: 1050 });
   await page.goto("/?pdf-highlight-fixture#internal-links");

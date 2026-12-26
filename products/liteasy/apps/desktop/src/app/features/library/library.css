@@ -502,6 +502,7 @@
   .library-paper-row > .library-paper-icon,
   .library-paper-row > .library-entry-status,
   .library-paper-row > [aria-label="位置与 Liteasy Path"],
+  .library-paper-row > .product-contextual-actions:has(> [aria-label="位置与 Liteasy Path"]),
   .library-file-row > .library-item-icon,
   .library-file-row > small { display: none; }
   .library-paper-content { padding-block: 0; }

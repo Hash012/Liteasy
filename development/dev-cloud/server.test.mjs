@@ -3973,6 +3973,14 @@ test("applies a configured external reranker only to the quality-gated shortlist
   assert.equal(JSON.stringify(response.json).includes("reranker-secret"), false);
 });
 
+// Keep the secondary providers in the search, with no live results competing with the fixtures.
+const emptyExpandedSearch = {
+  semanticScholarTransport: async () => Response.json({ data: [] }),
+  openAireTransport: async () => Response.json({ results: [] }),
+  oapenTransport: async () => Response.json({ items: [] }),
+  doajTransport: async () => Response.json({ results: [] })
+};
+
 test("returns bounded traceable arXiv recommendations without an OpenAlex key", async () => {
   let requestedUrl = "";
   let requestedAccept = "";
@@ -3982,6 +3990,7 @@ test("returns bounded traceable arXiv recommendations without an OpenAlex key", 
       sessionId: "arxiv-only-user"
     }),
     handler: createDevCloudRequestHandler({
+      ...emptyExpandedSearch,
       arxivEnabled: true,
       arxivTransport: async (url, options) => {
         requestedUrl = url;
@@ -4041,6 +4050,7 @@ test("merges OpenAlex and arXiv records by versionless arXiv identity", async ()
       sessionId: "arxiv-merge-user"
     }),
     handler: createDevCloudRequestHandler({
+      ...emptyExpandedSearch,
       arxivEnabled: true,
       arxivTransport: async () => ({
         ok: true,

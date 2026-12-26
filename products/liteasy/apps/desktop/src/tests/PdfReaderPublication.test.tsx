@@ -504,7 +504,7 @@ test("re-reads a restart replay revision after hint collection and sends only th
   }));
 });
 
-test("keeps same-excerpt publication menus scoped to their entries and announces each status", () => {
+test("keeps same-excerpt publication menus scoped to their entries and announces each status", async () => {
   const note = publicationAnnotation();
   const highlight: PdfAnnotationV2 = {
     ...publicationAnnotation(),
@@ -516,9 +516,19 @@ test("keeps same-excerpt publication menus scoped to their entries and announces
   savePdfAnnotations(pdfAnnotationStorageKey(paper), [note, highlight]);
   renderWithPdfAnnotations(<PdfReader selectedPapers={[paper]} zoom={100} />);
 
-  expect(publicationToggle()).toHaveTextContent("公开到论坛");
-  expect(publicationToggle("Publication evidence", "高亮")).toHaveTextContent("公开到论坛");
-  expect(within(screen.getByRole("menu", { name: "批注信息：Publication evidence" })).getByText("未公开到论坛")).toBeVisible();
+  const user = userEvent.setup();
+  const summaries = screen.getAllByRole("button", { name: "展开批注：Publication evidence" });
+  let previous: HTMLElement | undefined;
+  for (const kind of ["注释", "高亮"]) {
+    const summary = summaries.find(button => within(button).queryByRole("img", { name: kind }))!;
+    expect(summary).toHaveAttribute("aria-description", `${kind}，第 1 页，未公开到论坛`);
+    await user.pointer({ keys: "[MouseRight]", target: summary });
+    if (previous) await waitFor(() => expect(previous).not.toBeInTheDocument());
+    const menu = await screen.findByRole("menu", { name: "批注信息：Publication evidence" });
+    expect(within(menu).getByRole("menuitem", { name: "公开到论坛" })).toBeVisible();
+    expect(within(menu).getByText("未公开到论坛")).toBeVisible();
+    previous = menu;
+  }
   expect(screen.getByLabelText("批注检索结果")).toHaveTextContent("2 / 2 条批注");
 });
 

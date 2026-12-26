@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { candidateMatrix, readRustToolchain } from "./platform-candidate.mjs";
+import { readRustToolchain } from "./platform-candidate.mjs";
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
 const workflow = read("../workflows/desktop-platform-candidates.yml");
+const manual = read("../workflows/build.yml");
+const mobile = read("../workflows/mobile-android.yml");
 
 function mapping(text, name, indent) {
   const lines = text.split(/\r?\n/);
@@ -17,31 +19,54 @@ function mapping(text, name, indent) {
 
 const jobs = mapping(workflow, "jobs", 0);
 const candidate = mapping(jobs, "candidate", 2);
+const build = mapping(manual, "jobs", 0);
 
-test("platform packaging requires an explicit manual selection or macOS opt-in on main", () => {
-  const events = mapping(workflow, "on", 0);
-  assert.match(events, /^  workflow_dispatch:/m);
-  assert.match(mapping(events, "push", 2), /^    branches: \[main\]$/m);
-  assert.doesNotMatch(events, /^  (?:pull_request|pull_request_target|workflow_run|schedule):/m);
-  const select = mapping(jobs, "select", 2);
-  assert.match(select, /if: \$\{\{ github\.event_name == 'workflow_dispatch' \|\| contains\(github\.event\.head_commit\.message, '\[macos-installer\]'\) \}\}/);
-  assert.match(select, /CANDIDATE_SELECTION: \$\{\{ inputs\.platform \|\| 'macos-arm64' \}\}/);
-  assert.match(mapping(workflow, "concurrency", 0), /inputs\.platform \|\| \(contains\(github\.event\.head_commit\.message, '\[macos-installer\]'\) && 'macos-arm64'\) \|\| github\.run_id/);
-  for (const id of candidateMatrix("both").map((item) => item.id)) assert.ok(events.includes(`- ${id}`));
-  assert.match(workflow, /permissions:\n  contents: read/);
-  assert.doesNotMatch(workflow, /continue-on-error|secrets:|gh release|publish|desktop-windows\.yml|build-installer:/);
-  assert.doesNotMatch(workflow, /products\/(?:intuecho|marketing)|development\/dev-cloud|platform\/identity-service|services\/api/);
-  for (const match of workflow.matchAll(/^\s*(?:- )?uses: (\S+)/gm)) {
-    assert.ok(match[1].startsWith("./") || /@[a-f0-9]{40}$/.test(match[1]), `Unpinned action: ${match[1]}`);
+test("only a manual Build of a trusted version can request native candidates", () => {
+  const events = mapping(manual, "on", 0);
+  assert.deepEqual([...events.matchAll(/^  (\w+):/gm)].map(([_, event]) => event), ["workflow_dispatch"]);
+  const inputs = mapping(mapping(events, "workflow_dispatch", 2), "inputs", 4);
+  for (const id of ["windows", "macos", "linux", "android", "use-rust-cache"]) {
+    const input = mapping(inputs, id, 6);
+    assert.match(input, /type: boolean/);
+    assert.match(input, /default: false/);
   }
+  const plan = mapping(build, "select", 2);
+  assert.match(plan, /fetch-depth: 0/);
+  assert.match(plan, /"refs\/heads\/\$DEFAULT_BRANCH" && "\$GITHUB_REF_TYPE" != tag/);
+  assert.match(plan, /git merge-base --is-ancestor HEAD "refs\/remotes\/origin\/\$DEFAULT_BRANCH"[^]*node \.github\/scripts\/installer-policy\.mjs/);
+  for (const source of [workflow, mobile, read("../workflows/desktop-windows.yml")]) {
+    assert.deepEqual([...mapping(source, "on", 0).matchAll(/^  (\w+):/gm)].map(([_, event]) => event), ["workflow_call"]);
+    assert.match(source, /github\.event_name != 'workflow_dispatch'/);
+  }
+  for (const source of [manual, workflow, mobile]) {
+    assert.match(source, /permissions:\n  contents: read/);
+    assert.doesNotMatch(source, /continue-on-error|secrets:|gh release|publish|\.head_commit|\.title|\.body|\.labels/);
+    for (const match of source.matchAll(/^\s*(?:- )?uses: (\S+)/gm)) {
+      assert.ok(match[1].startsWith("./") || /@[a-f0-9]{40}$/.test(match[1]), `Unpinned action: ${match[1]}`);
+    }
+  }
+  assert.doesNotMatch(workflow, /desktop-windows\.yml|build-installer:|products\/(?:intuecho|marketing)|development\/dev-cloud|platform\/identity-service|services\/api/);
+  assert.match(mapping(jobs, "select", 2), /CANDIDATE_SELECTION: \$\{\{ inputs\.platform \}\}/);
+  assert.match(mapping(build, "build-candidates", 2), /platform: \$\{\{ needs\.select\.outputs\.candidates \}\}/);
 });
 
 test("native candidates reuse frontend validation and setup with default-feature locked production builds", () => {
-  const frontend = mapping(jobs, "frontend", 2);
+  const frontend = mapping(build, "test-desktop", 2);
   assert.match(frontend, /needs: select/);
   assert.match(frontend, /uses: \.\/\.github\/workflows\/desktop-frontend\.yml/);
   assert.match(frontend, /full-tests: true/);
-  assert.match(candidate, /needs: \[select, frontend\]/);
+  assert.match(frontend, /if: needs\.select\.outputs\.desktop == 'true'/);
+  assert.equal((manual.match(/uses: .*desktop-frontend\.yml/g) ?? []).length, 1);
+  assert.doesNotMatch(workflow, /uses: .*desktop-frontend\.yml/);
+  for (const platform of ["build-windows", "build-candidates"]) {
+    const target = mapping(build, platform, 2);
+    assert.match(target, /needs: \[select, test-desktop\]/);
+    for (const layer of ["contracts", "unit", "browser"]) {
+      assert.ok(target.includes("needs.test-desktop.outputs." + layer + " == 'success'"));
+    }
+    assert.match(target, /if: needs\.test-desktop\.result == 'success' && needs\.select\.outputs\./);
+  }
+  assert.match(candidate, /needs: select/);
   assert.match(candidate, /uses: \.\/\.github\/actions\/setup-desktop/);
   assert.match(candidate, /toolchain: \$\{\{ needs\.select\.outputs\.rust \}\}/);
   assert.match(readRustToolchain(read("../workflows/desktop-windows.yml")), /^\d+\.\d+\.\d+$/);
@@ -70,7 +95,7 @@ test("only the macOS candidate gets a larger Node heap and ad-hoc signing", () =
 });
 
 test("native dependencies use segregated optional caches and no native node_modules cache", () => {
-  const inputs = mapping(mapping(mapping(workflow, "on", 0), "workflow_dispatch", 2), "inputs", 4);
+  const inputs = mapping(mapping(mapping(workflow, "on", 0), "workflow_call", 2), "inputs", 4);
   assert.match(mapping(inputs, "use-rust-cache", 6), /default: false/);
   assert.match(candidate, /if: \$\{\{ inputs\.use-rust-cache \}\}/);
   const key = candidate.split("\n").find((line) => line.includes("shared-key:"));
@@ -85,8 +110,47 @@ test("outcomes and artifact evidence survive failures and skipped required jobs 
   assert.match(candidate, /name: Upload candidate artifacts and evidence\n        if: \$\{\{ always\(\) \}\}/);
   assert.match(candidate, /if-no-files-found: error/);
   const ready = mapping(jobs, "ready", 2);
-  assert.match(ready, /if: \$\{\{ always\(\) && needs\.select\.result != 'skipped' \}\}/);
-  assert.match(ready, /needs: \[select, frontend, candidate\]/);
+  assert.match(ready, /if: \$\{\{ always\(\) \}\}/);
+  assert.match(ready, /needs: \[select, candidate\]/);
+  const aggregate = mapping(build, "ready", 2);
+  assert.match(aggregate, /if: always\(\) && needs\.select\.result == 'success'/);
+  assert.match(aggregate, /needs: \[select, test-desktop, build-windows, build-candidates, build-android\]/);
+  assert.match(aggregate, /CI_RESULTS: \$\{\{ toJSON\(needs\) \}\}/);
+  assert.match(aggregate, /installer-policy\.mjs require-success/);
   assert.match(ready, /CI_RESULTS: \$\{\{ toJSON\(needs\) \}\}/);
   assert.match(ready, /platform-candidate.mjs require-success/);
+});
+
+test("Android host checks compile the app and test sources without producing APKs", () => {
+  const android = mapping(mapping(mobile, "jobs", 0), "android", 2);
+  const steps = mapping(android, "steps", 4).split(/^      - /m).slice(1);
+  const step = (command) => {
+    const matches = steps.filter((item) => item.includes(command));
+    assert.equal(matches.length, 1, command);
+    return matches[0];
+  };
+  assert.match(step("run-client-tests.mjs mobile-browser"), /if: inputs\.browser/);
+  assert.match(step("run: npm run build"), /if: \$\{\{ !inputs\.build-apk \}\}/);
+  assert.match(step("cargo test --locked"), /if: inputs\.native/);
+  const link = step("cargo build --locked --lib --target aarch64-linux-android");
+  assert.match(link, /if: inputs\.native && !inputs\.build-apk/);
+  for (const key of ["TAURI_ANDROID_PROJECT_PATH", "WRY_ANDROID_KOTLIN_FILES_OUT_DIR", "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"]) {
+    assert.ok(link.includes(key), key);
+  }
+  const test = step(":app:testUniversalDebugUnitTest");
+  assert.match(test, /if: inputs\.native/);
+  assert.match(test, /:app:compileUniversalDebugAndroidTestKotlin/);
+  assert.match(test, /DavModelTest\.xml/);
+  for (const command of ["npm run android:build", "verify-android-apk.py", ":app:assembleUniversalDebugAndroidTest", "name: Liteasy-android-debug-arm64"]) {
+    assert.match(step(command), /^        if: inputs\.build-apk$/m, command);
+  }
+  const uploads = steps.filter(item => item.includes("actions/upload-artifact"));
+  assert.equal(uploads.length, 2);
+  assert.match(step("name: Liteasy-android-debug-arm64"), /actions\/upload-artifact/);
+  const evidence = step("name: mobile-tests-");
+  assert.match(evidence, /test-results\/mobile\*\.json/);
+  assert.doesNotMatch(evidence, /\.apk|app\/build/);
+  const buildAndroid = mapping(build, "build-android", 2);
+  assert.match(buildAndroid, /needs: select\n    if: needs\.select\.outputs\.android == 'true'/);
+  assert.match(buildAndroid, /build-apk: true\n      native: true\n      browser: true/);
 });

@@ -141,7 +141,13 @@ export function PdfMarkdownTextBox({
     const update = () => {
       const bounds = element.getBoundingClientRect();
       if (!bounds.width || !bounds.height) return;
-      const next = { width: Math.min(98, ((element.offsetWidth || bounds.width) + 2) / surface.width * 100), height: Math.min(98, ((element.offsetHeight || bounds.height) + 2) / surface.height * 100) };
+      // offsetWidth rounds fractional CSS pixels down for some glyph runs.
+      // Keep the unscaled content on one line and reserve both border pixels.
+      const style = getComputedStyle(element);
+      const next = {
+        width: Math.min(98, (Math.ceil(parseFloat(style.width) || bounds.width) + 2) / surface.width * 100),
+        height: Math.min(98, (Math.ceil(parseFloat(style.height) || bounds.height) + 2) / surface.height * 100),
+      };
       setMeasured((previous) => previous && Math.abs(previous.width - next.width) < .01 && Math.abs(previous.height - next.height) < .01 ? previous : next);
     };
     update();

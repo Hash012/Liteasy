@@ -822,6 +822,32 @@ describe("ThinReadingTab", () => {
     expect(onGenerateBranch).not.toHaveBeenCalled();
   });
 
+  test("forum links carry the linked literature and annotation IDs, even with reserved characters", async () => {
+    const original = makeDocument();
+    const papers = createThinReadingFixture().papers;
+    const paper = papers.find(candidate => original.paperIds.includes(candidate.id))!;
+    const literatureId = "article/101?lang=zh&view=full";
+    const annotationId = "annotation/303#section";
+    const document: ThinReadingDocument = { ...original, literatureRecords: { [paper.id]: {
+      authors: [], identifiers: [], literatureId, revision: 1, status: "confirmed", title: paper.title,
+      provenance: { confirmedAt: "2026-01-01T00:00:00Z", mode: "public_registry" }
+    } } };
+    const community = readyCommunityRecommendationState();
+    const onLoadForumFeed = vi.fn(async () => [{
+      author_name: "reader", body: "论坛原帖", created_at: "2026-01-02T00:00:00Z", helpful: 0,
+      id: "post-202", tags: [], title: "讨论注意力", viewer_saved: false, work_id: null
+    }]);
+    render(<ThinReadingTab artifactId={document.artifactId} document={document} papers={papers}
+      communityRecommendationState={{ ...community, recommendations: [{ ...community.recommendations[0], id: annotationId }] }}
+      onLoadForumFeed={onLoadForumFeed} onUpdateDocument={vi.fn()} />);
+    expandIntuecho();
+    const post = await screen.findByRole("link", { name: /讨论注意力/ });
+    expect(onLoadForumFeed).toHaveBeenCalledWith({ literatureId });
+    const base = import.meta.env.VITE_FORUM_WEB_URL ?? "http://127.0.0.1:5174";
+    expect(post).toHaveAttribute("href", base + "/?literatureId=" + encodeURIComponent(literatureId));
+    expect(screen.getByRole("link", { name: "Web", exact: true })).toHaveAttribute("href", base + "/annotations/" + encodeURIComponent(annotationId));
+  });
+
   test("collapses and restores the Intuecho recommendation rail", () => {
     const document = makeDocument();
     renderTab(document, vi.fn(), undefined, undefined, readyCommunityRecommendationState());

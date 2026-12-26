@@ -1,6 +1,6 @@
 # Liteasy 官网
 
-这是 Liteasy 桌面文献阅读工作台的内测官网，提供产品介绍、Intuecho 论坛入口和安装包下载入口。页面由 `index.html`、`styles.css`、`app.js` 和 `assets/` 组成，可直接由静态服务器托管，无需安装前端运行时依赖。
+这是 Liteasy 桌面文献阅读工作台的内测官网，提供产品介绍、Intuecho 论坛入口和安装包下载入口。静态部署需包含 `index.html`、`styles.css`、`app.js`、`contact.js`、`release-media.json` 和 `assets/`，无需安装前端运行时依赖。
 
 ## 已完成
 
@@ -13,7 +13,7 @@
 
 1. 将最新版 Windows x64 和 macOS arm64 安装包上传到阿里云 OSS。为安装包使用带版本号的文件名，并设置 `Content-Disposition: attachment`。从浏览器验证真实文件可下载。
 2. 视频已放到 ECS 的 `/srv/liteasy/marketing-videos/liteasy-intro-v1.mp4`。发布新版时，保留 Gateway 的只读挂载和 Caddy 的精确路径路由；验证响应为 `Content-Type: video/mp4`，带 `Range` 的请求返回 `206` 和 `Content-Range`。
-3. 在 `index.html` 的 `release-media-config` 中填入安装包的稳定 HTTPS 地址。视频使用同域路径 `/videos/liteasy-intro-v1.mp4`。本地静态预览不包含视频文件；如需实测播放，可在本地预览目录的 `videos/` 下提供同名文件，不要将 MP4 提交到 Git。`windows`、`macos` 接受 `url`、`version`、`requirements`、`size`，`video` 接受 `url` 以及可选的 `poster`、`captions`。
+3. 只更新 `release-media.json` 中的安装包信息。`windows`、`macos` 使用稳定 HTTPS 地址 `url`，文件名要包含 `version` 指定的版本号，分别以 `.exe`、`.dmg` 结尾，可选填 `requirements`、`size`。地址留空时对应平台保留下载占位。配置加载失败时下载和视频不可用，联系表单仍可使用。`video.url` 使用同域路径 `/videos/liteasy-intro-v1.mp4`，可选填 `poster`、`captions`。本地实测播放时可在预览目录的 `videos/` 下提供同名文件，不要将 MP4 提交到 Git。
 4. 发布到目标环境后，验证两个平台的实际下载、视频播放和进度拖动，并确认「用户论坛」指向该环境的 Intuecho 站点。当前链接指向 staging。现有浏览器测试使用模拟下载和视频请求，可以验证页面行为。
 
 ## 本地预览与验证
@@ -23,10 +23,11 @@
 ```bash
 cd products/marketing
 npm test
+npm run verify:browser
 npm run preview
 ```
 
-访问 `http://127.0.0.1:8080`。保持预览运行，并在另一个终端进入 `products/marketing/` 执行 `npm run verify:browser`。浏览器测试复用 Liteasy Desktop 已安装的 Playwright 和 Chromium。独立检出时，可用 `PLAYWRIGHT_MODULE` 指定 Playwright `index.mjs` 的绝对路径。预览使用其他端口时，设定 `MARKETING_BASE_URL`。验证截图默认写入 `/tmp/`。
+`npm run verify:browser` 自动启动临时本地站点，复用 Liteasy Desktop 已安装的 Playwright 和 Chromium。若要测试已有预览，设置 `MARKETING_BASE_URL`。独立检出时，可用 `PLAYWRIGHT_MODULE` 指定 Playwright `index.mjs` 的绝对路径。验证截图默认写入 `/tmp/`，可用 `MARKETING_SCREENSHOT_DIR` 指定目录。需要手动查看页面时运行 `npm run preview` 并访问 `http://127.0.0.1:8080`。
 
 ## 页面图片
 

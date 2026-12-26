@@ -17,9 +17,9 @@ description: 修改 Liteasy 仓库、编写测试、准备提交或 PR、推送�
 | --- | --- |
 | 准备分支或 PR 标题 | `node development/scripts/agent-check.mjs names --branch "$branch" --pr-title "$title"`。使用拟定的短分支名和单行标题。提醒不代表获得建分支或发布授权。 |
 | 调试未提交改动 | `node development/scripts/agent-check.mjs --base HEAD --json`。仅限本地排查，已提交的改动不在范围内。 |
-| 已审控件所在文件变动，包括营销页下载配置 | 在根目录执行 `node --test development/scripts/agent-check/ui-control-sources.test.mjs`。整文件内容变更会使原审查记录失效。按失败提示复核控件并运行对应验收用例，核实后只更新相关记录的 `reviewedGitBlob`，不要批量刷新。新增或删除控件仍需完整 UI 检查。 |
+| 已审控件所在文件变动，包括营销页联系方式控件 | 在根目录执行 `node --test development/scripts/agent-check/ui-control-sources.test.mjs`。整文件内容变更会使原审查记录失效。按失败提示复核控件并运行对应验收用例，核实后只更新相关记录的 `reviewedGitBlob`，不要批量刷新。新增或删除控件仍需完整 UI 检查。 |
 | 提交前 | `node development/scripts/agent-check.mjs`。默认依次采用本地 `origin/main`、`main`、`HEAD`，确认显示的基线与本次任务一致。 |
-| 交付 PR 或推送前 | `node development/scripts/agent-check.mjs --base "$base" --pr-title "$title" --json`。`base` 用目标分支已核实的本地引用或 SHA。核对 `scope.base` 和 `scope.head`，在实际推送的最终提交上检查安装包标记。另查 PR 正文和标签。 |
+| 交付 PR 或推送前 | `node development/scripts/agent-check.mjs --base "$base" --pr-title "$title" --json`。`base` 用目标分支已核实的本地引用或 SHA。核对 `scope.base`、`scope.head` 和 `scope.ci`。用 `node development/scripts/agent-check.mjs ci --base "$base" --json` 单独预览检查范围。 |
 | Rust 格式或 UI 边界排查 | `node development/scripts/agent-check.mjs rust --base "$base"` 或 `node development/scripts/agent-check.mjs ui --base "$base"`。Rust 检查整个改动文件，清单或格式配置可能扩大范围。UI 规则或清单改动触发全量边界检查。加 `--all` 可主动检查存量，分开记录历史与新增问题。 |
 | 控件交互、键盘、焦点、触摸或面板缩放 | `node development/scripts/agent-check.mjs ui --browser --base "$base"`。需桌面依赖和匹配的 Chromium。检查 `browser` 行和结果目录，按改动另跑实际用户路径。 |
 
@@ -42,19 +42,31 @@ description: 修改 Liteasy 仓库、编写测试、准备提交或 PR、推送�
 | 桌面 Rust 宿主 | 运行受影响的 `cargo test --locked --manifest-path src-tauri/Cargo.toml` 用例，以及 `cargo check --locked --all-targets --no-default-features --manifest-path src-tauri/Cargo.toml`；涉及默认 feature 的测试前先构建真实前端。 |
 | CI workflow、复合 action 或 CI 脚本 | 仓库根目录执行 `bash .github/scripts/lint-workflows.sh` 和 `node --test .github/scripts/*.test.mjs`，再运行改动直接影响的检查。 |
 | 其他产品或服务 | 在对应模块执行受影响测试与已有构建或检查命令，参考下表。 |
-| 待交付安装包 | 相关检查通过后，在最终提交上请求完整 Installer CI，确认测试、Release 链接、NSIS、cleanliness 和上传均成功。 |
+| 待交付安装包 | 相关检查通过后，在最终提交上手动运行 Build，确认测试、Release 链接、NSIS、cleanliness 和上传均成功。 |
 
 跨模块改动覆盖各受影响模块。同一份代码每项检查通过一次即可；只有新改动影响结果、发生失败或有未解决疑点时才重跑，不用反复运行全套 CI 定位问题。
 
 | 模块目录 | 已有验证入口 |
 | --- | --- |
 | `products/liteasy/apps/desktop/` | `npm test`、`npm run ci:smoke`、`npm run build`、`npm run ci:contracts`；按上表选择。 |
-| `products/liteasy/apps/mobile/` | 按范围执行 `npm test`、`npm run build`、`npm run test:browser`。移动宿主用该目录下的 `src-tauri/Cargo.toml`，共享批注同步用 `cargo test --locked --manifest-path ../../packages/annotation-sync/Cargo.toml`。原生检查见 [Android 工作流](../../../.github/workflows/mobile-android.yml)。 |
+| `products/liteasy/apps/mobile/` | 按范围从仓库根运行下表的移动端单测和浏览器检查，在移动端目录执行 `npm run build`。移动宿主用该目录下的 `src-tauri/Cargo.toml`，共享批注同步用 `cargo test --locked --manifest-path ../../packages/annotation-sync/Cargo.toml`。原生检查见 [Android 工作流](../../../.github/workflows/mobile-android.yml)。 |
 | `products/liteasy/apps/admin/` | `npm test`、`npm run build`。 |
 | `products/liteasy/services/api/` | `npm test`。 |
 | `products/intuecho/` | `npm test`、`npm run build`。 |
 | `platform/identity-service/` | `npm test`。 |
 | `products/marketing/` | `npm test`；需要浏览器验收时查看该模块已有脚本。 |
+
+## 验证 CI 本身
+
+先用 `node development/scripts/agent-check.mjs ci --base "$base" --json` 检查实际输入和选中任务。按[本地预览与复现](../../../docs/engineering/desktop-ci.md#本地预览与复现)准备各应用依赖。以下命令从仓库根运行。使用独立检出环境时，遵守仓库的分支和工作树授权规则。在 `ci` 子命令后增加 `--run` 可执行可用的本地选测。逐项核对未执行和需要原生环境的任务。同一应用的浏览器验证会争用端口。
+
+| 要验证的行为 | 执行入口和证据 |
+| --- | --- |
+| 桌面按改动选测和失败重放 | `node .github/scripts/run-desktop-tests.mjs unit 0 "$base"` 或 `browser 0`。本地在 `tmp/ci/runs/` 中核对同次计划和 JSON 报告。下载远端分片计划后，在同一提交用 `--plan` 重放，保留原有的可选条件和跳过集合。 |
+| Windows 指定单测和移动端检查 | `node .github/scripts/run-client-tests.mjs windows`、`mobile` 或 `mobile-browser`。核对对应应用 `test-results/<名称>.json` 的文件、状态和数量。只有目标平台原生运行能验证宿主。 |
+| 发布端点和实际初始化 | 在桌面目录按 Windows workflow 设置三项 `VITE_*_URL`，运行 `npm run build` 和 `npm run verify:production-assets -- --require-release-endpoints`。确认生产设置、内置页面与被拦截的请求通过检查。 |
+
+改动选测或放行规则时，用真实运行器验证正常输入，再复现一项旧错误，检查失败原因与退出码。将两次命令、报告和必要截图复制到 `tmp/ci/` 的独立目录后再重跑。只清理自己启动的服务和临时副本。
 
 ## 静态检查入口
 
@@ -94,11 +106,10 @@ node ../../../../.github/scripts/check-clean.mjs package-lock.json src-tauri/Car
 - 新增或重命名模块后，用 `ci:smoke` 检查命名和 Tauri 资源；安装器需要的资源必须受 Git 跟踪。
 - 修改版本时，核对桌面 `package.json`、`package-lock.json` 的根版本和根包版本、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 的应用包版本、`src-tauri/tauri.conf.json` 一致。
 
-## Installer CI 的触发与验收
+## 手动打包与验收
 
-- 普通提交及 PR 标题和正文避免 `[windows-installer]`、`[build-installer]` 两类标记，匹配时不分大小写；需要安装包验证或用户明确要求时才启用。
-- push 策略只检查 HEAD 提交消息，标记必须在本次推送的最后一个提交上。
-- PR 标题、正文中的标记，以及 `windows-installer` / `build-installer` label 也会触发完整流程，持续开发的 PR 不要无意保留这些入口；手动运行可使用 `build-installer` 输入。
+- 普通分支推送及 Draft 不启动验证，正式 PR 以当前合并候选的 `CI ready` 为准。提交消息、PR 标题、正文与标签不能触发安装包。
+- 交付时通过 [Build](../../../.github/workflows/build.yml) 手动选择默认分支或该分支历史中的标签，明确勾选所需平台。仅制作候选包时同样按实际平台检查报告。
 - 缺少本地工具或 Windows 环境时，记录未验证项，并使用现有 CI 验证。Linux 或不同工具链检查通过不能表述为 Windows Installer 已通过。
 
 ## 结果说明

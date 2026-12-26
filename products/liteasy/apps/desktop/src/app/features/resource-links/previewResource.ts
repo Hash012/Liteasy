@@ -62,7 +62,14 @@ export function createPreviewResourceCache<T>(maxEntries: number, maxBytes: numb
         prune();
       };
       signal?.addEventListener("abort", release, { once: true });
-      return { promise: signal ? abortable(() => captured.promise, signal) : captured.promise, release };
+      // Subscribe synchronously. A StrictMode cleanup can cancel the last
+      // reader before a deferred subscription has observed this rejection.
+      const promise = signal ? new Promise<T>((resolve, reject) => {
+        const cancel = () => reject(signal.reason);
+        signal.addEventListener("abort", cancel, { once: true });
+        captured.promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+      }) : captured.promise;
+      return { promise, release };
     },
     clear() { for (const [key, entry] of entries) if (!entry.refs) remove(key, entry); },
   };

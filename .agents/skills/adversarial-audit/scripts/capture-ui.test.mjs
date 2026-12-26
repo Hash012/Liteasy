@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { auditViews, captureUi, evidenceDirectory } from "./capture-ui.mjs";
+import { auditViews, captureUi, evidenceDirectory, runScenario } from "./capture-ui.mjs";
 
 async function sampleDir(t) {
   const parent = path.resolve("tmp/adversarial-audit");
@@ -46,15 +46,30 @@ test("rejects foreign paths, symlink redirection, bad scopes and abbreviated rev
   assert.deepEqual(await readdir(target), []);
 });
 
+test("a slow first shot can finish before the deadline, a stalled scenario cannot", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const shot = runScenario(() => new Promise(resolve => setTimeout(resolve, 8000)), {}, 60000);
+  t.mock.timers.tick(8000);
+  await shot;
+
+  const stalled = runScenario(() => new Promise(() => {}), {}, 60000);
+  const rejected = assert.rejects(stalled, { name: "TimeoutError" });
+  t.mock.timers.tick(60000);
+  await rejected;
+});
+
 test("a stalled page preserves prior screenshots, records a failure and still exercises landscape", async t => {
   const reportDir = await sampleDir(t);
   t.mock.method(console, "error", () => {});
   await assert.rejects(captureUi({
-    reportDir, round: 0, timeoutMs: 3500,
+    reportDir, round: 0,
     async scenario({ page, viewport, shot }) {
       await page.setContent("<button>Open</button>");
       await shot("before");
-      if (viewport.height > viewport.width) await page.evaluate(() => new Promise(() => {}));
+      // Start the short deadline only after the actual PNG has been saved.
+      if (viewport.height > viewport.width) {
+        await runScenario(() => page.evaluate(() => new Promise(() => {})), {}, 50);
+      }
       await page.getByRole("button").focus();
       await shot("focus");
       await page.keyboard.press("Tab");
@@ -65,8 +80,16 @@ test("a stalled page preserves prior screenshots, records a failure and still ex
   const [run] = await readdir(root);
   const index = JSON.parse(await readFile(path.join(root, run, "index.json"), "utf8"));
   assert.equal(index.completed, false);
+  assert.equal(index.results.length, 2);
+  assert.equal(index.results[0].passed, false);
   assert.equal(index.results[0].error, "TimeoutError");
-  assert.equal(index.results[0].shots.length, 1);
+  assert.deepEqual(index.results[0].shots.map(shot => shot.step), ["before"]);
   assert.equal(index.results[1].passed, true);
-  assert.equal(index.results[1].shots.length, 3);
+  assert.deepEqual(index.results[1].shots.map(shot => shot.step), ["before", "focus", "after"]);
+  for (const { shots, viewport } of index.results) {
+    for (const { file } of shots) {
+      const bytes = await readFile(path.join(root, run, file));
+      assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [viewport.width, viewport.height]);
+    }
+  }
 });

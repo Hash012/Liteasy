@@ -2,6 +2,10 @@ import { openBoardWorkspace } from "./openBoardWorkspace";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
 test("a stored PDF review remains editable after reload and follows its entry onto the board", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   testInfo.annotations.push({
@@ -79,6 +83,9 @@ test("a stored PDF review remains editable after reload and follows its entry on
   await page.screenshot({ path: testInfo.outputPath("pdf-entry-review.png"), fullPage: true, animations: "disabled" });
 
   await openBoardWorkspace(page);
+  await page.getByRole("tab", { name: "研究白板", exact: true }).press("Alt+Shift+ArrowRight");
+  const expand = page.getByRole("button", { name: "展开 PDF 左侧栏", exact: true });
+  if (await expand.isVisible()) await expand.click();
   await summary.dragTo(page.getByLabel("白板卡片区域", { exact: true }));
   const card = page.locator(".object-placement");
   await expect(card).toHaveCount(1);
@@ -94,7 +101,7 @@ test("a stored PDF review remains editable after reload and follows its entry on
   await page.mouse.move(resize.x + resize.width / 4, resize.y + resize.height / 2 + 160, { steps: 10 });
   await page.mouse.up();
   await expect.poll(async () => (await card.boundingBox())!.height).toBeGreaterThan(originalHeight + 140);
-  await page.getByRole("button", { name: "折叠下栏", exact: true }).click();
+  await page.getByRole("button", { name: "折叠左侧栏", exact: true }).click();
   await page.getByLabel("白板卡片区域", { exact: true }).click({ position: { x: 330, y: 650 } });
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("pdf-entry-review-board.png"), fullPage: true, animations: "disabled" });
