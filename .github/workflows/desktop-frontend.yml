@@ -149,6 +149,8 @@ jobs:
             fi
           done
           exit 1
+      - name: Install Chinese fonts for Linux screenshot comparisons
+        run: sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 fonts-noto-cjk
       - name: Exercise real UI components and Dock
         id: validation
         run: node ../../../../.github/scripts/run-desktop-tests.mjs browser ${{ matrix.shard }}

@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 
 async function expectBiologyFixture(page: import("@playwright/test").Page) {
   const stage = page.getByTestId("biology-structure-browser-fixture");
+  // App loads this fixture lazily. Start the visibility check after React mounts it.
+  await stage.waitFor({ state: "attached" });
   await expect(stage).toBeVisible();
   await expect(stage.locator("svg")).toBeVisible();
   await expect(stage.locator("path")).toHaveCount(4);

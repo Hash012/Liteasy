@@ -6,6 +6,8 @@ async function expectRasterIllustrationRendered(page: import("@playwright/test")
   const stage = fixture.getByLabel("生成插图画布");
   const image = fixture.getByRole("img", { name: "Evidence-bounded input and output process illustration" });
 
+  // App loads this fixture lazily. Start the renderer check after React mounts it.
+  await fixture.waitFor({ state: "attached" });
   await expect(runtime).toHaveAttribute("data-runtime", "ready");
   await expect(image).toBeVisible();
   await expect(image).toHaveJSProperty("naturalWidth", 128);

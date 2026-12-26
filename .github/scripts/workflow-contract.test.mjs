@@ -117,6 +117,7 @@ test("desktop scope preserves mandatory checks, full mode and evidence for every
   assert.match(job(frontend,"contracts"), /run: npm run build/);
   assert.match(job(frontend,"contracts"), /node --test development\/scripts\/agent-check\/ui-control-sources/);
   assert.equal(value(job(frontend, "ui-browser"), "if", 4), "inputs.full-tests || fromJSON(inputs.scope).ui");
+  assert.match(job(frontend, "ui-browser"), /apt-get install\b[^\n]*\bfonts-noto-cjk\b[^]*run-desktop-tests\.mjs browser/);
   for (const [name, type] of [["tests","unit"],["ui-browser","browser"]]) {
     const layer = job(frontend, name);
     assert.equal(value(layer, "needs", 4), "contracts");
