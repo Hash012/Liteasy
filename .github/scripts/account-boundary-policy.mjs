@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { checkCommands } from "./run-account-boundary-suite.mjs";
 import { postgresCases } from "./account-postgres-cases.mjs";
 
 const clients = ["desktop", "admin", "mobile"];
@@ -65,12 +66,8 @@ export function assertAccountGate(policy, results, reports, checkout) {
         report.testedCommit !== checkout.commit || report.tree !== checkout.tree) {
       throw new Error(`Missing or mismatched account report: ${suite}`);
     }
-    if (suite !== "postgres-cases" && (!Array.isArray(report.results) || !report.results.length ||
-        report.results.some((step) => step.status !== "pass" || step.exitCode !== 0))) {
-      throw new Error(`Incomplete command report: ${suite}`);
-    }
-    if (clients.includes(suite) && !report.results.some((step) => Number.isSafeInteger(step.passed) && step.passed > 0)) {
-      throw new Error(`No tests executed in client report: ${suite}`);
+    if (suite !== "postgres-cases" && !checkCommands(suite, report.results, checkout.files)) {
+      throw new Error("Incomplete command report: " + suite);
     }
     if (suite === "postgres-cases" && (!Array.isArray(report.passed) ||
         report.passed.length !== Object.keys(postgresCases).length || !Object.keys(postgresCases).every((id) => report.passed.includes(id)))) {
@@ -92,5 +89,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
   }
   const rev = (ref) => execFileSync("git", ["rev-parse", ref], { encoding: "utf8" }).trim();
-  assertAccountGate(policy, JSON.parse(process.env.CI_RESULTS), reports, { commit: rev("HEAD"), tree: rev("HEAD^{tree}") });
+  assertAccountGate(policy, JSON.parse(process.env.CI_RESULTS), reports, { commit: rev("HEAD"), tree: rev("HEAD^{tree}"),
+    files: policy.clients.includes("desktop") ? execFileSync("git", ["ls-files", "-z"], { encoding:"utf8" }).split("\0") : [] });
 }

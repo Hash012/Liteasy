@@ -8,7 +8,7 @@ on:
       unit:
         value: ${{ jobs.tests.outputs.checked || 'skipped' }}
       browser:
-        value: ${{ jobs.ui-browser.outputs.checked || 'skipped' }}
+        value: ${{ jobs.coverage.outputs.checked || jobs.ui-browser.outputs.single || 'skipped' }}
     inputs:
       scope:
         description: Desktop tasks chosen for the current merge candidate
@@ -49,6 +49,10 @@ jobs:
       - name: Verify resources, generated contracts and TypeScript
         working-directory: products/liteasy/apps/desktop
         run: npm run ci:contracts
+      - name: Scan application sources outside the full content suite
+        if: ${{ !inputs.full-tests && fromJSON(inputs.scope).scanContent && !fromJSON(inputs.scope).content }}
+        working-directory: products/liteasy/apps/desktop
+        run: node scripts/check-content-boundaries.mjs
       - name: Enforce content and asset contracts
         if: inputs.full-tests || fromJSON(inputs.scope).content
         working-directory: products/liteasy/apps/desktop
@@ -98,6 +102,7 @@ jobs:
         id: validation
         run: node ../../../../.github/scripts/run-desktop-tests.mjs unit ${{ matrix.shard }}
       - name: Upload test report
+        id: upload
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -105,10 +110,13 @@ jobs:
           path: products/liteasy/apps/desktop/test-results/unit-*
           retention-days: 7
           if-no-files-found: error
+      - name: Explain how to reproduce the failed unit shard
+        if: always() && steps.validation.outcome == 'failure'
+        run: node ../../../../.github/scripts/run-desktop-tests.mjs summarize-failure unit ${{ matrix.shard }} ${{ steps.upload.outcome }}
 
   ui-browser:
     outputs:
-      checked: ${{ steps.validation.outcome }}
+      single: ${{ matrix.shard == 0 && steps.validation.outcome || '' }}
     name: UI browser contracts (${{ matrix.shard }})
     if: inputs.full-tests || fromJSON(inputs.scope).ui
     needs: contracts
@@ -145,12 +153,36 @@ jobs:
         id: validation
         run: node ../../../../.github/scripts/run-desktop-tests.mjs browser ${{ matrix.shard }}
       - name: Preserve UI evidence
+        id: upload
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: desktop-ui-browser-${{ matrix.shard }}-${{ github.run_attempt }}
+          name: desktop-ui-browser-${{ matrix.shard }}-${{ github.run_id }}
+          overwrite: true
           path: |
             products/liteasy/apps/desktop/test-results/browser-*.json
             products/liteasy/apps/desktop/test-results/ui-browser-ci
           retention-days: 7
           if-no-files-found: error
+      - name: Explain how to reproduce the failed browser shard
+        if: always() && steps.validation.outcome == 'failure'
+        run: node ../../../../.github/scripts/run-desktop-tests.mjs summarize-failure browser ${{ matrix.shard }} ${{ steps.upload.outcome }}
+
+  coverage:
+    name: Verify combined browser coverage
+    needs: ui-browser
+    if: inputs.full-tests || fromJSON(inputs.scope).twoShards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      checked: ${{ steps.validation.outcome }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: desktop-ui-browser-*-${{ github.run_id }}
+          path: browser-reports
+      - id: validation
+        run: node .github/scripts/run-desktop-tests.mjs verify-browser browser-reports

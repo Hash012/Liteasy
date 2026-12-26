@@ -1,6 +1,11 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 
+test.beforeEach(async ({ page }) => {
+  // The first-run dialog can hide the toolbar before the fixture mounts.
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+});
+
 async function mountPageRecommendationGraphFixture(
   page: Page,
   variant: "maximum" | "standard" = "standard"

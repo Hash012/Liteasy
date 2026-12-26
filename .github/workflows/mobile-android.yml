@@ -37,12 +37,13 @@ jobs:
           cache: npm
           cache-dependency-path: products/liteasy/apps/mobile/package-lock.json
       - run: npm ci
-      - run: npm test
+      - name: Require every mobile unit test to pass
+        run: node ../../../../.github/scripts/run-client-tests.mjs mobile
       - name: Check reading and annotation workflows
         if: inputs.browser
         run: |
           npx playwright install --with-deps chromium
-          npm run test:browser
+          node ../../../../.github/scripts/run-client-tests.mjs mobile-browser
       # APK production invokes the same build via Tauri's beforeBuildCommand.
       - name: Check types and build the mobile web assets
         if: ${{ !inputs.build-apk }}
@@ -93,11 +94,19 @@ jobs:
         run: >-
           ./gradlew :app:assembleUniversalDebugAndroidTest
           -x rustBuildArm64Debug -x rustBuildArmDebug -x rustBuildX86Debug -x rustBuildX86_64Debug
+      - name: Require both Android packages
+        if: inputs.build-apk
+        working-directory: products/liteasy/apps/mobile/src-tauri/gen/android/app/build/outputs/apk
+        run: |
+          test -s universal/debug/app-universal-debug.apk
+          test -s androidTest/universal/debug/app-universal-debug-androidTest.apk
       - name: Verify dependency locks
         run: node ../../../../.github/scripts/check-clean.mjs package-lock.json src-tauri/Cargo.lock
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: inputs.build-apk
         with:
           name: Liteasy-android-debug-arm64
-          path: products/liteasy/apps/mobile/src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
+          path: |
+            products/liteasy/apps/mobile/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+            products/liteasy/apps/mobile/src-tauri/gen/android/app/build/outputs/apk/androidTest/universal/debug/app-universal-debug-androidTest.apk
           if-no-files-found: error

@@ -46,6 +46,15 @@ test("all 15 nonempty requests require each selected job and reject unintended b
       "build-android": inputs.android,
     };
     const jobs = Object.fromEntries(Object.entries(expected).map(([id, run]) => [id, { result: run ? "success" : "skipped" }]));
+    jobs.select.outputs = {candidates:plan.candidates};
+    if (plan.candidates) {
+      jobs["build-candidates"].outputs = {verified:plan.candidates};
+      for (const bad of [undefined, "", plan.candidates === "both" ? "linux-x64" : "both"]) {
+        for (const [id, key] of [["select","candidates"], ["build-candidates","verified"]]) {
+          assert.throws(() => requireBuildSuccess(plan, {...jobs,[id]:{result:"success", outputs:{[key]:bad}}}));
+        }
+      }
+    }
     requireBuildSuccess(plan, jobs);
     for (const [id, run] of Object.entries(expected)) {
       for (const result of ["failure", "cancelled", undefined, run ? "skipped" : "success"]) {

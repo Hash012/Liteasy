@@ -129,7 +129,7 @@ test("Android host checks compile the app and test sources without producing APK
     assert.equal(matches.length, 1, command);
     return matches[0];
   };
-  assert.match(step("npm run test:browser"), /if: inputs\.browser/);
+  assert.match(step("run-client-tests.mjs mobile-browser"), /if: inputs\.browser/);
   assert.match(step("run: npm run build"), /if: \$\{\{ !inputs\.build-apk \}\}/);
   assert.match(step("cargo test --locked"), /if: inputs\.native/);
   const link = step("cargo build --locked --lib --target aarch64-linux-android");

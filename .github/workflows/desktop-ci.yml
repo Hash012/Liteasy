@@ -1,5 +1,5 @@
 name: CI
-run-name: CI ${{ github.event_name }} ${{ github.sha }}
+run-name: CI ${{ github.event_name }} ${{ github.sha }}${{ github.event_name == 'pull_request' && (github.event.pull_request.draft || github.event.action == 'closed' || github.event.action == 'converted_to_draft' || (github.event.action == 'edited' && !github.event.changes.base)) && ' metadata' || '' }}
 
 on:
   push:
@@ -89,11 +89,27 @@ jobs:
       - name: Verify recommendation engine
         if: fromJSON(needs.policy.outputs.plan).recommendations
         run: npm test --prefix products/liteasy/packages/recommendation-core
+      - name: Install API dependencies for selected tests
+        if: fromJSON(needs.policy.outputs.plan).apiDependencies
+        run: npm ci --prefix products/liteasy/services/api --no-audit --no-fund
       - name: Check deployment templates against service configuration parsers
         if: fromJSON(needs.policy.outputs.plan).deployment
-        run: |
-          npm ci --prefix products/liteasy/services/api --no-audit --no-fund
-          node --test deployment/local/*.test.mjs deployment/staging/*.test.mjs
+        run: node --test deployment/local/*.test.mjs deployment/staging/*.test.mjs
+      - name: Check API math examples
+        if: contains(fromJSON(needs.policy.outputs.plan).fixtures, 'math')
+        run: node --test products/liteasy/services/api/src/interactiveMathVisualizationCompilers.test.mjs
+      - name: Check static science examples
+        if: contains(fromJSON(needs.policy.outputs.plan).fixtures, 'static-science')
+        run: node --test products/liteasy/services/api/src/staticScienceVisualizationCompilers.test.mjs
+      - name: Check process and raster examples
+        if: contains(fromJSON(needs.policy.outputs.plan).fixtures, 'process-raster')
+        run: node --test products/liteasy/services/api/src/processRasterVisualizationCompilers.test.mjs
+      - name: Check visualization provider proposals
+        if: contains(fromJSON(needs.policy.outputs.plan).fixtures, 'static-science') || contains(fromJSON(needs.policy.outputs.plan).fixtures, 'process-raster')
+        run: node --test products/liteasy/services/api/src/visualizationProviderProposal.test.mjs
+      - name: Check literature identity across both APIs
+        if: contains(fromJSON(needs.policy.outputs.plan).fixtures, 'literature')
+        run: node --test products/liteasy/services/api/src/literatureMetadata.test.mjs products/intuecho/services/api/src/literatureIdentityConformance.test.mjs
       - name: Verify Review MCP
         if: fromJSON(needs.policy.outputs.plan).reviewMcp
         working-directory: products/liteasy/services/review-mcp
@@ -101,8 +117,19 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
       - name: Install tools for the UI scanner
-        if: fromJSON(needs.policy.outputs.plan).agents || fromJSON(needs.policy.outputs.plan).controlJob == 'tools'
+        if: fromJSON(needs.policy.outputs.plan).agents || fromJSON(needs.policy.outputs.plan).controlJob == 'tools' || contains(fromJSON(needs.policy.outputs.plan).toolTests, 'capture-ui')
         uses: ./.github/actions/setup-desktop
+      - if: contains(fromJSON(needs.policy.outputs.plan).toolTests, 'md-to-pdf')
+        run: node --test development/scripts/md-to-pdf.test.mjs
+      - if: contains(fromJSON(needs.policy.outputs.plan).toolTests, 'smoke-dev-cloud')
+        run: node --test development/scripts/smoke-dev-cloud.test.mjs
+      - if: contains(fromJSON(needs.policy.outputs.plan).toolTests, 'verify-filesystem-release-evidence')
+        run: node --test development/scripts/verify-filesystem-release-evidence.test.mjs
+      - name: Test capture of UI evidence
+        if: contains(fromJSON(needs.policy.outputs.plan).toolTests, 'capture-ui')
+        run: |
+          (cd products/liteasy/apps/desktop && npx playwright install --with-deps chromium)
+          node --test .agents/skills/adversarial-audit/scripts/capture-ui.test.mjs
       - name: Verify contributor tooling
         if: fromJSON(needs.policy.outputs.plan).agents
         run: node --test development/scripts/agent-check.test.mjs development/scripts/agent-check/*.test.mjs

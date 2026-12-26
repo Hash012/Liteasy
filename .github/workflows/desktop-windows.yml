@@ -61,6 +61,8 @@ jobs:
           "Rust: $env:RUST_TOOLCHAIN" >> $env:GITHUB_STEP_SUMMARY
       - name: L3.1 - Verify tracked installer resources
         run: npm run verify:tauri-resources -- --require-git-tracked
+      - name: Verify Tauri platform, permissions and window controls
+        run: node ../../../../.github/scripts/run-client-tests.mjs windows
       - name: Check Windows host without Release linking or embedded frontend
         if: ${{ !inputs.build-installer }}
         # The devUrl path is a real Tauri configuration; never create fake dist assets.

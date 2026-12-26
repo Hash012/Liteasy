@@ -13,13 +13,13 @@ const reused = { base: before, reused: true };
 
 function run(id, event, sha = source) {
   return {
-    id, run_attempt: 1, event, head_sha: sha, status: "completed", conclusion: "success",
+    id, run_attempt: 1, pull_requests:[{number:15}], run_started_at:"2026-12-20T03:0" + id + ":00Z", event, head_sha: sha, status: "completed", conclusion: "success",
     head_branch: event === "push" ? "main" : "feature",
     display_title: `CI ${event} ${event === "push" ? sha : candidate}`
   };
 }
 function ready(id) {
-  return { run_id: id, name: "CI ready", status: "completed", conclusion: "success" };
+  return { run_id: id, run_attempt:1, name: "CI ready", status: "completed", conclusion: "success" };
 }
 
 function fixture() {
@@ -50,7 +50,10 @@ function fixture() {
     if (path.startsWith("actions/workflows/desktop-ci.yml/runs?")) {
       const query = new URL(url).searchParams;
       const workflow_runs = query.get("event") === "push" ? state.push : state.prs;
-      result = { workflow_runs, total_count: workflow_runs.length };
+      result = { workflow_runs:structuredClone(workflow_runs), total_count:workflow_runs.length };
+      if (query.get("event") === "pull_request") state.afterRead?.();
+    } else if (path === "actions/runs/3/attempts/1" && state.detail) {
+      result = state.detail;
     } else if (path === `commits/${head}/pulls`) {
       result = state.pulls;
     } else if (path === `git/commits/${candidate}`) {
@@ -130,6 +133,9 @@ test("direct pushes, changed policy, stale merge candidates and incomplete job e
     s => { s.rules = ".github/scripts/ci-scope.mjs"; },
     s => { s.prs[0].display_title = "CI pull_request invalid"; },
     s => { s.prs[0].head_sha = other; },
+    s => { delete s.prs[0].pull_requests; },
+    s => { s.prs[0].pull_requests = []; },
+    s => { s.prs[0].pull_requests = [{number:41}]; },
     s => { s.merge.tree.sha = other; },
     s => { s.merge.parents[0].sha = prior; },
     s => { s.merge.parents[1].sha = other; },
@@ -164,4 +170,71 @@ test("an unavailable API cannot turn an unverified candidate green", async () =>
     state.fail = fail;
     assert.deepEqual(await state.resolve(), fail === "event=push" ? cold : check);
   }
+});
+
+test("an older run ID can have the newest attempt and an in-flight retry invalidates reuse", async () => {
+  for (const status of ["failure", "cancelled", "in_progress", "queued"]) {
+    const state = fixture();
+    state.prs.push(run(4, "pull_request"));
+    state.jobs[4] = [ready(4)];
+    Object.assign(state.prs[0], {run_attempt:2, run_started_at:"2026-12-20T03:20:00Z",
+      status:["queued","in_progress"].includes(status) ? status : "completed", conclusion:status});
+    assert.deepEqual(await state.resolve(), check);
+  }
+  const earlier = fixture();
+  earlier.prs.push({...run(4,"pull_request"), conclusion:"failure", run_started_at:"2026-12-20T02:00:00Z"});
+  assert.deepEqual(await earlier.resolve(), check);
+  for (const time of ["invalid", "2026-12-20T01:59:00Z", "2026-12-20T03:03:00Z"]) {
+    earlier.prs[1].updated_at = time;
+    assert.deepEqual(await earlier.resolve(), check, time);
+  }
+  earlier.prs[1].updated_at = "2026-12-20T02:01:00Z";
+  assert.deepEqual(await earlier.resolve(), reused);
+  delete earlier.prs[1].run_started_at;
+  assert.deepEqual(await earlier.resolve(), check);
+  const retry = fixture();
+  retry.afterRead = () => { retry.prs[0].run_attempt++; };
+  assert.deepEqual(await retry.resolve(), check);
+});
+
+test("observed all-skipped PR samples, stable event markers and partial or cancelled runs", async () => {
+  for (const legacy of [true,false]) {
+    const state = fixture();
+    const meta = {...run(4, "pull_request"), conclusion:"skipped"};
+    if (!legacy) meta.display_title += " metadata";
+    state.prs.push(meta);
+    const names = ["tools","connector","windows","needs.policy.result == 'skipped' && 'No checks requested' || 'CI ready'",
+      "Select affected checks","site","forum","devcloud","frontend","account","mobile"];
+    state.jobs[4] = names.map(name => ({...ready(4),name,conclusion:"skipped"}));
+    assert.deepEqual(await state.resolve(), reused);
+    for (const conclusion of ["success","failure","cancelled"]) {
+      state.jobs[4][0].conclusion = conclusion;
+      assert.deepEqual(await state.resolve(), check);
+    }
+    state.jobs[4][0].conclusion = "skipped";
+    meta.conclusion = "cancelled";
+    assert.deepEqual(await state.resolve(), check);
+  }
+});
+
+test("a missing PR association must be corroborated by the same run attempt", async () => {
+  for (const number of [15, 41]) {
+    const state = fixture();
+    state.detail = {...state.prs[0],pull_requests:[{number}]};
+    delete state.prs[0].pull_requests;
+    assert.deepEqual(await state.resolve(), number === 15 ? reused : check);
+    state.detail.run_attempt++;
+    assert.deepEqual(await state.resolve(), check);
+  }
+});
+
+test("more than one skipped event cannot conceal a failed candidate", async () => {
+  const state = fixture();
+  for (const id of [4,5]) {
+    state.prs.push(run(id,"pull_request"));
+    state.jobs[id] = [{ ...ready(id),name:"No checks requested",conclusion:"skipped" }];
+  }
+  assert.deepEqual(await state.resolve(), reused);
+  state.prs[0].conclusion = "failure";
+  assert.deepEqual(await state.resolve(), check);
 });

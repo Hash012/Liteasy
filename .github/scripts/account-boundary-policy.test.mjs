@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { collectPostgresCases, postgresCases, requireDatabaseConfig } from "./account-postgres-cases.mjs";
 import { assertAccountGate, requiredAccountSuites } from "./account-boundary-policy.mjs";
-import { accountCommands, evidenceSummary, requireClientTests, runCommands } from "./run-account-boundary-suite.mjs";
+import { accountCommands, evidenceSummary, requireClientTests, runCommands, verifyClientReport } from "./run-account-boundary-suite.mjs";
 
 test("Desktop-only publication, account, and organization changes require service regression", () => {
   for (const file of ["features/pdf/pdfAnnotationPublicationClient.ts", "features/account/useAccountSession.ts", "controllers/useOrganizationActions.ts", "features/agent/runtime/assetSourceReferences.ts", "features/models/externalSourcePolicy.ts", "features/local-mcp/localAssetMcp.ts", "features/objects/objectRepository.ts"]) {
@@ -106,22 +106,37 @@ test("renderer, device control, reading publication and application input change
 });
 
 test("a client command cannot pass with empty, skipped-only or failed test results", () => {
-  const valid = { success: true, numPassedTests: 1, numFailedTests: 0 };
+  const valid = { success: true, numPassedTests: 1, numFailedTests: 0, testResults: [{ name:"file", assertionResults:[{status:"passed"}] }] };
   assert.equal(requireClientTests(valid), 1);
   for (const invalid of [undefined, {}, { ...valid, numPassedTests: 0, numPendingTests: 4 }, { ...valid, numFailedTests: 1 }, { ...valid, success: false }]) {
     assert.throws(() => requireClientTests(invalid));
   }
 });
 
+function successfulCommands(suite) {
+  return accountCommands(suite).map(({cwd, executable, args}) => {
+    const clientTest = cwd.includes("/apps/") && args[0] === "test";
+    const flags = clientTest ? ["--", "--allowOnly=false", "--reporter=default", "--reporter=json", "--outputFile.json=test-results/account-contracts.json"] : [];
+    return { cwd, command:[executable === "npm" ? "npm" : "node", ...args, ...flags], status:"pass", exitCode:0, passed:clientTest ? 8 : undefined };
+  });
+}
+
 test("each selected client and required service suite needs its own successful report for this checkout", () => {
   const plan = { services: true, clients: ["admin", "mobile"] };
   const results = { "isolated-services": { result: "success" }, "client-contracts": { result: "success" } };
   const checkout = { commit: "a".repeat(40), tree: "b".repeat(40) };
   const report = (suite) => ({ status: "pass", suite, testedCommit: checkout.commit, tree: checkout.tree, dirtyDiffHash: null,
-    results: [{ status: "pass", exitCode: 0, passed: 8 }] });
+    results: suite === "postgres-cases" ? [] : successfulCommands(suite) });
   const reports = Object.fromEntries(["services-unit", "services-postgres", "postgres-cases", "admin", "mobile"].map((k) => [k, report(k)]));
   reports["postgres-cases"].passed = Object.keys(postgresCases);
   assert.doesNotThrow(() => assertAccountGate(plan, results, reports, checkout));
+  for (const [suite, {results: steps}] of Object.entries(reports)) {
+    if (suite === "postgres-cases") continue;
+    for (const bad of [steps.slice(0,1), steps.toReversed(), [...steps,steps[0]], steps.map(step => ({...step,cwd:"." + step.cwd})),
+      steps.map(step => ({...step,command:["true"]})), steps.map(() => steps[0])]) {
+      assert.throws(() => assertAccountGate(plan, results, {...reports,[suite]:{...reports[suite],results:bad}}, checkout), /report/);
+    }
+  }
   for (const bad of [[], [{ status: "pass", exitCode: 0, passed: 0 }], [{ status: "fail", exitCode: 1, passed: 8 }]]) {
     assert.throws(() => assertAccountGate(plan, results, { ...reports, admin: { ...reports.admin, results: bad } }, checkout), /report/);
   }
@@ -166,7 +181,7 @@ test("one downloaded admin report is sufficient only for an admin-only job", (t)
   } });
   writeFileSync(join(folder, "admin.json"), JSON.stringify({
     suite: "admin", status: "pass", testedCommit: rev("HEAD"), tree: rev("HEAD^{tree}"),
-    results: [{ status: "pass", exitCode: 0, passed: 1 }]
+    results: successfulCommands("admin")
   }));
   const result = verify(["admin"]);
   assert.equal(result.status, 0, result.stderr);
@@ -185,4 +200,26 @@ test("required database cases refuse missing connections and remote or non-test 
       assert.throws(() => requireDatabaseConfig({ ...env, [key]: bad }), (e) => e.message.includes(key) && !e.message.includes("temporary"));
     }
   }
+});
+
+test("a client report must prove every individual assertion ran", () => {
+  const report = {success:true, numPassedTests:1, numFailedTests:0, testResults:[{name:"example",assertionResults:[{status:"passed"}]}]};
+  requireClientTests(report);
+  report.testResults[0].assertionResults.push({status:"skipped"});
+  assert.throws(() => requireClientTests(report));
+});
+
+test("client evidence requires each selected host test file and rejects a skipped mobile case", () => {
+  const files = ["src/tests/window.test.ts", "src/tests/platform.test.ts"];
+  const report = {
+    success: true, numPassedTests: 2, numFailedTests: 0,
+    testResults: files.map(file => ({ name: "D:\\app\\" + file.replaceAll("/", "\\"), assertionResults: [{ status: "passed" }] }))
+  };
+  verifyClientReport(report, files, "D:\\app");
+  const backup = structuredClone(report);
+  backup.testResults[0].name = "D:\\app\\backup\\src\\tests\\window.test.ts";
+  assert.throws(() => verifyClientReport(backup, files, "D:\\app"), /Missing src\/tests\/window/);
+  assert.throws(() => verifyClientReport(report, [...files, "src/tests/permissions.test.ts"], "D:\\app"), /Missing/);
+  report.testResults[1].assertionResults.push({ status: "skipped", fullName: "required" });
+  assert.throws(() => verifyClientReport(report, []), /required/);
 });

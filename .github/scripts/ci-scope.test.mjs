@@ -65,6 +65,11 @@ test("independent products, CI tooling and combined scopes don't require an inst
   assert.ok(scope("products/marketing/index.html").controls);
   assert.ok(scope("products/intuecho/apps/web/src/App.tsx").jobs.forum);
   assert.ok(scope("development/scripts/agent-check.mjs").jobs.tools);
+  for (const file of ["run-client-tests.mjs", "browser-report.mjs"]) {
+    assert.ok(selectChecks([".github/scripts/" + file]).browser);
+  }
+  assert.deepEqual(jobs(".github/scripts/browser-report.mjs"), ["frontend", "mobile", "tools"]);
+  assert.deepEqual(jobs(".github/scripts/run-client-tests.mjs"), ["mobile", "tools", "windows"]);
   const paths = ["products/marketing/index.html", desktop+"src/app/features/assistant/AssistantPane.tsx"];
   assert.deepEqual(jobs(...paths,...paths), jobs(...paths));
   for (const p of ["unknown-thing", ".github/scripts/ci-scope.mjs", desktop + ".nvmrc"]) {
@@ -104,4 +109,51 @@ test("broad or oversized changes preserve extra browser specs and expand unit co
     assert.ok(plan.desktop.related.includes(extra));
     assert.ok(!plan.desktop.browserOnly);
   }
+});
+
+test("content, mobile navigation and shared input consumers follow changed sources", () => {
+  for (const file of ["evidence/evidenceAdapters.ts","markdown/ContentView.tsx","search/sort.ts"]) {
+    const plan = scope(desktop + "src/app/features/" + file);
+    assert.ok(plan.desktop.scanContent, file);
+  }
+  for (const name of ["features/pdf/pdfEngine.ts","controllers/usePdfController.ts","controllers/useBackNavigation.ts"]) {
+    const plan = scope("products/liteasy/apps/mobile/src/app/" + name);
+    assert.ok(plan.browser && !plan.native, name);
+  }
+  for (const [file, name, test] of [
+    ["thin-reading-multimodal/interactive-math-conformance.v1.json","math","interactiveMathConformance"],
+    ["thin-reading-multimodal/static-science-conformance.v1.json","static-science","staticScienceConformance"],
+    ["thin-reading-multimodal/process-raster-conformance.v1.json","process-raster","processRasterConformance"],
+    ["literature-identity/conformance.json","literature","literatureIdentityConformance"],
+    ["quick-ask/receipt-v1.json","receipt","quickAskArchive"]
+  ]) {
+    const plan = scope("development/test-data/" + file);
+    assert.ok(plan.desktop.related.includes("src/tests/" + test + ".test.ts"));
+    assert.ok(!plan.services && !plan.desktop.allUnits && !plan.desktop.ui && !plan.jobs.mobile);
+    if (name === "receipt") assert.ok(plan.jobs.windows);
+    else assert.ok(plan.jobs.tools && plan.fixtures.includes(name));
+  }
+  for (const file of ["tauri.conf.json","tauri.macos.conf.json","capabilities/main.json"]) {
+    const host = desktop + "src-tauri/" + file;
+    assert.ok(scope(host).jobs.windows);
+    assert.ok(scope(host, desktop + "src/tests/AppShell.test.tsx").jobs.windows);
+  }
+  assert.ok(scope(pkg + "shared/disciplineCatalog.json").jobs.devcloud);
+});
+
+test("tool changes run their own tests without unrelated builds", () => {
+  for (const file of ["verify-windows-startup.mjs","verify-windows-payload.mjs","verify-windows-installer.ps1"]) {
+    const input = desktop + "scripts/" + file;
+    assert.ok(scope(input).workflow, file);
+    assert.deepEqual(jobs(input), ["tools"]);
+  }
+  for (const name of ["md-to-pdf","smoke-dev-cloud","verify-filesystem-release-evidence","capture-ui"]) {
+    const folder = name === "capture-ui" ? ".agents/skills/adversarial-audit/scripts/" : "development/scripts/";
+    for (const file of [name, name + ".test", ...(name === "md-to-pdf" ? [name + "-lib"] : [])]) {
+      const input = folder + file + ".mjs";
+      assert.deepEqual(jobs(input), ["tools"], input);
+      assert.deepEqual(scope(input).toolTests, [name]);
+    }
+  }
+  assert.equal(selectChecks([], {all:true}).toolTests.length, 4);
 });

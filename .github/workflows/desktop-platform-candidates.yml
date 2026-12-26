@@ -2,6 +2,9 @@ name: Desktop platform candidates
 
 on:
   workflow_call:
+    outputs:
+      verified:
+        value: ${{ jobs.ready.outputs.verified }}
     inputs:
       platform:
         description: Selected Linux, macOS or both native candidates.
@@ -123,7 +126,8 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: Liteasy-${{ matrix.id }}-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          name: Liteasy-${{ matrix.id }}-candidate-${{ github.sha }}-${{ github.run_id }}
+          overwrite: true
           path: ${{ runner.temp }}/liteasy-candidate/${{ matrix.id }}/
           if-no-files-found: error
           retention-days: 7
@@ -132,13 +136,23 @@ jobs:
     name: Selected candidate build checks
     if: ${{ always() }}
     needs: [select, candidate]
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - name: Download selected packages and reports
+        if: needs.candidate.result == 'success'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: Liteasy-*-candidate-${{ github.sha }}-${{ github.run_id }}
+          path: candidate-reports
       - name: Require every selected layer and state acceptance boundaries
+        id: verify
         env:
+          CANDIDATE_SELECTION: ${{ inputs.platform }}
           CI_RESULTS: ${{ toJSON(needs) }}
         run: node .github/scripts/platform-candidate.mjs require-success

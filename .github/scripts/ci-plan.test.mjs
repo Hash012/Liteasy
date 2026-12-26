@@ -25,7 +25,7 @@ test("draft, closed and unrelated edits cannot issue a plan", async () => {
 test("main verifies cumulative changes unless the exact merge is proven, and unknown history expands", async () => {
   const event = { before: common, after: head, ref:"refs/heads/main" };
   const lookup = (result) => changedInputs("push", event, head, {
-    baseline: async () => result, compare: (a,b) => { assert.deepEqual([a,b], [base,head]); return ["previous", "README.md"]; },
+    baseline: async () => result, recovery: () => null, compare: (a,b) => { assert.deepEqual([a,b], [base,head]); return ["previous", "README.md"]; },
   });
   assert.deepEqual((await lookup({ base })).files, ["previous","README.md"]);
   assert.deepEqual((await lookup({ base: common, reused:true })).files, []);
@@ -35,4 +35,47 @@ test("main verifies cumulative changes unless the exact merge is proven, and unk
 });
 test("current contributor instructions contain working relative links", () => {
   checkDocument("README.md");
+});
+
+test("unknown history replays the rollout range or marks the candidate incomplete", async () => {
+  const change = "products/liteasy/apps/desktop/src/tests/browser/artifactExport.browser.spec.ts";
+  const event = { before:common, after:head, ref:"refs/heads/main" };
+  for (const anchor of [base,null]) {
+    const plan = await changedInputs("push", event, head, {
+      baseline:async () => ({base:null,reused:false}), recovery:() => anchor,
+      compare:from => from === base ? [change,"README.md"] : ["README.md"],
+    });
+    assert.ok(plan.all);
+    if (anchor) assert.ok(plan.files.includes(change));
+    else assert.ok(plan.incomplete);
+  }
+});
+
+test("document checks distinguish links and images from code and parse optional titles", async t => {
+  const {mkdirSync,mkdtempSync,writeFileSync,rmSync} = await import("node:fs");
+  mkdirSync("tmp/ci", { recursive: true });
+  const folder = mkdtempSync("tmp/ci/link-test-");
+  t.after(() => rmSync(folder, {recursive:true,force:true}));
+  const file = folder + "/guide.md";
+  const check = text => {
+    writeFileSync(file, text);
+    checkDocument(file);
+  };
+  writeFileSync(folder + "/a (b).md", "");
+  for (const text of ["text](missing.md)", "\\[example](missing.md)", '`[x](missing.md)`', '```md\n[x](missing.md)\n```', "~~~md\n[x](missing.md)\n~~~",
+    ">     [sample](missing.md)", "> ```md\n> [sample](missing.md)\n> ```",
+    "[unused]: missing.md", "[x][ok]\n\n[ok]: guide.md",
+    "Note\n\n    [sample](missing.md)", "# Heading\n    [sample](missing.md)",
+    "Start `sample\n    [sample](missing.md)`", "```\ntext\n```\n    [sample](missing.md)",
+    "- Item\n\n      [indented example](missing.md)", "- Item\n    ~~~\n    [sample](missing.md)\n    ~~~",
+    '![title](<a (b).md> "image")','[ok](guide.md "title")', '[ok](a%20(b).md#anchor)', '    [example](missing.md)']) check(text);
+  for (const link of ['[x](missing.md)', '[text](missing.md "title")', "![image](missing.png 'title')",
+    "\\` [link](missing.md) `ok`", "[text][ref]\n\n[ref]: missing.md", "[ref][]\n\n[ref]: missing.md",
+    "[x](a(b(c)).md)", "> `first\n>\n> [x](missing.md)\n>\n> end`", "- ```md\n  example\n\n[x](missing.md)",
+    "Note\n    [link](missing.md)", "Read the character `\n\n[link](missing.md)\n\nThen use `ok`.",
+    "- Root\n  - Level\n    - [child](missing.md)", "- Root\n    - [child](missing.md)",
+    "1. Root\n   1. Level\n      ![child](missing.png)", "- Root\n  - Level\n    [continuation](missing.md)",
+    '[x](<missing.file> (title))', '[x](nested(b).md)', '`[x](guide.md)` [link](missing.md)']) {
+    assert.throws(() => check(link), /不存在/, link);
+  }
 });

@@ -37,7 +37,11 @@ test("settings opens centrally, searches globally and retains drafts across cate
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "设置与帮助", exact: true }).click();
   const settings = page.getByRole("region", { name: "应用设置" });
   await expect(page.locator('[data-region="main"] .settings-page')).toBeVisible();
+  const navigation = page.getByRole("navigation", { name: "左边栏导航" });
+  await expect(navigation.getByRole("button", { name: "展开左侧栏", exact: true })).toBeVisible();
+  await navigation.getByRole("button", { name: "文献库", exact: true }).click();
   await expect(page.locator('[data-region="left"]').getByRole("region", { name: "本地文献库" })).toBeVisible();
+  await expect(page.locator('[data-region="main"]').getByRole("tab", { name: "设置与帮助", exact: true })).toHaveAttribute("aria-selected", "true");
   await settings.getByRole("button", { name: "AI 与助手" }).click();
   await settings.getByLabel("AI 接入方式").click();
   await page.getByRole("option", { name: /^自备 API key/ }).click();

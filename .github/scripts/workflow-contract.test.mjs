@@ -101,8 +101,8 @@ test("independent checks follow the shared plan and never request an installer",
 test("module-specific checks use the planned scanner and a UTF-8 environment for downloads", () => {
   assert.match(job(desktop, "site"), /controlJob == 'site'[^]*check-ui-controls\.mjs/);
   assert.match(job(desktop, "tools"), /controlJob == 'tools'[^]*check-ui-controls\.mjs/);
-  assert.match(job(desktop, "tools"), /plan\)\.deployment[^]*npm ci --prefix products\/liteasy\/services\/api[^]*deployment\/staging\/\*\.test\.mjs/);
-  assert.match(job(desktop, "tools"), /plan\)\.reviewMcp[^]*review-mcp[^]*npm test/);
+  assert.match(job(desktop, "tools"), /plan\)\.apiDependencies[^]*npm ci --prefix products\/liteasy\/services\/api[^]*deployment\/staging\/\*\.test\.mjs/);
+  assert.match(job(desktop, "tools"), /plan\)\.reviewMcp[^]*review-mcp[^]*npm ci --no-audit --no-fund[^]*npm test/);
   assert.match(job(desktop, "connector"), /LANG: C\.UTF-8[^]*npm run setup:upstream[^]*npm run test:browser/);
 });
 
@@ -124,6 +124,10 @@ test("desktop scope preserves mandatory checks, full mode and evidence for every
     assert.match(layer, /inputs\.full-tests.*'\[1,2\]'.*'\[0\]'/);
     assert.ok(layer.includes("run-desktop-tests.mjs " + type + " ${{ matrix.shard }}"));
     assert.match(layer, /if-no-files-found: error/);
+    const guidance = findStep(frontend, name, "summarize-failure " + type);
+    assert.match(guidance, /steps\.validation\.outcome == 'failure'/);
+    assert.match(guidance, /steps\.upload\.outcome/);
+    assert.ok(layer.indexOf(guidance.trim()) > layer.indexOf("upload-artifact@"));
   }
   const options = block(block(block(frontend, "on", 0), "workflow_call", 2), "inputs", 4);
   assert.equal(value(block(options, "full-tests", 6), "default", 8), "false");
@@ -153,7 +157,10 @@ test("Windows changes run actual host tests and reserve release linking and NSIS
   assert.match(measurements, /test-results\/recommendations-windows-benchmark\.json/);
   const productionSteps = steps(windows, "windows").filter((step) => step.includes("verify:production-assets"));
   assert.equal(productionSteps.length, 2);
-  for (const step of productionSteps) assert.equal(expression(value(step, "if", 8)), "inputs.build-installer");
+  for (const step of productionSteps) {
+    assert.equal(expression(value(step, "if", 8)), "inputs.build-installer");
+    assert.equal(value(step, "run", 8), "npm run verify:production-assets -- --require-release-endpoints");
+  }
   const options = block(block(block(windows, "on", 0), "workflow_call", 2), "inputs", 4);
   assert.equal(value(block(options, "build-installer", 6), "default", 8), "false");
 });
@@ -165,6 +172,9 @@ test("the final production build cannot be overwritten by benchmark or test buil
   const bundle = pipeline.findIndex((step) => step.includes("tauri -- bundle --bundles nsis"));
   const startup = pipeline.findIndex((step) => step.includes("run: ./scripts/verify-windows-installer.ps1"));
   const upload = pipeline.findIndex((step) => step.includes("name: Liteasy-windows-x64-installer"));
+  const build = pipeline.findIndex(step => step.includes("run: npm run build"));
+  const [before, after] = pipeline.flatMap((step, i) => step.includes("verify:production-assets") ? [i] : []);
+  assert.ok(build >= 0 && build < before && before < release && release < after && after < bundle);
   assert.ok(benchmark >= 0 && benchmark < release && release < bundle && bundle < startup && startup < upload);
   for (const step of pipeline.slice(release + 1, bundle)) {
     assert.doesNotMatch(step, /cargo (?:test|build|check)|benchmark-recommendations/);
@@ -220,5 +230,83 @@ test("shared setup installs the lockfile and workflows keep untrusted event text
     for (const match of workflow.matchAll(/^\s*(?:- )?uses: (\S+)/gm)) {
       assert.ok(match[1].startsWith("./") || /@[a-f0-9]{40}$/.test(match[1]), `Action must use a fixed commit: ${match[1]}`);
     }
+  }
+});
+
+test("sharded browser results require aggregate coverage, including Build", () => {
+  assert.match(frontend, /jobs\.coverage\.outputs\.checked/);
+  const gate = job(frontend,"coverage");
+  assert.match(gate, /needs: ui-browser/);
+  assert.match(gate, /download-artifact@/);
+  assert.match(gate, /run-desktop-tests\.mjs verify-browser/);
+  assert.match(job(frontend,"contracts"), /check-content-boundaries\.mjs/);
+});
+
+test("configured tools and native host policies actually run", () => {
+  for (const name of ["md-to-pdf","smoke-dev-cloud","verify-filesystem-release-evidence","capture-ui"]) {
+    assert.ok(job(desktop, "tools").includes(name + ".test.mjs"));
+  }
+  assert.match(job(desktop,"tools"), /playwright install --with-deps chromium/);
+  for (const file of ["literatureIdentityConformance", "literatureMetadata", "interactiveMathVisualizationCompilers"]) {
+    assert.ok(job(desktop, "tools").includes(file + ".test.mjs"));
+  }
+  const client = read("./run-client-tests.mjs");
+  assert.match(job(windows, "windows"), /run-client-tests\.mjs windows/);
+  assert.match(client, /--allowOnly=false/);
+  assert.match(client, /verifyClientReport\(/);
+  for (const name of ["tauriPlatformConfig.test.ts","tauriSecurityConfig.test.ts","useWindowControls.test.tsx"]) {
+    assert.ok(client.includes(name));
+  }
+  const android = read("../workflows/mobile-android.yml");
+  assert.match(android, /run-client-tests\.mjs mobile/);
+  assert.match(android, /run-client-tests\.mjs mobile-browser/);
+  assert.match(client, /"test", "--forbid-only", "--reporter=line,json"/);
+  assert.match(client, /browserCases\(report\)/);
+  for (const path of ["universal/debug/app-universal-debug.apk","androidTest/universal/debug/app-universal-debug-androidTest.apk"]) {
+    assert.ok(android.includes("test -s " + path));
+    assert.ok(android.includes("app/build/outputs/apk/" + path));
+  }
+});
+
+test("the Android package check fails if either output is missing or empty", async t => {
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { dirname, join } = await import("node:path");
+  const temp = mkdtempSync(join(tmpdir(), "android-check-"));
+  t.after(() => rmSync(temp, {recursive:true,force:true}));
+  const step = findStep(read("../workflows/mobile-android.yml"), "android", "Require both Android packages");
+  const command = step.split("run: |\n")[1];
+  const files = ["universal/debug/app-universal-debug.apk","androidTest/universal/debug/app-universal-debug-androidTest.apk"];
+  for (const [i, pair] of [[1,1],[1,0],[0,1],[1,null],[null,1]].entries()) {
+    const cwd = join(temp, String(i));
+    for (const [n, bytes] of pair.entries()) {
+      const file = join(cwd, files[n]);
+      mkdirSync(dirname(file), {recursive:true});
+      if (bytes != null) writeFileSync(file, Buffer.alloc(bytes));
+    }
+    const result = spawnSync("bash", ["-e","-c",command], {cwd});
+    assert.equal(result.status === 0, pair.every(Boolean));
+  }
+});
+
+test("rerunning one failed shard or platform retains its successful siblings from the same run", () => {
+  for (const [workflow, artifact] of [[frontend,"desktop-ui-browser-"], [read("../workflows/desktop-platform-candidates.yml"), "Liteasy-"]]) {
+    const lines = workflow.split("\n").filter(line => line.includes(artifact) && /name: |pattern: /.test(line));
+    assert.equal(lines.length, 2);
+    for (const line of lines) assert.ok(line.endsWith("${{ github.run_id }}"), line);
+    assert.match(workflow, /overwrite: true/);
+  }
+});
+
+test("shared visualization fixtures exercise their compilers and the provider proposal contract", () => {
+  const pipeline = steps(desktop, "tools");
+  const install = findStep(desktop, "tools", "npm ci --prefix products/liteasy/services/api");
+  assert.equal(expression(value(install, "if", 8)), "fromJSON(needs.policy.outputs.plan).apiDependencies");
+  for (const [name, compiler] of [["math", "interactiveMath"], ["static-science", "staticScience"], ["process-raster", "processRaster"]]) {
+    const selected = pipeline.filter(step => step.includes(".fixtures, '" + name + "'"));
+    assert.ok(selected.every(step => pipeline.indexOf(step) > pipeline.indexOf(install)));
+    assert.ok(selected.some(step => step.includes(compiler + "VisualizationCompilers.test.mjs")));
+    if (name !== "math") assert.match(selected.join("\n"), /visualizationProviderProposal\.test\.mjs/);
   }
 });

@@ -13,6 +13,19 @@ const desktopBrowser = {
   "selection-lookup": ["selectionLookup"],
   "research-skills": ["researchSkills"],
 };
+const sharedFixtures = new Map([
+  ["development/test-data/thin-reading-multimodal/interactive-math-conformance.v1.json", ["interactiveMathConformance", "math"]],
+  ["development/test-data/thin-reading-multimodal/static-science-conformance.v1.json", ["staticScienceConformance", "static-science"]],
+  ["development/test-data/thin-reading-multimodal/process-raster-conformance.v1.json", ["processRasterConformance", "process-raster"]],
+  ["development/test-data/literature-identity/conformance.json", ["literatureIdentityConformance", "literature"]],
+  ["development/test-data/quick-ask/receipt-v1.json", ["quickAskArchive", "receipt"]],
+]);
+const toolSources = {
+  "md-to-pdf": /^development\/scripts\/md-to-pdf(?:-lib)?(?:\.test)?\.mjs$/,
+  "smoke-dev-cloud": /^development\/scripts\/smoke-dev-cloud(?:\.test)?\.mjs$/,
+  "verify-filesystem-release-evidence": /^development\/scripts\/verify-filesystem-release-evidence(?:\.test)?\.mjs$/,
+  "capture-ui": /^\.agents\/skills\/adversarial-audit\/scripts\/(?:capture-ui|workbench-search)(?:\.test)?\.mjs$/,
+};
 const ui = /\.(?:tsx|jsx|html|css|vue|svelte)$|(?:dialog|panel|focus|popover|keyboard|shortcut|interaction|layout|resize|gesture|pointer|selection|theme|toolbar|overlay|view|hotkey|drag|dock|modal|menu|scroll|style|accessibility)/i;
 
 export function isDocument(path) {
@@ -23,6 +36,8 @@ export function isDocument(path) {
 export function selectChecks(files, { all = false } = {}) {
   const paths = [...new Set(files)].sort();
   const jobs = {};
+  const toolTests = new Set();
+  const fixtures = [];
   const add = (name, reason) => { jobs[name] ??= reason; };
   const desk = reason => add("frontend", reason);
   const mobile = reason => add("mobile", reason);
@@ -34,10 +49,17 @@ export function selectChecks(files, { all = false } = {}) {
   const broad = () => { desktop.browser = "all"; desktop.ui = true; };
   const focus = names => {
     desktop.ui = true;
-    if (desktop.browser !== "all") desktop.browser = [...new Set([...desktop.browser, ...names])];
+    desktop.focused = [...new Set([...(desktop.focused ?? []), ...names])];
+    if (desktop.browser !== "all") desktop.browser = desktop.focused;
   };
   const relevant = paths.filter(path => !isDocument(path));
   for (const path of relevant) {
+    const tool = Object.keys(toolSources).find(name => toolSources[name].test(path));
+    if (tool) {
+      toolTests.add(tool);
+      continue;
+    }
+    if (path === packages + "shared/disciplineCatalog.json") add("devcloud", "开发服务使用的学科目录");
     if (/^products\/liteasy\/(?:packages\/(?:shared\/inbox\.mjs|device-control\/|recommendation-core\/)|services\/api\/src\/(?:intuechoLiteratureClient|literatureMetadata)\.mjs)/.test(path)) {
       add("devcloud", "开发服务使用的共享实现");
     }
@@ -50,6 +72,19 @@ export function selectChecks(files, { all = false } = {}) {
         add("windows", "原生构建规则");
         desk("桌面构建规则");
         desktop.allUnits = true;
+        continue;
+      }
+      if (path.endsWith("/run-client-tests.mjs")) {
+        add("windows", "Windows 客户端测试入口");
+        mobile("移动端测试入口");
+        browser = true;
+        continue;
+      }
+      if (path.endsWith("/browser-report.mjs")) {
+        desk("桌面浏览器报告");
+        mobile("移动端浏览器报告");
+        browser = true;
+        broad();
         continue;
       }
       if (path.endsWith("/mobile-android.yml")) {
@@ -68,6 +103,11 @@ export function selectChecks(files, { all = false } = {}) {
       all = true;
     } else if (path.startsWith(desktopRoot)) {
       const file = path.slice(desktopRoot.length);
+      if (/^scripts\/verify-windows-(?:startup\.mjs|payload\.mjs|installer\.ps1)$/.test(file)) {
+        workflow = true;
+        continue;
+      }
+      if (/^src\/app\/.*\.tsx?$/.test(file)) desktop.scanContent = true;
       if (file === ".nvmrc") all = true;
       if (file.startsWith("src-tauri/")) {
         add("windows", "Tauri 宿主、依赖或资源");
@@ -87,7 +127,7 @@ export function selectChecks(files, { all = false } = {}) {
         desktop.content = desktop.exports = true;
         if (/^(?:package(?:-lock)?\.json|public\/)/.test(file)) add("windows", "打包资源或原生构建依赖");
       }
-      if (/content|markdown|resource|editor|artifacts?|render|notes|paper|visual|model/i.test(file)) desktop.content = true;
+      if (/evidence|content|markdown|resource|editor|artifacts?|render|notes|paper|visual|model/i.test(file)) desktop.content = true;
       if (/export|document|artifacts?|board|resource|pdf|visual/i.test(file)) desktop.exports = true;
       const spec = file.match(/^src\/tests\/browser\/([\w-]+)\.browser\.spec\.ts$/);
       if (spec) focus([spec[1]]);
@@ -102,7 +142,7 @@ export function selectChecks(files, { all = false } = {}) {
       mobile("移动端");
       const file = path.slice(mobileRoot.length);
       native ||= /^(?:src-tauri\/|package(?:-lock)?\.json|scripts\/verify-android)/.test(file);
-      browser ||= ui.test(file) || /browser|reading|annotation|package|vite|playwright/i.test(file);
+      browser ||= ui.test(file) || /browser|reading|annotation|package|vite|playwright|pdf|navigation/i.test(file);
     } else if (path.startsWith(packages)) {
       const name = path.slice(packages.length).split("/")[0];
       if (name !== "annotation-sync") desktop.allUnits = true;
@@ -137,6 +177,14 @@ export function selectChecks(files, { all = false } = {}) {
       add("devcloud", "本地开发服务");
     } else if (path.startsWith("development/test-data/")) {
       desk("共享测试数据");
+      if (sharedFixtures.has(path)) {
+        const [test, consumer] = sharedFixtures.get(path);
+        desktop.related.push("src/tests/" + test + ".test.ts");
+        if (consumer === "receipt") add("windows", "速问收据归档格式");
+        else fixtures.push(consumer);
+        continue;
+      }
+      desktop.related.push(path); // Browser fixtures read shared data outside the desktop tree.
       desktop.allUnits = true;
       mobile("阅读测试数据");
       browser = true;
@@ -149,6 +197,7 @@ export function selectChecks(files, { all = false } = {}) {
   }
 
   if (all) {
+    for (const name of Object.keys(toolSources)) toolTests.add(name);
     for (const key of ["frontend", "windows", "mobile", "site", "connector", "devcloud"]) jobs[key] = "公共工具链或范围不确定";
     controls = agents = workflow = native = browser = recommendations = deployment = reviewMcp = true;
     desktop.content = desktop.exports = true;
@@ -167,20 +216,22 @@ export function selectChecks(files, { all = false } = {}) {
   // Reuse an existing desktop dependency install for the control scanner.
   const controlJob = !controls ? null : jobs.frontend ? "frontend" : jobs.site ? "site" : "tools";
   if (controlJob === "frontend") desktop.controls = true;
-  if (workflow || agents || recommendations || deployment || reviewMcp || controlJob === "tools") {
+  if (services) fixtures.length = 0; // Service suites already include all API fixtures.
+  if (fixtures.length || toolTests.size || workflow || agents || recommendations || deployment || reviewMcp || controlJob === "tools") {
     add("tools", [
-      workflow && "工作流", agents && "Agent 工具", recommendations && "推荐引擎",
+      fixtures.length && "API 共享样例", ...toolTests, workflow && "工作流", agents && "Agent 工具", recommendations && "推荐引擎",
       deployment && "部署配置", reviewMcp && "Review MCP", controlJob === "tools" && "控件清单",
     ].filter(Boolean).join("、"));
   }
   if (JSON.stringify(desktop.related).length > 16000) {
-    // Limit job outputs without dropping changed browser specs, including new ones.
-    desktop.related = desktop.related.filter(file => file.startsWith("src/tests/browser/"));
+    // The unit suite can expand to all. Browser selection still needs every spec and fixture.
+    desktop.related = desktop.related.filter(file => /^(?:src\/tests\/(?:browser|fixtures)|development\/test-data)\//.test(file));
     desktop.allUnits = true;
   }
   desktop.allUnits = Boolean(desktop.allUnits || all || (jobs.frontend && !desktop.account && !desktop.related.length));
   desktop.twoShards = desktop.browser === "all";
   desktop.browserOnly = !desktop.account && !desktop.allUnits && desktop.related.length > 0 &&
     desktop.related.every(file => file.startsWith("src/tests/browser/"));
-  return { jobs, desktop, services, clients, native, browser, controls, controlJob, agents, recommendations, deployment, reviewMcp, workflow };
+  const apiDependencies = deployment || fixtures.some(name => ["math", "static-science", "process-raster"].includes(name));
+  return { jobs, desktop, fixtures, apiDependencies, toolTests: [...toolTests], services, clients, native, browser, controls, controlJob, agents, recommendations, deployment, reviewMcp, workflow };
 }

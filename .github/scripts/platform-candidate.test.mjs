@@ -5,7 +5,7 @@ import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readlinkSyn
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { candidateMatrix, createReport, collectArtifacts, readRustToolchain, requireCandidateSuccess } from "./platform-candidate.mjs";
+import { candidateMatrix, createReport, collectArtifacts, readRustToolchain, requireCandidateSuccess, verifyCandidates } from "./platform-candidate.mjs";
 
 const success = Object.fromEntries(["host", "frontend", "rust", "compile", "package", "inspect", "clean"].map((id) => [id, { outcome: "success" }]));
 const metadata = { commit: "a".repeat(40), version: "0.1.32", node: "v22.23.2", rust: "rustc test", osVersion: "Ubuntu 24.04", runUrl: "https://example.invalid/run/1" };
@@ -63,21 +63,43 @@ test("candidate aggregate fails for every omitted required layer", () => {
   }
 });
 
+function sampleBundle(bundles, candidate, version = metadata.version) {
+  if (candidate.platform === "linux") {
+    const root = path.join(bundles, "data");
+    mkdirSync(path.join(root, "DEBIAN"), { recursive: true });
+    mkdirSync(path.join(root, "usr/bin"), { recursive: true });
+    writeFileSync(path.join(root, "DEBIAN/control"), [
+      "Package: liteasy-desktop", "Version: " + version, "Architecture: amd64",
+      "Maintainer: Example <test@example.invalid>", "Description: synthetic candidate", "",
+    ].join("\n"));
+    writeFileSync(path.join(root, "usr/bin/liteasy-desktop"), "synthetic test bytes");
+    mkdirSync(path.join(bundles, "deb"), { recursive: true });
+    execFileSync("dpkg-deb", ["--build", "--root-owner-group", root, path.join(bundles, "deb/Liteasy.deb")]);
+  } else {
+    const contents = path.join(bundles, "macos/Liteasy.app/Contents");
+    mkdirSync(contents, { recursive: true });
+    mkdirSync(path.join(bundles, "dmg"), { recursive: true });
+    writeFileSync(path.join(contents, "Info.plist"),
+      '<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>' + version + '</string></dict></plist>');
+    writeFileSync(path.join(bundles, "dmg/Liteasy.dmg"), "synthetic dmg fixture");
+  }
+}
+
 test("artifact records include exact bytes, SHA256 and revision and reject incomplete package sets", () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), "liteasy-candidate-"));
   try {
     const bundles = path.join(directory, "bundle");
     const output = path.join(directory, "output");
-    mkdirSync(path.join(bundles, "deb"), { recursive: true });
-    writeFileSync(path.join(bundles, "deb", "Liteasy.deb"), "synthetic test bytes");
+    sampleBundle(bundles, candidateMatrix("linux-x64")[0]);
+    const bytes = readFileSync(path.join(bundles, "deb/Liteasy.deb"));
     const report = createReport(candidateMatrix("linux-x64")[0], success, metadata);
     const records = collectArtifacts(candidateMatrix("linux-x64")[0], bundles, output, report);
     assert.equal(records.length, 1);
     assert.equal(records[0].commit, metadata.commit);
     assert.equal(records[0].version, metadata.version);
-    assert.equal(records[0].sha256, createHash("sha256").update("synthetic test bytes").digest("hex"));
-    assert.equal(records[0].bytes, Buffer.byteLength("synthetic test bytes"));
-    assert.equal(readFileSync(path.join(output, "Liteasy.deb"), "utf8"), "synthetic test bytes");
+    assert.equal(records[0].sha256, createHash("sha256").update(bytes).digest("hex"));
+    assert.equal(records[0].bytes, bytes.length);
+    assert.deepEqual(readFileSync(path.join(output, "Liteasy.deb")), bytes);
     assert.equal(JSON.parse(readFileSync(path.join(output, "Liteasy.deb.metadata.json"))).report, "verification-report.json");
     assert.throws(() => collectArtifacts(candidateMatrix("macos-arm64")[0], bundles, output, report), /Missing/);
     assert.throws(() => collectArtifacts(candidateMatrix("linux-x64")[0], bundles, output, { ...report, checks: {} }), /passed/);
@@ -94,12 +116,11 @@ test("app artifact transport preserves synthetic executable modes and symlinks",
     const output = path.join(directory, "output");
     const extracted = path.join(directory, "extracted");
     mkdirSync(app, { recursive: true });
-    mkdirSync(path.join(bundles, "dmg"), { recursive: true });
+    sampleBundle(bundles, candidateMatrix("macos-arm64")[0]);
     mkdirSync(extracted);
     writeFileSync(path.join(app, "liteasy-desktop"), "synthetic executable fixture");
     chmodSync(path.join(app, "liteasy-desktop"), 0o755);
     symlinkSync("liteasy-desktop", path.join(app, "fixture-link"));
-    writeFileSync(path.join(bundles, "dmg", "Liteasy.dmg"), "synthetic dmg fixture");
     const candidate = candidateMatrix("macos-arm64")[0];
     const records = collectArtifacts(candidate, bundles, output, createReport(candidate, success, metadata));
     assert.deepEqual(records.map((item) => item.format), ["app", "dmg"]);
@@ -111,3 +132,71 @@ test("app artifact transport preserves synthetic executable modes and symlinks",
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("a non-passing candidate report persists the diagnostic and fails the process", t => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), "candidate-failed-"));
+  t.after(() => rmSync(temp, {recursive:true,force:true}));
+  const env = {...process.env, RUNNER_TEMP:temp, CANDIDATE_ID:"linux-x64", GITHUB_SHA:metadata.commit,
+    GITHUB_STEP_SUMMARY:path.join(temp,"summary"), CANDIDATE_STEPS:JSON.stringify({...success, inspect:{outcome:"skipped"}})};
+  assert.throws(() => execFileSync(process.execPath, [".github/scripts/platform-candidate.mjs","report"], {env, stdio:"pipe"}));
+  const report = JSON.parse(readFileSync(path.join(temp,"liteasy-candidate/linux-x64/verification-report.json")));
+  assert.equal(report.checks.build.status, "not_run");
+  assert.deepEqual(report.artifacts, []);
+});
+
+test("verify the original platform set, successful steps, revision, version and uploaded package bytes", t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "candidate-aggregate-"));
+  t.after(() => rmSync(dir, {recursive:true,force:true}));
+  const check = () => verifyCandidates("both", dir, {...metadata, runId:"1"});
+  for (const candidate of candidateMatrix("both")) {
+    const folder = path.join(dir, "Liteasy-" + candidate.id + "-candidate-" + metadata.commit + "-1");
+    mkdirSync(folder);
+    const report = createReport(candidate, success, metadata);
+    const bundles = path.join(dir, "bundle");
+    sampleBundle(bundles, candidate);
+    report.artifacts = collectArtifacts(candidate, bundles, folder, report);
+    const save = value => writeFileSync(path.join(folder,"verification-report.json"), JSON.stringify(value));
+    save(report);
+    if (candidate.platform === "linux") {
+      assert.throws(check);
+      continue;
+    }
+    check();
+    for (const bad of [{artifacts:[]},{version:"stale"},{head_commit:"other"},{commands:report.commands.slice(1)},
+      {artifacts:report.artifacts.slice(1)},{artifacts:[report.artifacts[0],report.artifacts[0]]}]) {
+      save({...report,...bad});
+      assert.throws(check);
+    }
+    save(report);
+    writeFileSync(path.join(folder, report.artifacts[1].filename), "invalid");
+    assert.throws(check);
+  }
+});
+
+for (const candidate of candidateMatrix("both")) {
+  test(candidate.id + " accepts a single flat download and rejects it for a two-platform request", t => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "candidate-flat-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const folder = path.join(dir, "download");
+    sampleBundle(dir, candidate);
+    const report = createReport(candidate, success, metadata);
+    report.artifacts = collectArtifacts(candidate, dir, folder, report);
+    writeFileSync(path.join(folder, "verification-report.json"), JSON.stringify(report));
+    verifyCandidates(candidate.id, folder, { ...metadata, runId: "1" });
+    assert.throws(() => verifyCandidates("both", folder, { ...metadata, runId: "1" }));
+    assert.equal(report.artifacts[0].package_version, metadata.version);
+  });
+
+  test(candidate.id + " rejects older package contents even with consistent report and checksums", t => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "candidate-stale-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const folder = path.join(dir, "Liteasy-" + candidate.id + "-candidate-" + metadata.commit + "-1");
+    sampleBundle(dir, candidate, "0.1.31");
+    const report = createReport(candidate, success, metadata);
+    assert.throws(() => collectArtifacts(candidate, dir, folder, report), /package version/);
+    const stale = collectArtifacts(candidate, dir, folder, { ...report, version: "0.1.31" });
+    report.artifacts = stale.map(item => ({ ...item, version: metadata.version, package_version: metadata.version }));
+    writeFileSync(path.join(folder, "verification-report.json"), JSON.stringify(report));
+    assert.throws(() => verifyCandidates(candidate.id, dir, { ...metadata, runId: "1" }), /package version/);
+  });
+}

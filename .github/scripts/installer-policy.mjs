@@ -16,6 +16,10 @@ export function selectBuild(eventName, event) {
 }
 
 export function requireBuildSuccess(plan, results) {
+  if (plan.candidates) {
+    assert.equal(results?.select?.outputs?.candidates, plan.candidates, "select: candidate selection differs from dispatch");
+    assert.equal(results?.["build-candidates"]?.outputs?.verified, plan.candidates, "build-candidates: incomplete platform evidence");
+  }
   const required = {
     select: true,
     "test-desktop": plan.desktop,

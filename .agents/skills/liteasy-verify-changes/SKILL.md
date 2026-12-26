@@ -49,12 +49,24 @@ description: 修改 Liteasy 仓库、编写测试、准备提交或 PR、推送�
 | 模块目录 | 已有验证入口 |
 | --- | --- |
 | `products/liteasy/apps/desktop/` | `npm test`、`npm run ci:smoke`、`npm run build`、`npm run ci:contracts`；按上表选择。 |
-| `products/liteasy/apps/mobile/` | 按范围执行 `npm test`、`npm run build`、`npm run test:browser`。移动宿主用该目录下的 `src-tauri/Cargo.toml`，共享批注同步用 `cargo test --locked --manifest-path ../../packages/annotation-sync/Cargo.toml`。原生检查见 [Android 工作流](../../../.github/workflows/mobile-android.yml)。 |
+| `products/liteasy/apps/mobile/` | 按范围从仓库根运行下表的移动端单测和浏览器检查，在移动端目录执行 `npm run build`。移动宿主用该目录下的 `src-tauri/Cargo.toml`，共享批注同步用 `cargo test --locked --manifest-path ../../packages/annotation-sync/Cargo.toml`。原生检查见 [Android 工作流](../../../.github/workflows/mobile-android.yml)。 |
 | `products/liteasy/apps/admin/` | `npm test`、`npm run build`。 |
 | `products/liteasy/services/api/` | `npm test`。 |
 | `products/intuecho/` | `npm test`、`npm run build`。 |
 | `platform/identity-service/` | `npm test`。 |
 | `products/marketing/` | `npm test`；需要浏览器验收时查看该模块已有脚本。 |
+
+## 验证 CI 本身
+
+先用 `node development/scripts/agent-check.mjs ci --base "$base" --json` 检查实际输入和选中任务。按[本地预览与复现](../../../docs/engineering/desktop-ci.md#本地预览与复现)准备各应用依赖。以下命令从仓库根运行。使用独立检出环境时，遵守仓库的分支和工作树授权规则。同一应用的并发运行会争用端口和 `test-results/`。
+
+| 要验证的行为 | 执行入口和证据 |
+| --- | --- |
+| 桌面按改动选测和失败重放 | `node .github/scripts/run-desktop-tests.mjs unit 0 "$base"` 或 `browser 0`。核对应用目录 `test-results/` 中同次计划的 `files`、`members` 与 JSON 报告。合并候选上用 `--plan` 重放。 |
+| Windows 指定单测和移动端检查 | `node .github/scripts/run-client-tests.mjs windows`、`mobile` 或 `mobile-browser`。核对对应应用 `test-results/<名称>.json` 的文件、状态和数量。只有目标平台原生运行能验证宿主。 |
+| 发布端点和实际初始化 | 在桌面目录按 Windows workflow 设置三项 `VITE_*_URL`，运行 `npm run build` 和 `npm run verify:production-assets -- --require-release-endpoints`。确认生产设置、内置页面与被拦截的请求通过检查。 |
+
+改动选测或放行规则时，用真实运行器验证正常输入，再复现一项旧错误，检查失败原因与退出码。将两次命令、报告和必要截图复制到 `tmp/ci/` 的独立目录后再重跑。只清理自己启动的服务和临时副本。
 
 ## 静态检查入口
 
