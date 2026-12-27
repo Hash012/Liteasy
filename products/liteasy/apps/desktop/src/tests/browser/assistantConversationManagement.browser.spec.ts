@@ -106,6 +106,13 @@ test("compact conversation rows manage real titles, export and delete across res
   await page.getByRole("menuitem", { name: "删除对话" }).click();
   await page.getByRole("dialog", { name: "删除对话确认" }).getByRole("button", { name: "删除对话" }).click();
   await expect(home.getByRole("button", { name: "打开会话：采样与测量误差" })).toHaveCount(0);
+  // The row disappears optimistically. Reload only after the transaction commits.
+  await expect.poll(() => page.evaluate(async () => {
+    const { createObjectStorage } = await import("/src/app/features/objects/objectStorage.ts");
+    const storage = createObjectStorage("local", () => "local");
+    const entry = await storage.get("assistant/v2/session/fixture-topic");
+    return entry?.value.lifecycle;
+  })).toBe("tombstoned");
   await page.reload();
   await page.getByRole("navigation", { name: "左边栏导航" }).getByRole("button", { name: "AI 对话", exact: true }).click();
   await page.getByRole("button", { name: "历史", exact: true }).click();

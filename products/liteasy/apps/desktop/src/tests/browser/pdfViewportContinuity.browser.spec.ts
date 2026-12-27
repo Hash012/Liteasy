@@ -206,6 +206,23 @@ test("each paper restores its own zoom and layout together with its saved page",
   await expect(page.getByLabel("当前页码")).toHaveValue("6");
   await expect(page.getByLabel("PDF 显示比例 120%")).toBeVisible();
   await expect(page.locator(".pdf-page-list")).toHaveClass(/layout-single/);
+  // Both pages can be visible before the debounced checkpoint has reached IndexedDB.
+  await expect.poll(() => page.evaluate(() => new Promise(resolve => {
+    const request = indexedDB.open("liteasy.objects.v1");
+    request.onsuccess = () => {
+      const db = request.result;
+      const read = db.transaction("records").objectStore("records").getAll();
+      read.onsuccess = () => {
+        db.close();
+        resolve(["ai-current", "ai-recent"].map(id => {
+          const record = read.result.find(row => row.key === "reader-state/pdf/" + id);
+          return [record?.value.page, record?.value.view?.layoutMode];
+        }));
+      };
+      read.onerror = () => { db.close(); resolve([]); };
+    };
+    request.onerror = () => resolve([]);
+  }))).toEqual([[6, "single"], [3, "spread"]]);
   await page.reload();
   await tabs.getByRole("tab", { name: "Current Research", exact: true }).click();
   await expect(page.getByLabel("当前页码")).toHaveValue("6", { timeout: 30_000 });

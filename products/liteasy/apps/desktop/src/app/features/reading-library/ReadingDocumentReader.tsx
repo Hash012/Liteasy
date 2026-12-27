@@ -13,6 +13,7 @@ import { Button, Field, Input, Popover, PopoverSurface, PopoverTrigger, Slider, 
 import { ArrowLeftRegular, ArrowRightRegular, BookOpenRegular, DismissRegular, FullScreenMaximizeRegular, SearchRegular, TextFontSizeRegular } from "@fluentui/react-icons";
 import {  safeMarkdownUrl } from "../markdown/MarkdownContent";
 import type { ParsedReadingDocument, ReadingChapter } from "./readingDocument.types";
+import { markdownOutline, resolveHeading } from "./markdownOutline";
 import { readingAnchorId } from "./parseReadingFile";
 import "./readingDocumentReader.css";
 
@@ -112,6 +113,10 @@ function ReaderSession({ searchMetadata, document, documentId, storageScope, onP
   progressCallback.current = onProgressChange;
   const chapterIndex = Math.max(0, document.chapters.findIndex((chapter) => chapter.id === position.chapterId));
   const chapter = document.chapters[chapterIndex];
+  const outline = useMemo(() => document.format === "markdown" ? markdownOutline(document) : document.toc, [document]);
+  const [selectedHeading, setSelectedHeading] = useState<string>();
+  const currentItem = outline.find((item) => item.chapterId === chapter?.id && item.anchor === selectedHeading)
+    ?? outline.find((item) => item.chapterId === chapter?.id);
   const matches = useMemo(() => findMatches(document, deferredQuery, searchScope === "chapter" ? chapter?.id : undefined, searchMetadata), [document, deferredQuery, searchScope, chapter?.id, searchMetadata]);
   const lengths = useMemo(() => document.chapters.map((item) => Math.max(1, item.plainText.length)), [document]);
   const totalLength = lengths.reduce((sum, length) => sum + length, 0);
@@ -132,6 +137,8 @@ function ReaderSession({ searchMetadata, document, documentId, storageScope, onP
   };
   const goTo = (id: string, anchor?: string, occurrence?: number) => {
     if (!anchor && occurrence === undefined && scrollRef.current) scrollRef.current.scrollTop = 0;
+    setSelectedHeading(anchor);
+    if (document.format === "markdown" && rootRef.current && rootRef.current.clientWidth > 0 && rootRef.current.clientWidth <= 600) setSidebar(null);
     updatePosition({ chapterId: id, ratio: 0 });
     setJump({ anchor, occurrence, query: deferredQuery, nonce: Date.now() + Math.random() });
   };
@@ -173,8 +180,15 @@ function ReaderSession({ searchMetadata, document, documentId, storageScope, onP
       article.querySelectorAll("[data-reading-search-hit]").forEach((element) => element.removeAttribute("data-reading-search-hit"));
       if (jump.anchor) {
         const id = readingAnchorId(chapter.id, jump.anchor);
-        const target = Array.from(article.querySelectorAll("[id]")).find((element) => element.id === id);
+        const heading = document.format === "markdown" ? resolveHeading(outline, jump.anchor) : undefined;
+        const target = heading?.ordinal !== undefined
+          ? article.querySelectorAll<HTMLElement>(".markdown-content :is(h1,h2,h3,h4,h5,h6)")[heading.ordinal]
+          : Array.from(article.querySelectorAll<HTMLElement>("[id]")).find((element) => element.id === id);
         if (!target) return;
+        if (heading) {
+          target.tabIndex = -1;
+          target.focus({ preventScroll: true });
+        }
         target.scrollIntoView?.({ block: "start" });
       } else if (jump.query && jump.occurrence !== undefined) {
         const hit = highlightSearchText(article, jump.query, jump.occurrence);
@@ -194,7 +208,7 @@ function ReaderSession({ searchMetadata, document, documentId, storageScope, onP
     const observer = new MutationObserver(performJump);
     observer.observe(articleRef.current, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [chapter?.id, jump]);
+  }, [chapter?.id, jump, outline, document.format]);
 
   if (!chapter) return <p role="status">这份文档没有可阅读的正文。</p>;
   const label = document.format === "markdown" ? "Markdown" : document.format === "text" ? "TXT" : document.format.toUpperCase();
@@ -225,7 +239,7 @@ function ReaderSession({ searchMetadata, document, documentId, storageScope, onP
     </header>
     <div className="reading-document__body">
       {sidebar && !focus ? <aside className="reading-document__sidebar" aria-label={sidebar === "contents" ? "阅读目录" : "正文搜索"}>
-        {sidebar === "contents" ? <><div className="reading-document__section-label">目录 <span>{document.chapters.length} 节</span></div><nav aria-label="章节目录">{document.toc.map((item) => <button aria-current={item.chapterId === chapter.id ? "location" : undefined} className="reading-document__toc-entry" key={item.id} onClick={() => goTo(item.chapterId, item.anchor)} style={{ paddingInlineStart: 12 + item.depth * 12 }}>{item.label}</button>)}</nav></> : <>
+        {sidebar === "contents" ? <><div className="reading-document__section-label">目录 <span>{outline.length} 节</span></div><nav aria-label="章节目录">{outline.map((item) => <Button appearance="subtle" aria-current={item.id === currentItem?.id ? "location" : undefined} className="reading-document__toc-entry" key={item.id} onClick={() => goTo(item.chapterId, item.anchor)} style={{ paddingInlineStart: 12 + item.depth * 12 }}>{item.label}</Button>)}</nav></> : <>
           <SearchOptions query={query} onChange={setQuery} tags={searchMetadata?.tags} />
           <Input autoFocus aria-label="搜索书内文字" placeholder="搜索书内文字" contentBefore={<SearchRegular />} value={query} onChange={(_, data) => setQuery(data.value)} />
           <OptionPicker aria-label="搜索范围" value={String(searchScope ?? "")} onValueChange={nextValue => setSearchScope(nextValue)} options={[{ value: String("book"), label: String("\u6574\u672C\u6587\u6863") }, { value: String("chapter"), label: String("\u5F53\u524D\u7AE0\u8282") }]} />
@@ -243,7 +257,17 @@ function ReaderSession({ searchMetadata, document, documentId, storageScope, onP
         const ratio = scrollable > 0 ? Math.max(0, Math.min(1, element.scrollTop / scrollable)) : 0;
         if (Math.abs(ratio - positionRef.current.ratio) > 0.002) updatePosition({ chapterId: chapter.id, ratio });
       }}>
-        <article className="reading-document__page" ref={articleRef} onClick={(event) => {
+        <article className="reading-document__page" data-format={chapter.format} ref={articleRef} onClick={(event) => {
+          if (chapter.format === "markdown") {
+            const href = (event.target as Element).closest?.("a")?.getAttribute("href");
+            if (href?.startsWith("#")) {
+              const target = resolveHeading(outline, href.slice(1));
+              if (target) {
+                event.preventDefault();
+                goTo(target.chapterId, target.anchor);
+              }
+            }
+          }
           const link = (event.target as Element).closest?.("a[data-reading-chapter]");
           if (link) { event.preventDefault(); goTo(link.getAttribute("data-reading-chapter")!, link.getAttribute("data-reading-anchor") ?? undefined); }
         }}>
