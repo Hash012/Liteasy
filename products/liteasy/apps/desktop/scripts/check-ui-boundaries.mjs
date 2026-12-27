@@ -92,7 +92,11 @@ export function collectUiFindings(directory) {
   return uiSourceFiles(directory).flatMap(file => scanUiSource(path.relative(root, file).replaceAll(path.sep, "/"), fs.readFileSync(file, "utf8")));
 }
 export function checkUiInventory(files, surfaces) {
-  const tracked = new Set(surfaces.map(surface => surface.path));
+  const tracked = new Set();
+  for (const surface of surfaces) {
+    if (tracked.has(surface.path)) throw new Error("Duplicate UI surface: " + surface.path);
+    tracked.add(surface.path);
+  }
   return files.filter(file => file.endsWith(".tsx") && !tracked.has(file));
 }
 export function checkUiFindings(findings, exceptions) {
@@ -104,11 +108,38 @@ export function checkUiFindings(findings, exceptions) {
   }
   return errors;
 }
+export function exceptionUsage(findings, exceptions) {
+  const counts = new Map(), seen = new Set();
+  for (const finding of findings) {
+    const key = findingKey(finding);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return exceptions.map(entry => {
+    const key = findingKey(entry), used = counts.get(key) ?? 0;
+    const duplicate = seen.has(key);
+    seen.add(key);
+    return { ...entry, used, remaining: entry.count - used, duplicate };
+  });
+}
+
+// Call with complete sources, and only the exceptions belonging to those sources.
+export function auditUiFindings(findings, exceptions) {
+  const errors = checkUiFindings(findings, exceptions);
+  for (const entry of exceptionUsage(findings, exceptions)) {
+    const unowned = [entry.owner, entry.reviewBy, entry.surface, entry.reason]
+      .some(value => typeof value !== "string" || !value.trim());
+    if (unowned || entry.duplicate || !Number.isSafeInteger(entry.count) || entry.count < 1 || entry.remaining > 0) {
+      const issue = unowned ? "Unowned" : entry.duplicate ? "Duplicate" : "Stale or invalid";
+      errors.push({ file: entry.file, rule: "ui-exception",
+        detail: issue + " " + entry.rule + " (" + entry.used + "/" + entry.count + ") " + entry.detail });
+    }
+  }
+  return errors;
+}
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   checkUiControls();
   const policy = JSON.parse(fs.readFileSync(path.join(root, "scripts/ui-exceptions.json"), "utf8"));
-  for (const entry of policy.exceptions) if (!entry.owner || !entry.reason || !entry.reviewBy || !entry.surface) throw new Error(`Unowned UI exception: ${entry.file}`);
-  const findings = collectUiFindings(), errors = checkUiFindings(findings, policy.exceptions);
+  const findings = collectUiFindings(), errors = auditUiFindings(findings, policy.exceptions);
   const inventory = JSON.parse(fs.readFileSync(path.join(root, "scripts/ui-surface-inventory.json"), "utf8"));
   for (const surface of inventory.surfaces) if (!surface.owner || !surface.batch || !fs.existsSync(path.join(root, surface.path))) throw new Error(`Stale or unowned UI surface: ${surface.path}`);
   const untracked = checkUiInventory(uiSourceFiles().map(file => path.relative(root, file).replaceAll(path.sep, "/")), inventory.surfaces);

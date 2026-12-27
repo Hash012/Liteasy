@@ -14,6 +14,8 @@ ci 默认预览正式 PR 的检查范围。
   --pr-title <title>  验证拟用 PR 标题，未传入则跳过
   --all               覆盖全部 Liteasy Rust 源文件或全量 UI 边界和桌面设计
   --browser           加跑两组桌面 Playwright 控件测试并保留截图
+  --coverage          配合 ui 枚举待复核入口。加 --browser 生成当前版本的场景证据
+  --evidence <目录>   配合 ui --coverage 核对已生成的证据。加 --all 要求消除全部缺口
   --strict            设计和命名提醒也会导致退出码 1
   --json              输出单份 JSON 报告
   -h, --help          显示帮助
@@ -27,6 +29,7 @@ function options(args) {
     options: {
       base: { type: "string" }, branch: { type: "string" }, "pr-title": { type: "string" },
       all: { type: "boolean" }, strict: { type: "boolean" }, json: { type: "boolean" },
+      coverage: { type: "boolean" }, evidence: { type: "string" },
       browser: { type: "boolean" }, run: { type: "boolean" }, help: { type: "boolean", short: "h" },
     },
   });
@@ -36,6 +39,9 @@ function options(args) {
   }
   if (only && only !== "names" && (values.branch !== undefined || values["pr-title"] !== undefined)) {
     throw new Error("--branch 和 --pr-title 用于命名检查。");
+  }
+  if ((values.coverage && only !== "ui") || (values.evidence !== undefined && (!values.coverage || values.browser || !values.evidence))) {
+    throw new Error("使用 ui --coverage，可选 --browser 或 --evidence <目录>。");
   }
   if (values.run && only !== "ci") throw new Error("--run 仅用于 ci 子命令。");
   if (only && only !== "ui" && values.browser) throw new Error("--browser 用于 UI 检查。");
@@ -99,7 +105,15 @@ export async function agentCheck(args) {
     });
     if (opts.browser) await check("browser", async () => {
       const { checkBrowser } = await import("./agent-check/ui.mjs");
-      return checkBrowser();
+      const result = await checkBrowser(opts.coverage);
+      if (result.output) opts.evidence = result.output;
+      return result;
+    });
+    if (opts.coverage) await check("coverage", async () => {
+      const { coverageReport } = await import("./agent-check/ui-coverage.mjs");
+      const { coverage, ...result } = coverageReport(opts);
+      scope.coverage = coverage;
+      return result;
     });
   } catch (error) {
     report.error = error.message;

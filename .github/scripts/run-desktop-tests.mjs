@@ -6,6 +6,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { accountCommands, clientTestPath, requireClientTests } from "./run-account-boundary-suite.mjs";
 import { browserEntries, browserCases } from "./browser-report.mjs";
 import { browserSupport, snapshotOwner } from "./ci-scope.mjs";
+import { requireScenarios } from "../../products/liteasy/apps/desktop/scripts/ui-scenarios.mjs";
 export { browserCases };
 
 const desktop = fileURLToPath(new URL("../../products/liteasy/apps/desktop/", import.meta.url));
@@ -430,12 +431,14 @@ async function main() {
       throw new Error(discovered.errors?.map(error => error.message).join("\n") || "Playwright discovery failed");
     }
     const cases = browserCases(discovered, files, true);
+    requireScenarios(discovered, files, "discovery");
     if (replay?.cases) sameSelection(cases, replay.cases);
     plan.cases = cases;
     args.push("--workers=1", "--reporter=line,json", "--output=" + join(dir,"ui-browser-ci",index));
     if (shard) args.push("--shard=" + index + "/2");
     const report = execute(args, { PLAYWRIGHT_JSON_OUTPUT_FILE: resolve(result) });
     const actual = browserCases(report, shard ? [] : files);
+    requireScenarios(report, files, shard ? "shard" : "complete");
     if (!shard) sameSelection(actual, cases);
   } else {
     const files = shard ? [] : await unitFiles(scope);

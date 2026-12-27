@@ -51,7 +51,15 @@ for (const width of [320, 448, 768, 1440]) for (const theme of ["light", "dark",
     const surface = page.locator(".product-overlay-sheet,.product-overlay-popover").filter({ visible: true });
     await expect(surface).toBeVisible();
     await expect(async () => { const panel = await surface.boundingBox(); expect(panel!.width).toBeLessThanOrEqual(width); }).toPass();
-    if (width < 560) await expect(page.getByRole("dialog")).toBeVisible();
+    const key = `primary-action/quick-ask/${width < 560 ? "sheet" : "popover"}/ready/${width}x800/${theme}`;
+    await test.step(key, async () => {
+      if (width < 560) await expect(page.getByRole("dialog")).toBeVisible();
+      else await expect(page.locator(".product-overlay-popover")).toBeVisible();
+      await expect(primary).toBeInViewport({ ratio: 0.99 });
+      const path = info.outputPath("observation.png");
+      await page.screenshot({ path });
+      await info.attach(key, { path, contentType: "image/png" });
+    });
     const composer = page.getByRole("textbox", { name: "速问问题" });
     await composer.fill("中文指令\n第二行"); await composer.press("Enter");
     expect(await page.evaluate(() => (window as any).quickAskFixture.requests.length)).toBe(0);
