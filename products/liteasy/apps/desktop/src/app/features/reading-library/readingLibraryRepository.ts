@@ -23,7 +23,7 @@ const metadataSchema = z.object({
 export type ReadingMetadata = z.infer<typeof metadataSchema>;
 const entrySchema = z.object({
   id: z.string(), ref: objectRefSchema, assetId: z.string(), fileName: z.string(),
-  format: z.enum(["epub", "mobi", "fb2", "html", "markdown", "txt", "other"]), title: z.string(), authors: z.array(z.string()),
+  format: z.enum(["epub", "mobi", "fb2", "html", "markdown", "txt", "doc", "docx", "ppt", "pptx", "other"]), title: z.string(), authors: z.array(z.string()),
   language: z.string().optional(), publication: z.string().optional(), publishedAt: z.string().optional(),
   identifier: z.string().optional(), abstract: z.string().optional(), fileSize: z.number().int().nonnegative(),
   addedAt: z.string(), contextTruncated: z.boolean(),

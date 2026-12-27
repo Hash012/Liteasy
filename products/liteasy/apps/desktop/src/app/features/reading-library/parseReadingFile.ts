@@ -345,6 +345,11 @@ async function parseHtmlBook(name: string, bytes: Uint8Array): Promise<ParsedRea
 
 export async function parseReadingFile({ name, bytes }: { name: string; bytes: Uint8Array }): Promise<ParsedReadingDocument> {
   if (bytes.byteLength > MAX_READING_FILE_BYTES) throw new Error("文件超过 20 MB，请拆分后导入。");
+  const extension = name.split(".").at(-1)?.toLowerCase();
+  if (extension === "docx" || extension === "doc" || extension === "pptx" || extension === "ppt") {
+    const { readOffice } = await import("./readOffice");
+    return readOffice(name, bytes, extension);
+  }
   if (/\.epub$/i.test(name)) return parseEpub(name, bytes);
   if (/\.(mobi|prc|azw|fb2|html|htm)$/i.test(name)) return parseHtmlBook(name, bytes);
   const markdown = /\.(?:md|markdown)$/i.test(name);
