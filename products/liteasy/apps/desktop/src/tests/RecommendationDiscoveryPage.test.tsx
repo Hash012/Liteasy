@@ -67,3 +67,35 @@ describe("RecommendationDiscoveryPage", () => {
     expect(screen.queryByRole("button", { name: "Paper unread" })).not.toBeInTheDocument();
   });
 });
+
+it("follows exact names, updates unread work on refresh, and separates accounts", async () => {
+  const user = userEvent.setup();
+  const first = { ...item("early", "topic_search", "Math"), authors: ["Lin Shu"] };
+  const newer = { ...first, id: "later", title: "Later", authors: ["LIN  SHU"], publishedYear: 2026 };
+  const other = { ...first, id: "another", title: "Another Person", authors: ["Lin Shuo"] };
+  const page = (scope: string, rows: RecommendationItem[]) => <RecommendationDiscoveryPage scopeId={scope}
+    mode="paper" onModeChange={vi.fn()} modeAvailable={{ daily: true, paper: true, selection: true }} items={rows}
+    message="就绪" pending={false} style="balanced" onStyleChange={vi.fn()} onRefresh={vi.fn()} onExploreSelection={vi.fn()}
+    onDaily={vi.fn()} onInspect={vi.fn()} onOpen={vi.fn()} onSave={vi.fn()} onDismiss={vi.fn()} onFeedback={vi.fn()}
+    onCurate={vi.fn()} onApplyPreferences={vi.fn()} onAdoptBrief={vi.fn()} pendingIds={[]} canSave />;
+  const view = render(page("first", [first, other]));
+  await user.click(screen.getByRole("button", { name: first.title }));
+  await user.click(screen.getByRole("button", { name: "关注 Lin Shu" }));
+  await user.click(screen.getByRole("button", { name: "学者动态 · 1 条未读" }));
+  expect(screen.queryByText("Another Person")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "全部标为已读" }));
+  view.rerender(page("first", [first, newer, newer, other]));
+  expect(screen.getByRole("button", { name: "学者动态 · 1 条未读" })).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "Later" })).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Later" }));
+  expect(screen.getByRole("button", { name: "学者动态" })).toBeVisible();
+  view.unmount();
+  const reopened = render(page("first", [first, newer]));
+  await user.click(screen.getByRole("button", { name: "学者动态" }));
+  expect(screen.getByRole("button", { name: "取消关注 Lin Shu" })).toBeVisible();
+  reopened.rerender(page("second", [first, newer]));
+  expect(screen.getByRole("status")).toHaveTextContent("在论文预览中关注作者");
+  reopened.rerender(page("first", [first, newer]));
+  await user.click(screen.getByRole("button", { name: "取消关注 Lin Shu" }));
+  expect(screen.queryByRole("button", { name: "Later" })).toBeNull();
+});

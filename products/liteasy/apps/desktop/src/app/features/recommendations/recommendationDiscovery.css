@@ -16,3 +16,8 @@
 .recommendation-discovery-preview h3 { font-size: 14px; margin: 16px 0 4px; }
 .recommendation-discovery-preview p { overflow-wrap: anywhere; }
 @media (max-width: 900px) { .recommendation-discovery-layout { grid-template-columns: minmax(0, 1fr) !important; } .recommendation-discovery-preview { display: block; } .recommendation-discovery-resizer { display: none; } .recommendation-discovery-toolbar { flex-wrap: wrap; } }
+.recommendation-discovery-toolbar > .fui-Button:first-child { flex: 0 0 auto; }
+.recommendation-discovery-toolbar > .fui-Input { flex: 1 1 160px; }
+.scholar-feed-actions, .scholar-follow-actions { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; max-height: 108px; overflow: auto; }
+.scholar-feed-actions { flex: 1 1 260px; }
+.scholar-feed-actions button, .scholar-follow-actions button { max-width: 100%; overflow-wrap: anywhere; }
