@@ -437,7 +437,8 @@ test("annotation summaries reserve their width for content and expose page and s
   expect(summary).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(within(menu).getByRole("menuitem", { name: "定位原文 · 第 1 页" }));
   expect(screen.getByText("已定位到第 1 页的高亮。")).toBeInTheDocument();
-  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  // Fluent unmounts the portal after its exit transition.
+  await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
   fireEvent.click(summary);
   expect(screen.queryByRole("toolbar", { name: /^批注操作/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "补充批注笔记" })).not.toBeInTheDocument();
