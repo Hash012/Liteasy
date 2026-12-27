@@ -18,9 +18,11 @@ test("appearance follows the system and an explicit choice persists across launc
   await expect(page.locator(".activity-bar")).toHaveCSS("background-color", "rgb(22, 27, 36)");
   await expect(page.locator(".reader-layout-button:not(.active)").first()).toHaveCSS("background-color", "rgb(37, 46, 59)");
   await expect(settings).toHaveAttribute("aria-pressed", "true");
+  await expect(settings.locator(".product-state-icon svg").last()).toHaveCSS("opacity", "1");
   const selectedColor = await settings.evaluate((button) => getComputedStyle(button).color);
   await expect(page.locator(".activity-bar .activity-button:not(.active)").first()).not.toHaveCSS("color", selectedColor);
   await page.locator(".activity-bar").getByRole("button", { name: "AI 对话", exact: true }).click();
+  await expect(settings.locator(".product-state-icon svg").first()).toHaveCSS("opacity", "1");
   const assistantHome = page.getByRole("region", { name: "助手首页", exact: true });
   await expect(assistantHome.getByRole("heading", { name: "开始新对话", exact: true })).toBeVisible();
   await expect(assistantHome).toHaveCSS("color", "rgb(226, 232, 240)");

@@ -262,36 +262,6 @@
       "reviewBy": "QAU-10"
     },
     {
-      "file": "src/app/features/assistant/AssistantMessageList.tsx",
-      "rule": "native-interaction",
-      "detail": "<button aria-label=\"复制回复\" className=\"assistant-message-action\" onClick={() => void navigator.clipboard?.writeText(copyAnswerWithEvidence(message, paperAnchors, workbench?.scopeId))} title=\"复制回复\" type=\"button\" >",
-      "count": 1,
-      "surface": "features/assistant/AssistantMessageList.tsx",
-      "owner": "Assistant UI (M3)",
-      "reason": "Existing controlled/native interaction contract; exact AST locked while product adapters migrate.",
-      "reviewBy": "QAU-10"
-    },
-    {
-      "file": "src/app/features/assistant/AssistantMessageList.tsx",
-      "rule": "native-interaction",
-      "detail": "<button aria-label={message.favorite ? \"取消收藏回复\" : \"收藏回复\"} aria-pressed={Boolean(message.favorite)} className={`assistant-message-action${message.favorite ? \" active\" : \"\"}`} onClick={() => onToggleFavoriteMessage?.(message.id)} title={message.favorite ? \"取消收藏回复\" : \"收藏回复\"} type=\"button\" >",
-      "count": 1,
-      "surface": "features/assistant/AssistantMessageList.tsx",
-      "owner": "Assistant UI (M3)",
-      "reason": "Existing controlled/native interaction contract; exact AST locked while product adapters migrate.",
-      "reviewBy": "QAU-10"
-    },
-    {
-      "file": "src/app/features/assistant/AssistantMessageList.tsx",
-      "rule": "native-interaction",
-      "detail": "<button aria-label=\"重新生成回复\" className=\"assistant-message-action\" onClick={() => onRegenerateMessage(message.id)} title=\"重新生成回复\" type=\"button\" >",
-      "count": 1,
-      "surface": "features/assistant/AssistantMessageList.tsx",
-      "owner": "Assistant UI (M3)",
-      "reason": "Existing controlled/native interaction contract; exact AST locked while product adapters migrate.",
-      "reviewBy": "QAU-10"
-    },
-    {
       "file": "src/app/features/associations/AssociationGraphLayer.tsx",
       "rule": "native-interaction",
       "detail": "<button aria-label={`锚点：${anchor.text}${ focusedAnchorId === anchor.anchorId ? \"，已聚焦，再次点击取消\" : \"，点击只看它的关联\" }`} aria-pressed={focusedAnchorId === anchor.anchorId} className=\"association-anchor__target\" onClick={() => onFocusAnchor(focusedAnchorId === anchor.anchorId ? null : anchor.anchorId)} style={{ height: first.height, left: first.left, top: first.top, width: first.width }} title={anchor.text} type=\"button\" />",

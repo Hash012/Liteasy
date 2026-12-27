@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { AssistantMessageList } from "../app/features/assistant/AssistantMessageList";
@@ -131,6 +131,7 @@ describe("AssistantMessageList", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "复制回复" }));
+    expect(screen.getByText("已复制", { selector: "[aria-live]" })).toHaveAttribute("aria-live", "polite");
     await user.click(screen.getByRole("button", { name: "收藏回复" }));
     await user.click(screen.getByRole("button", { name: "重新生成回复" }));
 
@@ -358,4 +359,37 @@ describe("AssistantMessageList", () => {
 
     expect(onDynamicAction).toHaveBeenCalledWith(messages[0].uiDsl?.actions[0], "trace-message-ui");
   });
+});
+
+test("new replies animate once while following, never on a history switch or when reading earlier messages", () => {
+  const draw = (messages: AssistantMessage[], targetId = "A") =>
+    <AssistantMessageList mode="qa" onModeChange={vi.fn()} targetId={targetId} messages={messages} />;
+  const question: AssistantMessage = { id: "q", role: "user", content: "问题" };
+  const answer: AssistantMessage = { id: "a", role: "assistant", content: "片段" };
+  const animate = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+  Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
+  try {
+    const ui = render(draw([question]));
+    ui.rerender(draw([question, { ...answer, content: "" }]));
+    ui.rerender(draw([question, answer]));
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(animate).toHaveBeenCalledWith([{ opacity: 0.88 }, { opacity: 1 }],
+      expect.objectContaining({ id: "product-answer-arrival", duration: 150 }));
+    ui.rerender(draw([question, { ...answer, content: "片段二" }]));
+    ui.rerender(draw([question], "B"));
+    ui.rerender(draw([question, answer], "A"));
+    const log = screen.getByRole("log");
+    Object.defineProperty(log, "scrollHeight", { value: 1000 });
+    log.scrollTop = 40;
+    fireEvent.scroll(log);
+    ui.rerender(draw([question, answer, { ...question, id: "q2" }]));
+    ui.rerender(draw([question, answer, { ...question, id: "q2" }, { ...answer, id: "a2" }]));
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(log.scrollTop).toBe(40);
+    expect(screen.getByRole("button", { name: /有新内容/ })).toBeVisible();
+  } finally {
+    if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
+    else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+  }
 });

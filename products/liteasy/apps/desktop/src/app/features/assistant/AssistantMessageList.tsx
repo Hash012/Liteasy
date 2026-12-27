@@ -1,4 +1,5 @@
-import { ContextualActions, IconAction, DisclosureSection, InfoPopover } from "../../shared/ui/productPrimitives";
+import { CopyAction } from "../../shared/ui/CopyAction";
+import { StateIcon, revealAnswer, ContextualActions, IconAction, DisclosureSection, InfoPopover } from "../../shared/ui/productPrimitives";
 import { VisuallyHidden } from "../../shared/ui/VisuallyHidden";
 import { copyAnswerWithEvidence } from "../evidence/evidenceCopy";
 import { MessageEvidence } from "../evidence/components/MessageEvidence";
@@ -23,7 +24,6 @@ import {
   ChevronDownRegular,
   ChevronUpRegular,
   ClockRegular,
-  CopyRegular,
   DismissRegular,
   DocumentEditRegular,
   EditRegular,
@@ -32,7 +32,7 @@ import {
   SaveRegular,
   StarRegular
 } from "@fluentui/react-icons";
-import { Button, Tooltip, Menu, MenuTrigger, MenuPopover, MenuList, MenuItem } from "@fluentui/react-components";
+import { Button, Menu, MenuTrigger, MenuPopover, MenuList, MenuItem } from "@fluentui/react-components";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getAnswerDisplayText } from "./answerFormatter";
 import type { Paper } from "../workspace/workspace.types";
@@ -154,12 +154,24 @@ export function AssistantMessageList({
     followingRef.current = list.scrollHeight - list.clientHeight - list.scrollTop < 32;
     setNewContent(false);
   }, [targetId]);
+  const last = messages.at(-1);
+  const previous = useRef({ targetId, last });
   useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { targetId, last };
     const list = listRef.current;
-    if (!list) return;
-    if (followingRef.current) list.scrollTop = list.scrollHeight;
-    else setNewContent(true);
-  }, [messages]);
+    if (!list || before.targetId !== targetId) return;
+    if (!followingRef.current) {
+      setNewContent(true);
+      return;
+    }
+    list.scrollTop = list.scrollHeight;
+    // Only the first text after a question or its empty reply. History loads stay still.
+    if (last?.role === "assistant" && last.content && (before.last?.role === "user" ||
+      (before.last?.id === last.id && !before.last.content))) {
+      revealAnswer(list.lastElementChild?.querySelector<HTMLElement>(".assistant-answer-text") ?? null);
+    }
+  }, [messages, targetId, last]);
   const workbench = useObjectWorkbench();
   const [actionMenu, setActionMenu] = useState<string>();
   const [captureStatus, setCaptureStatus] = useState("");
@@ -334,19 +346,11 @@ export function AssistantMessageList({
             <ContextualActions label="消息操作" className="assistant-message-actions" menuOpen={actionMenu === message.id}>
               {message.role === "user" ? (
                 <>
-                  <IconAction density="compact"
-                    label="复制消息"
-                    className="assistant-message-action"
-                    onClick={() => {
-                      const tokenText =
-                        message.contextTokens?.map((token) => `[${token.label}]`).join(" ") ?? "";
-                      void navigator.clipboard?.writeText(
-                        [tokenText, message.content].filter(Boolean).join(" ")
-                      );
-                    }}
-                    description="复制"
-                    type="button"
-                   icon={<CopyRegular />} />
+                  <CopyAction iconOnly label="复制消息" className="assistant-message-action" text={message.content}
+                    format={() => {
+                      const tokens = message.contextTokens?.map(token => `[${token.label}]`).join(" ");
+                      return [tokens, message.content].filter(Boolean).join(" ");
+                    }} />
                   {!message.queuedDelivery ? <IconAction density="compact"
                     label="编辑消息"
                     className="assistant-message-action"
@@ -369,47 +373,16 @@ export function AssistantMessageList({
                     <MenuItem onClick={() => void workbench.captureMessage(captureInput(message), "board").then(() => setCaptureStatus("回答摘录已保存到白板。")).catch(e => setCaptureStatus(e.message))}>加入白板</MenuItem>
                     <MenuItem onClick={() => void workbench.captureMessage(captureInput(message), "tray").catch(e => setCaptureStatus(e.message))}>加入摘录对话</MenuItem>
                   </MenuList></MenuPopover></Menu> : null}
-                  <Tooltip content="复制回复" relationship="description">
-                    <button
-                      aria-label="复制回复"
-                      className="assistant-message-action"
-                      onClick={() => void navigator.clipboard?.writeText(copyAnswerWithEvidence(message, paperAnchors, workbench?.scopeId))}
-                      title="复制回复"
-                      type="button"
-                    >
-                      <CopyRegular aria-hidden="true" />
-                    </button>
-                  </Tooltip>
-                  <Tooltip
-                    content={message.favorite ? "取消收藏回复" : "收藏回复"}
-                    relationship="description"
-                  >
-                    <button
-                      aria-label={message.favorite ? "取消收藏回复" : "收藏回复"}
-                      aria-pressed={Boolean(message.favorite)}
-                      className={`assistant-message-action${message.favorite ? " active" : ""}`}
-                      onClick={() => onToggleFavoriteMessage?.(message.id)}
-                      title={message.favorite ? "取消收藏回复" : "收藏回复"}
-                      type="button"
-                    >
-                      {message.favorite
-                        ? <StarFilled aria-hidden="true" />
-                        : <StarRegular aria-hidden="true" />}
-                    </button>
-                  </Tooltip>
-                  {onRegenerateMessage ? (
-                    <Tooltip content="重新生成回复" relationship="description">
-                      <button
-                        aria-label="重新生成回复"
-                        className="assistant-message-action"
-                        onClick={() => onRegenerateMessage(message.id)}
-                        title="重新生成回复"
-                        type="button"
-                      >
-                        <ArrowClockwiseRegular aria-hidden="true" />
-                      </button>
-                    </Tooltip>
-                  ) : null}
+                  <CopyAction iconOnly label="复制回复" className="assistant-message-action" text={message.content}
+                    format={() => copyAnswerWithEvidence(message, paperAnchors, workbench?.scopeId)} />
+                  <IconAction label={message.favorite ? "取消收藏回复" : "收藏回复"} density="compact" appearance="subtle"
+                    aria-pressed={Boolean(message.favorite)}
+                    className={`assistant-message-action${message.favorite ? " active" : ""}`}
+                    onClick={() => onToggleFavoriteMessage?.(message.id)}
+                    icon={<StateIcon active={Boolean(message.favorite)} rest={<StarRegular />} selected={<StarFilled />} />} />
+                  {onRegenerateMessage && <IconAction label="重新生成回复" density="compact" appearance="subtle"
+                    className="assistant-message-action" onClick={() => onRegenerateMessage(message.id)}
+                    icon={<ArrowClockwiseRegular />} />}
                 </>
               ) : null}
             </ContextualActions>

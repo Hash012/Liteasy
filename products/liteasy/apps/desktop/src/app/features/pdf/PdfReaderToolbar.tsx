@@ -1,4 +1,4 @@
-import { IconAction } from "../../shared/ui/productPrimitives";
+import { ActionButton, IconAction, StateIcon } from "../../shared/ui/productPrimitives";
 import { SearchOptions } from "../search/SearchOptions";
 import {
   Button,
@@ -13,16 +13,21 @@ import {
   ChevronLeftRegular,
   ChevronRightRegular,
   ChevronUpRegular,
+  CommentLinkFilled,
   CommentLinkRegular,
+  CommentFilled,
   CommentRegular,
   DismissRegular,
+  DrawShapeFilled,
   DrawShapeRegular,
   SearchRegular,
   SettingsRegular,
   MoreHorizontalRegular,
+  TextFieldFilled,
   TextFieldRegular,
   TextColumnOneRegular,
   TextColumnTwoRegular,
+  WhiteboardFilled,
   WhiteboardRegular,
   ZoomInRegular,
   ZoomOutRegular
@@ -181,6 +186,7 @@ export function PdfReaderToolbar({
     }
   }
 
+  const commentIcon = <StateIcon active={marginCommentsVisible} rest={<CommentRegular />} selected={<CommentFilled />} />;
   const zoomControls = (
     <div aria-label="PDF 比例缩放" className="pdf-reader-toolbar-group" role="group">
       <IconAction density="compact"
@@ -256,19 +262,19 @@ export function PdfReaderToolbar({
         {!compact && parserStatus ? <div className="pdf-parser-status">{parserStatus}</div> : null}
         {textBoxToolActive ? <Button size="small" appearance="primary" onClick={onToggleTextBoxTool}>结束文本框</Button> : null}
         {inkActive ? <Button size="small" appearance="primary" onClick={onToggleInk}>结束手绘</Button> : null}
-        {!compact ? <IconAction density="compact" label="显示页边批注" description={marginCommentsVisible ? "隐藏高亮与划线的页边批注" : "显示高亮与划线的页边批注"} appearance={marginCommentsVisible ? "primary" : "subtle"} aria-pressed={marginCommentsVisible} icon={<CommentRegular />} onClick={onToggleMarginComments} /> : null}
+        {!compact ? <IconAction density="compact" label="显示页边批注" description={marginCommentsVisible ? "隐藏高亮与划线的页边批注" : "显示高亮与划线的页边批注"} appearance={marginCommentsVisible ? "primary" : "subtle"} aria-pressed={marginCommentsVisible} icon={commentIcon} onClick={onToggleMarginComments} /> : null}
         <Popover positioning="below-end"><PopoverTrigger disableButtonEnhancement><IconAction density="compact" label={compact ? "更多阅读工具" : "PDF 批注工具"} icon={<MoreHorizontalRegular />} appearance="subtle" /></PopoverTrigger><PopoverSurface aria-label={compact ? "更多阅读工具" : "PDF 批注工具"} className="pdf-layout-popover pdf-reader-overflow">
           {compact ? <>
             {readingControls ? <div className="pdf-reader-tools" role="group" aria-label="阅读工具">{readingControls}</div> : null}
             {zoomControls}
             {parserStatus ? <div className="pdf-parser-status">{parserStatus}</div> : null}
             {layoutOptions}
-            <Button size="small" icon={<CommentRegular />} aria-pressed={marginCommentsVisible} onClick={onToggleMarginComments}>显示页边批注</Button>
+            <ActionButton size="small" icon={commentIcon} aria-pressed={marginCommentsVisible} onClick={onToggleMarginComments}>显示页边批注</ActionButton>
           </> : null}
-          <Button size="small" icon={<TextFieldRegular />} aria-pressed={textBoxToolActive} onClick={onToggleTextBoxTool}>添加 Markdown 文本框</Button>
-          <Button size="small" icon={<DrawShapeRegular />} aria-pressed={Boolean(inkActive)} onClick={onToggleInk}>手绘涂鸦</Button>
-          <Button size="small" icon={<WhiteboardRegular />} aria-pressed={whiteboardOpen} onClick={onToggleWhiteboard}>{whiteboardOpen ? "关闭 PDF 白板" : "打开 PDF 白板"}</Button>
-          {marginCommentsVisible ? <Button size="small" icon={<CommentLinkRegular />} aria-pressed={marginCommentConnectorsVisible} onClick={onToggleMarginCommentConnectors}>显示批注关联线</Button> : null}
+          <ActionButton size="small" icon={<StateIcon active={textBoxToolActive} rest={<TextFieldRegular />} selected={<TextFieldFilled />} />} aria-pressed={textBoxToolActive} onClick={onToggleTextBoxTool}>添加 Markdown 文本框</ActionButton>
+          <ActionButton size="small" icon={<StateIcon active={Boolean(inkActive)} rest={<DrawShapeRegular />} selected={<DrawShapeFilled />} />} aria-pressed={Boolean(inkActive)} onClick={onToggleInk}>手绘涂鸦</ActionButton>
+          <ActionButton size="small" icon={<StateIcon active={whiteboardOpen} rest={<WhiteboardRegular />} selected={<WhiteboardFilled />} />} aria-pressed={whiteboardOpen} onClick={onToggleWhiteboard}>{whiteboardOpen ? "关闭 PDF 白板" : "打开 PDF 白板"}</ActionButton>
+          {marginCommentsVisible ? <ActionButton size="small" icon={<StateIcon active={marginCommentConnectorsVisible} rest={<CommentLinkRegular />} selected={<CommentLinkFilled />} />} aria-pressed={marginCommentConnectorsVisible} onClick={onToggleMarginCommentConnectors}>显示批注关联线</ActionButton> : null}
         </PopoverSurface></Popover>
         <IconAction density="compact"
           label="在文档中搜索"

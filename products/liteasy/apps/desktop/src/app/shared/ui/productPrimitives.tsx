@@ -12,6 +12,20 @@ export const ActionButton = forwardRef<HTMLButtonElement, ButtonProps & { densit
 ActionButton.displayName = "ActionButton";
 export const IconAction = forwardRef<HTMLButtonElement, ButtonProps & { label: string; description?: string; density?: ControlDensity }>(({ label, description, density, ...props }, ref) => { const inherited = useContext(ControlDensityContext); return <Tooltip content={description ?? label} relationship="description"><Button {...props} ref={ref} data-density={density ?? inherited} className={`product-icon-action ${props.className ?? ""}`} aria-label={label} /></Tooltip>; });
 IconAction.displayName = "IconAction";
+
+/** Both glyphs share one slot. The button owns the label and pressed state. */
+export function StateIcon({ active, rest, selected }: { active: boolean; rest: ReactNode; selected: ReactNode }) {
+  return <span aria-hidden="true" className="product-state-icon" data-active={active}>{rest}{selected}</span>;
+}
+
+/** Called only for the first visible text of a new answer, never for a remount. */
+export function revealAnswer(element: HTMLElement | null) {
+  if (!element?.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  element.animate([{ opacity: 0.88 }, { opacity: 1 }], {
+    id: "product-answer-arrival", duration: 150, easing: "ease-out"
+  });
+}
+
 /** Place inside a product-contextual-owner. The slot keeps its space and keyboard entry. */
 export function ContextualActions({ children, selected = false, expanded = false, menuOpen = false, editing = false, label = "条目操作", className = "" }: { children: ReactNode; selected?: boolean; expanded?: boolean; menuOpen?: boolean; editing?: boolean; label?: string; className?: string }) {
   return <span role="group" aria-label={label} className={`product-contextual-actions ${className}`} data-revealed={selected || expanded || menuOpen || editing}>{children}</span>;
