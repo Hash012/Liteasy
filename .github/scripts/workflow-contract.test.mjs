@@ -166,6 +166,25 @@ test("Windows changes run actual host tests and reserve release linking and NSIS
   assert.equal(value(block(options, "build-installer", 6), "default", 8), "false");
 });
 
+test("branch preview isolates Release through the installer smoke test and only uploads the verified file", () => {
+  const pipeline = steps(windows, "windows");
+  const at = token => pipeline.findIndex(s => s.includes(token));
+  const order = ["installer-policy.preview.mjs apply", "tauri -- build --no-bundle", "tauri -- bundle --bundles nsis",
+    "verify-windows-installer.ps1", "installer-policy.preview.mjs restore", "check-clean.mjs", "id: installer\n"].map(at);
+  assert.ok(order.every((index, i) => index >= 0 && (!i || index > order[i - 1])), order.join(","));
+  assert.equal(expression(value(pipeline[order[0]], "if", 8)), "inputs.build-installer && inputs.preview");
+  assert.equal(expression(value(pipeline[order[4]], "if", 8)), "always() && steps.preview.outcome == 'success'");
+  assert.match(pipeline[order[5]], /src-tauri\/tauri\.conf\.json/);
+  assert.match(pipeline[order[6]], /inputs\.preview && format\('-preview-\{0\}', github\.sha\)/);
+  assert.match(windows, /LITEASY_WINDOWS_PREVIEW: \$\{\{ inputs\.preview \}\}/);
+  assert.match(windows, /preview:[^]*?type: boolean\n +default: false/);
+  const script = read("../../products/liteasy/apps/desktop/scripts/verify-windows-installer.ps1");
+  assert.match(script, /\$preview = \$env:LITEASY_WINDOWS_PREVIEW -eq "true"/);
+  assert.match(script, /"LiteasyPreview" \} else \{ "Liteasy"/);
+  assert.match(script, /"liteasy-preview.exe" \} else \{ "liteasy-desktop.exe"/);
+  assert.ok(script.includes("Rename-Item") && script.indexOf("Rename-Item") < script.indexOf("Get-FileHash"));
+});
+
 test("the final production build cannot be overwritten by benchmark or test builds before packaging", () => {
   const pipeline = steps(windows, "windows");
   const benchmark = pipeline.findIndex((step) => step.includes("run: ./scripts/benchmark-recommendations-windows.ps1"));
