@@ -8,7 +8,7 @@ export type OriginalFileDescriptor = {
   id: string;
   path: string;
   fileName: string;
-  format: "pdf" | "epub";
+  format: "pdf" | "epub" | "markdown";
   sizeBytes: number;
   modifiedUnixMs: number;
 };

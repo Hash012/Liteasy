@@ -227,7 +227,9 @@ export function useReadingLibraryController(input: {
     const id = ++request.current;
     setPending(true); setMessage("");
     try {
-      if (file.format !== "epub") throw new Error("此入口仅支持 EPUB 电子书。");
+      if (file.format === "pdf" || readingFormatForName(file.fileName) !== file.format) {
+        throw new Error("原文件类型与文件名不匹配，请重新打开。");
+      }
       const { parseReadingFile } = await import("../features/reading-library/parseReadingFile");
       const document = await parseReadingFile({ name: file.fileName, bytes });
       const contentHash = await originalFileContentHash(bytes);
@@ -235,7 +237,7 @@ export function useReadingLibraryController(input: {
       const documentId = `original-reading-${contentHash}`;
       setActive({ id: documentId, document });
       setSelection({ scope: input.scopeId, entry: {
-        id: documentId, title: document.title, format: "epub", authors: document.authors,
+        id: documentId, title: document.title, format: file.format, authors: document.authors,
         fileName: file.fileName, physicalPath: displayPath(file.path), fileSize: file.sizeBytes,
         available: true, canExport: false, canRemove: false, readingStatus: "reading"
       } });

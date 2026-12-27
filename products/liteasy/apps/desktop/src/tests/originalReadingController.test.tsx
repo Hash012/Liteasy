@@ -35,3 +35,20 @@ test("parses an original EPUB into the existing reader without storing the body 
   expect(h.result.current.active?.id).toBe(first?.id);
   expect(onOpenReader).toHaveBeenCalledTimes(2);
 });
+
+test.each(["md", "MARKDOWN"])("opens .%s from the shell as a transient Markdown reader", async (extension) => {
+  const bytes = strToU8("# 论文草稿\n\n正文与公式 $x$");
+  const fileName = "论文 草稿." + extension;
+  const file: OriginalFileDescriptor = { id: "md-grant", path: "/synthetic/" + fileName, fileName, format: "markdown", sizeBytes: bytes.length, modifiedUnixMs: 1000 };
+  const onOpenReader = vi.fn();
+  const h = renderHook(() => useReadingLibraryController({
+    scopeId: "local", papers: [], enabled: false, importPdfs: vi.fn(), openPaper: vi.fn(), onOpenReader
+  }));
+  await act(async () => { await h.result.current.openOriginalFile(file, bytes); });
+  expect(onOpenReader).toHaveBeenCalledOnce();
+  expect(h.result.current.active?.document.chapters[0].content).toContain("正文与公式");
+  expect(h.result.current.selected).toMatchObject({ format: "markdown", canRemove: false, canExport: false });
+  expect(h.result.current.entries).toEqual([]);
+  expect(storage.commit).not.toHaveBeenCalled();
+  await expect(h.result.current.openOriginalFile({ ...file, fileName: "test.txt" }, bytes)).rejects.toThrow("不匹配");
+});
