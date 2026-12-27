@@ -81,13 +81,14 @@ export function ExtensionLibrary() {
   </section>;
 }
 
-export function ExtensionViewHost({ dockId }: { dockId: string }) {
+export function ExtensionViewHost({ dockId, onManage }: { dockId: string; onManage?: () => void }) {
   const host = useExtensionWorkbench();
   const instance = host?.views.find((view) => view.dockId === dockId);
   const pkg = host?.packages.snapshot.packages.find((item) => item.manifest.id === instance?.extensionId);
   const definition = pkg?.manifest.contributes.views.find((view) => view.id === instance?.viewId);
   const [settings, setSettings] = useState<JsonObject>({});
   const [error, setError] = useState("");
+  const [copyStatus, setCopyStatus] = useState<"copying" | "copied" | "failed">();
   const scroll = useRef<HTMLElement>(null);
   useEffect(() => {
     let alive = true; setError(""); setSettings({});
@@ -96,9 +97,33 @@ export function ExtensionViewHost({ dockId }: { dockId: string }) {
     return () => { alive = false; dispose?.(); };
   }, [host?.workspace, pkg]);
   useEffect(() => { if (scroll.current) scroll.current.scrollTop = Number(instance?.hostState?.scrollTop) || 0; }, [instance?.dockId]);
-  if (!host || !instance || !pkg || !definition) return <section className="extension-page"><h1>{instance?.title ?? "扩展页面"}</h1><p>此页面所属扩展尚未启用或已卸载，原记录仍保留。</p>{instance ? <Button onClick={() => downloadExtensionJson("page-state.json", instance)}>导出页面记录</Button> : null}</section>;
+  const recovery = <div className="extension-toolbar">
+    {onManage ? <Button appearance="primary" onClick={onManage}>管理扩展</Button> : null}
+    {instance ? <Button onClick={() => downloadExtensionJson("page-state.json", instance)}>导出页面记录</Button> : null}
+  </div>;
+  if (!host || !instance || !pkg || !definition) return <section className="extension-page" aria-label={instance?.title ?? "扩展页面"}>
+    <h1>{instance?.title ?? "扩展页面"}</h1>
+    <p>此页面所属扩展尚未启用或已卸载，原记录仍保留。</p>
+    {recovery}
+  </section>;
   let tree;
-  try { tree = validateComponentTree(JSON.parse(pkg.bundle.files[definition.entry.path])); } catch (e) { return <OperationFailureNotice error={e} fallback="扩展页面内容无法读取，可重新导入或切换版本。" />; }
+  try { tree = validateComponentTree(JSON.parse(pkg.bundle.files[definition.entry.path])); } catch (e) {
+    return <section className="extension-page" aria-label={instance.title}>
+      <h1>{instance.title}</h1>
+      <OperationFailureNotice error={e} fallback="扩展页面内容无法读取，可重新导入或切换版本。" />
+      {recovery}
+    </section>;
+  }
+  const copyLink = async () => {
+    if (copyStatus === "copying") return;
+    setCopyStatus("copying");
+    try {
+      await navigator.clipboard.writeText(`liteasy://extensions/${instance.extensionId}/views/${instance.viewId}?instance=${instance.instanceId}`);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("failed");
+    }
+  };
   const saveState = async () => {
     try {
       const current = await host.workspace.getView(dockId);
@@ -110,9 +135,11 @@ export function ExtensionViewHost({ dockId }: { dockId: string }) {
     } catch (e) { setError(String(e)); }
   };
   return <section className="extension-page" ref={scroll} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) void saveState(); }}>
-    <header><div><h1>{definition.title}</h1><small>来自 {pkg.manifest.name}</small></div><Button onClick={() => void navigator.clipboard.writeText(`liteasy://extensions/${instance.extensionId}/views/${instance.viewId}?instance=${instance.instanceId}`).catch((e) => setError(String(e)))}>复制页面链接</Button></header>
+    <header><div><h1>{definition.title}</h1><small>来自 {pkg.manifest.name}</small></div><Button disabled={copyStatus === "copying"} onClick={() => void copyLink()}>复制页面链接</Button></header>
+    {copyStatus === "copied" ? <p role="status">页面链接已复制。</p> : null}
+    {copyStatus === "failed" ? <p role="alert">未能复制页面链接，请检查剪贴板权限后重试。</p> : null}
     <OperationFailureNotice error={error} fallback="扩展内容暂时无法使用，可重新打开或切换版本。" />
     <VisualBlockBase identity={dockId} fallback="页面内容暂不可用，可从扩展重新打开。"><ComponentTreeView tree={tree} data={{ ...instance.args, settings, state: instance.state }} openPath={host.openLink} /></VisualBlockBase>
-    <Menu><MenuTrigger disableButtonEnhancement><Button>扩展命令</Button></MenuTrigger><MenuPopover><MenuList>{pkg.manifest.contributes.commands.map((command) => <MenuItem key={command.id} onClick={() => void host.invoke(pkg.manifest.id, command.id).catch((e) => setError(String(e)))}>{command.title}</MenuItem>)}</MenuList></MenuPopover></Menu>
+    {pkg.manifest.contributes.commands.length ? <Menu><MenuTrigger disableButtonEnhancement><Button>扩展命令</Button></MenuTrigger><MenuPopover><MenuList>{pkg.manifest.contributes.commands.map((command) => <MenuItem key={command.id} onClick={() => void host.invoke(pkg.manifest.id, command.id).catch((e) => setError(String(e)))}>{command.title}</MenuItem>)}</MenuList></MenuPopover></Menu> : null}
   </section>;
 }

@@ -2429,7 +2429,7 @@ export function AppShell({
     if (itemId === "metadata-editor") return <BibliographicMetadataEditor model={metadataEditor} />;
     if (itemId === "workflow-runs") return <WorkflowRuns />;
     if (itemId === "workflow-studio") return <WorkflowStudio />;
-    if (isExtensionDockItemId(itemId)) return <ExtensionViewHost dockId={itemId} />;
+    if (isExtensionDockItemId(itemId)) return <ExtensionViewHost key={itemId} dockId={itemId} onManage={() => workbenchNavigation.open("extension-library")} />;
     if (itemId === "recommendation-reader") return recommendationLibrary.preview ? <RecommendationDetails
       key={`${objectWorkbench.repository.scopeId}:${recommendationLibrary.preview.item.id}`} page
       onOpenAsset={openAgentAsset} item={recommendationLibrary.preview.item} loading={recommendationLibrary.preview.loading} message={recommendationLibrary.preview.message}

@@ -33,14 +33,14 @@ export const onboardingSteps: readonly OnboardingStep[] = [
   { id: "context", title: "明确告诉 AI 看什么", target: '[data-tour="add-context"]',
     description: "点击添加上下文，选择文件、论文或笔记片段；也可以从文献库直接拖进输入框，或输入 @ 搜索。正文中会插入资料名称。",
     tip: "先加资料，再问“请解释这段内容”。需要薄读、提纲或 PPT 时，使用顶栏 AI 工作台。" },
-  { id: "ai-workbench", title: "用 AI 工作台处理资料", target: '[data-tour="ai-workbench"]',
-    description: "点击右上角 AI，选择论文和所需任务，即可生成薄读、提纲或演示文稿，帮助你更快理解和整理资料。",
+  { id: "ai-workbench", title: "用 AI 工作台处理资料", target: '[data-tour="ai-workbench"], .workspace-command-bar[data-compact] [aria-label="更多工作区操作"]',
+    description: "从顶栏打开 AI 工作台。窄窗可在“更多工作区操作”中找到它。选定论文后，可以生成薄读、提纲或演示文稿。",
     tip: "先导入论文，再选择任务并确认使用的模型。" },
   { id: "runs", title: "查看工作进度与结果", page: "workflow-runs", target: '[data-tour-page="workflow-runs"]',
-    description: "下方运行记录集中展示工作流的步骤、状态和结果。左侧产物库用于查找已经生成的内容，方便回到相关论文继续整理。",
+    description: "在主区的运行记录中查看工作流的步骤、状态和结果。左侧产物库用于查找已经生成的内容，方便回到相关论文继续整理。",
     tip: "面板右上角的收起按钮只隐藏面板。需要时，从活动栏重新打开。" },
   { id: "finish", title: "准备好了，开始你的第一次阅读", page: "help", article: "getting-started.basics", target: '[data-tour="replay"]',
-    description: "导览结束后，左侧文献库、右侧 AI 对话和下方运行记录保持展开。点击文献库导入一份资料，按手册中的第一条路线试一试。",
+    description: "导览结束后，左侧文献库和右侧 AI 对话保持展开。可以从主区标签切回运行记录。点击文献库导入一份资料，按手册中的第一条路线试一试。",
     tip: "按 F1 打开手册，点击播放按钮，随时重新观看这段导览。" },
 ];
 
