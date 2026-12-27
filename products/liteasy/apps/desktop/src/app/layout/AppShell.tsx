@@ -2398,7 +2398,8 @@ export function AppShell({
 
   function renderDockItem(itemId: DockItemId, regionId: DockRegionId) {
     if (itemId === "recommendation-discovery") return <RecommendationDiscoveryPage
-      key={knowledgeSync.model.recommendationMode}
+      key={`${objectWorkbench.repository.scopeId}:${knowledgeSync.model.recommendationMode}`}
+      scopeId={objectWorkbench.repository.scopeId}
       mode={knowledgeSync.model.recommendationMode}
       onModeChange={changeRecommendationMode}
       modeAvailable={{ daily: true, paper: knowledgeSync.model.currentPaperAvailable, selection: selectedPapers.length > 0 }}
