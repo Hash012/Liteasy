@@ -14,7 +14,7 @@ export function GlobalSearchDialog({ model }: { model: GlobalSearchController })
   useEffect(() => { if (model.visible) input.current?.focus(); }, [model.visible]);
   return <Dialog open={model.visible} onOpenChange={(_, data) => { if (!data.open) model.close(); }}>
     <DialogSurface className="global-search-dialog"><DialogBody>
-      <DialogTitle action={<Button appearance="subtle" aria-label="关闭全局搜索" icon={<DismissRegular />} onClick={model.close} />}>搜索工作区</DialogTitle>
+      <DialogTitle action={<Tooltip content="关闭全局搜索" relationship="description"><Button appearance="subtle" aria-label="关闭全局搜索" icon={<DismissRegular />} onClick={model.close} /></Tooltip>}>搜索工作区</DialogTitle>
       <DialogContent className="global-search-content">
         <div className="global-search-tools">
           <Input ref={input} aria-label="搜索词或引号短语" placeholder={'搜索文献、笔记、批注… 支持 "完整短语"'} value={model.query} contentBefore={<SearchRegular />} onChange={(_, data) => model.setQuery(data.value)} />
