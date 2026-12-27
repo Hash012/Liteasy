@@ -22,16 +22,16 @@ export function ViewSettingsPanel({ onUpdateSetting, settings }: ViewSettingsPan
   return <div aria-label={message("view.panel")} className="view-settings-panel">
     <h3 className="settings-group-title">{message("view.interface.heading")}</h3>
     <LanguageSettingsRow onUpdateSetting={onUpdateSetting} />
-    <SettingRow title={message("view.theme.title")} description={message("view.theme.description")}>
+    <SettingRow title={message("view.theme.title")} descriptionMode="details" description={message("view.theme.description")}>
       <OptionPicker aria-label={message("view.appearance")} value={normalizeAppearancePreference(settings?.["view.theme"])} onValueChange={(value) => update("view.theme", value)}
         options={[{ value: "system", label: message("view.system") }, { value: "light", label: message("view.light") }, { value: "dark", label: message("view.dark") }]} />
     </SettingRow>
-    <SettingRow title={message("view.density")} description={message("view.density.description")}>
+    <SettingRow title={message("view.density")} descriptionMode="details" description={message("view.density.description")}>
       <OptionPicker aria-label={message("view.density")} value={settings?.["view.list_density"] ?? "comfortable"} onValueChange={(value) => update("view.list_density", value)}
         options={[{ value: "comfortable", label: message("view.comfortable") }, { value: "compact", label: message("view.compact") }]} />
     </SettingRow>
     <SettingRow title={message("view.interfaceFontZh")}><SystemFontPicker label={message("view.interfaceFontZh")} value={normalizeLanguageFont(settings?.["view.font_family_zh"])} options={[{ get label() { return message("view.keepInterfaceFont"); }, value: "" }, ...chineseFontOptions]} onChange={(value) => update("view.font_family_zh", value)} /></SettingRow>
-    <SettingRow title={message("view.interfaceFontEn")} description={message("view.interfaceFontEn.description")}><SystemFontPicker label={message("view.interfaceFontEn")} value={normalizeLanguageFont(settings?.["view.font_family_en"])} options={[{ get label() { return message("view.keepInterfaceFont"); }, value: "" }, ...englishFontOptions]} onChange={(value) => update("view.font_family_en", value)} /></SettingRow>
+    <SettingRow title={message("view.interfaceFontEn")} descriptionMode="details" description={message("view.interfaceFontEn.description")}><SystemFontPicker label={message("view.interfaceFontEn")} value={normalizeLanguageFont(settings?.["view.font_family_en"])} options={[{ get label() { return message("view.keepInterfaceFont"); }, value: "" }, ...englishFontOptions]} onChange={(value) => update("view.font_family_en", value)} /></SettingRow>
     <div className="settings-reading-preview" aria-label={message("view.interfaceFontPreview")} style={{ fontFamily: typography.interfaceFamily }}>文献库 · Library · 2026<small>{message("view.mixedPreview")}</small></div>
     <SettingRow title={message("view.fontSize")}>
       <Dropdown aria-label={message("view.fontSize")} selectedOptions={[fontSize]} value={viewFontSizeOptions.find((option) => option.value === fontSize)?.label ?? `${fontSize} px`}
@@ -45,7 +45,7 @@ export function ViewSettingsPanel({ onUpdateSetting, settings }: ViewSettingsPan
         {viewDisplayScaleOptions.map((option) => <Option key={option.value} value={option.value}>{option.label}</Option>)}
       </Dropdown>
     </SettingRow>
-    <SettingRow title={message("view.closeEmpty")} description={message("view.closeEmpty.description")}>
+    <SettingRow title={message("view.closeEmpty")} descriptionMode="details" description={message("view.closeEmpty.description")}>
       <Switch aria-label={message("view.closeEmpty")} checked={settings?.["view.close_empty_panels"] !== false} onChange={(_, data) => update("view.close_empty_panels", data.checked)} />
     </SettingRow>
     <h3 className="settings-group-title">{message("view.reading.heading")}</h3>

@@ -81,3 +81,41 @@ test("saving without testing does not register availability, and a failed re-tes
   expect(await screen.findByRole("alert")).toHaveTextContent("API 拒绝访问");
   expect(loadVerifiedModelProfiles()).toEqual([]);
 });
+
+test("focuses invalid settings and keeps credentials and raw service details out of feedback", async () => {
+  render(<ModelConnectionPanel onUpdateSetting={vi.fn()} />);
+  const save = screen.getByRole("button", { name: "保存并测试" });
+  fireEvent.click(save);
+  const key = screen.getByLabelText("API key");
+  await waitFor(() => expect(key).toHaveFocus());
+  expect(key).toHaveAttribute("aria-invalid", "true");
+  fireEvent.change(key, { target: { value: "fixture-key" } });
+  vi.mocked(directModelTransport).mockRejectedValueOnce(new Error("401 /private-route Authorization: Bearer fixture-key"));
+  fireEvent.click(save);
+  expect(await screen.findByRole("alert")).toHaveTextContent("API 拒绝访问");
+  expect(document.body).not.toHaveTextContent(/private-route|fixture-key/);
+  fireEvent.change(screen.getByLabelText("API 基础地址"), { target: { value: "wrong" } });
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.getByLabelText("API 基础地址")).toHaveFocus());
+  expect(directModelTransport).toHaveBeenCalledTimes(1);
+});
+
+test("a stopped test cannot register a late reply and can be retried once", async () => {
+  vi.mocked(hasDirectModelKey).mockResolvedValue(true);
+  let finish!: () => void;
+  vi.mocked(directModelTransport).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve("late");
+  }));
+  render(<ModelConnectionPanel onUpdateSetting={vi.fn()} />);
+  const save = screen.getByRole("button", { name: "保存并测试" });
+  fireEvent.click(save);
+  await waitFor(() => expect(directModelTransport).toHaveBeenCalledOnce());
+  expect(save).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "停止测试" }));
+  await act(async () => finish());
+  expect(await screen.findByText("已停止测试。")).toBeVisible();
+  expect(loadVerifiedModelProfiles()).toEqual([]);
+  fireEvent.click(save);
+  await screen.findByText(/连接成功/);
+  expect(directModelTransport).toHaveBeenCalledTimes(2);
+});

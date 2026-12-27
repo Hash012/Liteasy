@@ -24,6 +24,14 @@ export function ModelConnectionPanel({ settings = {}, onUpdateSetting, expandAdv
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   const [reply, setReply] = useState("");
+  const keyInput = useRef<HTMLInputElement>(null);
+  const endpointInput = useRef<HTMLInputElement>(null);
+  const modelInput = useRef<HTMLInputElement>(null);
+  const [invalid, setInvalid] = useState<"endpoint" | "key" | "model">();
+  useEffect(() => {
+    if (pending || !failed || !invalid) return;
+    ({ endpoint: endpointInput, key: keyInput, model: modelInput })[invalid].current?.focus();
+  }, [failed, invalid, pending]);
   const requestRef = useRef<AbortController>();
   const mountedRef = useRef(true);
   const [profileQuery, setProfileQuery] = useState("");
@@ -42,6 +50,7 @@ export function ModelConnectionPanel({ settings = {}, onUpdateSetting, expandAdv
 
   function update(patch: Partial<DirectModelConfig>) {
     if (patch.provider !== undefined || patch.endpoint !== undefined) setApiKey("");
+    setInvalid(undefined);
     setConfig((current) => ({ ...current, ...patch }));
     setMessage("");
     setReply("");
@@ -50,22 +59,35 @@ export function ModelConnectionPanel({ settings = {}, onUpdateSetting, expandAdv
     onUpdateSetting?.({ intent: "update_setting", target, value });
   }
   async function save(testConnection: boolean) {
+    if (requestRef.current || !onUpdateSetting) return;
+    setInvalid(undefined);
     setPending(true); setFailed(false); setMessage(""); setReply("");
     const controller = new AbortController();
     requestRef.current = controller;
     let testedConfig: DirectModelConfig | undefined;
+    let validationMessage = "";
     try {
       if (mode === "cloud") {
         apply("models.connection_mode", "cloud");
         setMessage("已切换为 Liteasy 云端模型，登录后可使用。");
         return;
       }
-      const valid = validateDirectModelConfig(config);
+      let valid: DirectModelConfig;
+      try {
+        valid = validateDirectModelConfig(config);
+      } catch (error) {
+        validationMessage = error instanceof Error ? error.message : "请检查模型配置。";
+        if (validationMessage.includes("地址")) setInvalid("endpoint");
+        if (validationMessage.includes("模型 ID")) setInvalid("model");
+        throw error;
+      }
       if (apiKey.trim()) {
         await saveDirectModelKey(valid, apiKey);
         if (mountedRef.current) { setApiKey(""); setHasKey(true); }
       } else if (directModelNeedsKey(valid) && !await hasDirectModelKey(valid)) {
-        throw new Error("请填写 API key；修改服务商或 API 地址后需要重新保存对应密钥。");
+        setInvalid("key");
+        validationMessage = "请填写 API key。修改服务商或 API 地址后需要重新保存对应密钥。";
+        throw new Error(validationMessage);
       }
       controller.signal.throwIfAborted();
       for (const command of directModelSettingCommands(valid)) onUpdateSetting?.(command);
@@ -77,7 +99,7 @@ export function ModelConnectionPanel({ settings = {}, onUpdateSetting, expandAdv
           model: valid.model, provider: valid.provider,
           prompt: "请只用一句简短中文确认你已准备好帮助阅读论文。",
           signal: controller.signal,
-          onDelta: (_delta, accumulated) => { if (mountedRef.current) setReply(accumulated); }
+          onDelta: (_delta, accumulated) => { if (mountedRef.current && !controller.signal.aborted) setReply(accumulated); }
         });
         controller.signal.throwIfAborted();
         if (!result.answer.trim()) throw new Error("模型返回了空响应，请检查配置后重新测试。");
@@ -88,7 +110,13 @@ export function ModelConnectionPanel({ settings = {}, onUpdateSetting, expandAdv
       if (testedConfig && !controller.signal.aborted) forgetVerifiedModel(modelProfileId(testedConfig));
       if (mountedRef.current) {
         setFailed(!controller.signal.aborted);
-        setMessage(controller.signal.aborted ? "已停止测试。" : error instanceof Error ? error.message : String(error));
+        setReply("");
+        // Transport failures may contain request headers, addresses or provider diagnostics.
+        const denied = error instanceof Error && /API 拒绝访问|\b(401|403)\b/.test(error.message);
+        const failure = denied ? "API 拒绝访问，请核对密钥和模型权限。" : testedConfig
+          ? "连接未成功，请检查服务地址、模型和网络后重试。"
+          : "配置未保存，请检查密钥和设备权限后重试。";
+        setMessage(controller.signal.aborted ? "已停止测试。" : validationMessage || failure);
       }
     } finally {
       if (mountedRef.current) setPending(false);
@@ -99,7 +127,7 @@ export function ModelConnectionPanel({ settings = {}, onUpdateSetting, expandAdv
     try {
       await deleteDirectModelKey(config);
       setHasKey(false); setApiKey(""); setFailed(false); setMessage("已删除此服务商与 API 地址对应的密钥。");
-    } catch (error) { setFailed(true); setMessage(error instanceof Error ? error.message : String(error)); }
+    } catch { setFailed(true); setMessage("密钥未删除，请检查设备权限后重试。"); }
   }
 
   return <div className="model-connection-panel">
@@ -109,7 +137,7 @@ export function ModelConnectionPanel({ settings = {}, onUpdateSetting, expandAdv
         options={[{ value: "direct", label: "自备 API key", description: "无需登录" }, { value: "cloud", label: "Liteasy 云端模型", description: "需要登录" }]} />
     </SettingRow>
     {mode === "direct" ? <>
-      {profiles.length ? <SettingRow title="已验证模型" description="可保留多个服务商、地址与模型；对话输入框可直接切换。">
+      {profiles.length ? <SettingRow title="已验证模型" descriptionMode="details" description="可保留多个服务商、地址与模型；对话输入框可直接切换。">
         <Combobox aria-label="载入已验证模型配置" disabled={pending} value={profileQuery} placeholder="选择已保存的模型配置"
           onChange={(event) => setProfileQuery(event.target.value)}
           onOptionSelect={(_, data) => {
@@ -127,17 +155,17 @@ export function ModelConnectionPanel({ settings = {}, onUpdateSetting, expandAdv
       {preset.docs ? <Button as="a" appearance="subtle" size="small" className="model-provider-docs"
         icon={<OpenRegular />} href={preset.docs} rel="noopener noreferrer" target="_blank">查看服务商 API 文档</Button> : null}
       <SettingRow title="API 基础地址" description={preset.hint ?? "保留服务商要求的版本路径；无需添加 /chat/completions 或 /messages。"}>
-        <Input aria-label="API 基础地址" disabled={pending} value={config.endpoint} onChange={(_event, data) => update({ endpoint: data.value })} placeholder="https://api.example.com/v1" />
+        <Input ref={endpointInput} aria-invalid={invalid === "endpoint"} aria-label="API 基础地址" disabled={pending} value={config.endpoint} onChange={(_event, data) => update({ endpoint: data.value })} placeholder="https://api.example.com/v1" />
       </SettingRow>
-      <SettingRow title="模型 ID" description="可选择建议值或填写账号中已开通的模型；Azure / 方舟可填写部署或接入点名称。">
-        <Combobox aria-label="模型 ID" disabled={pending} freeform value={config.model} selectedOptions={preset.models.includes(config.model) ? [config.model] : []}
+      <SettingRow title="模型 ID" descriptionMode="details" description="可选择建议值或填写账号中已开通的模型；Azure / 方舟可填写部署或接入点名称。">
+        <Combobox ref={modelInput} aria-invalid={invalid === "model"} aria-label="模型 ID" disabled={pending} freeform value={config.model} selectedOptions={preset.models.includes(config.model) ? [config.model] : []}
           onChange={(event) => update({ model: event.target.value })}
           onOptionSelect={(_, data) => { if (data.optionValue !== undefined) update({ model: data.optionValue }); }}>
           {preset.models.filter((model) => model.toLowerCase().includes(config.model.toLowerCase())).map((model) => <Option key={model} value={model}>{model}</Option>)}
         </Combobox>
       </SettingRow>
       <SettingRow title="API key" description={config.provider === "ollama" ? "本机 Ollama 不需要密钥。" : hasKey ? "此 API 地址已有密钥；留空即可保留，填写新值可替换。" : isTauri() ? "保存在此设备的系统凭据库中。" : "浏览器预览仅在当前页面会话保留密钥；关闭或刷新页面后需重新填写。"}>
-        <Input aria-label="API key" autoComplete="off" disabled={pending} type="password" value={apiKey} onChange={(_event, data) => setApiKey(data.value)} placeholder={hasKey ? "已保存，留空保留" : "输入 API key"} />
+        <Input ref={keyInput} aria-invalid={invalid === "key"} aria-label="API key" autoComplete="off" disabled={pending} type="password" value={apiKey} onChange={(_event, data) => { setApiKey(data.value); setInvalid(undefined); setMessage(""); }} placeholder={hasKey ? "已保存，留空保留" : "输入 API key"} />
       </SettingRow>
       <DisclosureSection title="高级设置" open={expandAdvanced || advancedOpen} onOpenChange={(open) => { if (!expandAdvanced) setAdvancedOpen(open); }}>
         <SettingRow title="API 协议">

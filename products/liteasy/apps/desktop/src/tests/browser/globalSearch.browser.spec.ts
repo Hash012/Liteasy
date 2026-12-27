@@ -74,7 +74,8 @@ test("title-only matches do not flood book results and reopening or focus does n
   await page.waitForTimeout(500); // Cross the controller's debounce to detect an unintended restart.
   await expect(dialog.locator(".global-search-hit")).toHaveCount(1);
   expect(await page.evaluate(() => (window as Window & { searchRestarts?: number }).searchRestarts)).toBe(0);
-  await dialog.getByRole("combobox", { name: "搜索范围" }).selectOption("body");
+  await dialog.getByRole("combobox", { name: "搜索范围" }).click();
+  await page.getByRole("option", { name: "正文", exact: true }).click();
   await expect(dialog.getByText(/已索引内容中未找到匹配项/)).toBeVisible();
 });
 
@@ -95,7 +96,8 @@ test("tag/format exclusions combine with regex and navigation paints only the ma
   await page.getByRole("button", { name: "搜索工作区", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "搜索工作区" });
   await dialog.getByRole("textbox", { name: "搜索词或引号短语" }).fill('/memory \\d+/i tag:精读 -tag:翻译 format:md');
-  await dialog.getByRole("combobox", { name: "搜索范围" }).selectOption("body");
+  await dialog.getByRole("combobox", { name: "搜索范围" }).click();
+  await page.getByRole("option", { name: "正文", exact: true }).click();
   await expect(dialog.locator(".global-search-hit")).toHaveCount(1);
   await expect(dialog.locator("mark")).toHaveText("memory 42");
   await dialog.locator(".global-search-hit").click();
@@ -128,7 +130,8 @@ test("visual filters select custom tags and multiple formats without memorizing 
   const dialog = page.getByRole("dialog", { name: "搜索工作区" });
   const query = dialog.getByRole("textbox", { name: "搜索词或引号短语" });
   await query.fill("memory");
-  await dialog.getByRole("combobox", { name: "搜索范围", exact: true }).selectOption("body");
+  await dialog.getByRole("combobox", { name: "搜索范围", exact: true }).click();
+  await page.getByRole("option", { name: "正文", exact: true }).click();
   await expect(dialog.locator(".global-search-hit")).toHaveCount(2);
   await dialog.getByRole("button", { name: "高级检索条件" }).click();
   await dialog.getByRole("combobox", { name: "包含标签", exact: true }).click();
@@ -160,4 +163,26 @@ test("visual filters select custom tags and multiple formats without memorizing 
   }
   await dialog.getByRole("button", { name: "清除筛选条件" }).click();
   await expect(query).toHaveValue("memory");
+});
+
+test("search scope closes before the search dialog and keeps its query across resize", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "搜索工作区", exact: true });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "搜索工作区" });
+  const input = dialog.getByRole("textbox", { name: "搜索词或引号短语" });
+  await input.fill("论文检索");
+  await page.setViewportSize({ width: 320, height: 360 });
+  const scope = dialog.getByRole("combobox", { name: "搜索范围" });
+  await scope.click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(scope).toBeFocused();
+  await expect(input).toHaveValue("论文检索");
+  await expect(dialog.getByRole("button", { name: "关闭全局搜索" })).toBeInViewport({ ratio: 0.99 });
+  await expect.poll(() => dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
 });
