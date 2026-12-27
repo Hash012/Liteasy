@@ -266,3 +266,39 @@ fn symlink_selection_and_replacement_cannot_redirect_a_grant() {
     drop(files);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn markdown_shell_handoff_checks_names_size_and_binary_input() {
+    let root = fixture();
+    let first = root.join("论文 初稿.MD");
+    let second = root.join("参考.markdown");
+    let binary = root.join("图.md");
+    let huge = root.join("百科.md");
+    fs::write(&first, "# 研究").unwrap();
+    fs::write(&second, [0xff, 0xfe, 65, 0]).unwrap();
+    fs::write(&binary, [1, 0, 2]).unwrap();
+    fs::File::create(&huge)
+        .unwrap()
+        .set_len(20 * 1024 * 1024 + 1)
+        .unwrap();
+    let mut files = OpenFiles::default();
+    let argv = [
+        OsString::from("Liteasy"),
+        first.into_os_string(),
+        second.into_os_string(),
+    ];
+    files.enqueue("local", paths_from_argv(argv, &root));
+    let batch = files.drain_current("local", "local");
+    assert_eq!(batch.files.len(), 2);
+    for file in &batch.files {
+        assert_eq!(file.format, "markdown");
+        assert!(files.read("remote", &file.id).is_err());
+        assert!(files.read("local", &file.id).is_ok());
+        files.release("local", &file.id);
+        assert!(files.read("local", &file.id).is_err());
+    }
+    assert!(files.select("local", &binary).is_err());
+    assert!(files.select("local", &huge).is_err());
+    drop(files);
+    fs::remove_dir_all(root).unwrap();
+}

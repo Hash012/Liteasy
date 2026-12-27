@@ -33,7 +33,7 @@ export function useOriginalFileOpenController(input: Input) {
   async function open(state: Session, file: OriginalFileDescriptor, diagnosticGeneration = localDiagnostics.getSnapshot().generation) {
     let retained = false;
     try {
-      const options = { format: file.format, isCurrent: () => valid(state) && localDiagnostics.getSnapshot().generation === diagnosticGeneration };
+      const options = { format: file.format === "markdown" ? undefined : file.format, isCurrent: () => valid(state) && localDiagnostics.getSnapshot().generation === diagnosticGeneration };
       const bytes = await localDiagnostics.measure("read_file", () => service.read(file), options);
       if (!valid(state)) return;
       if (file.format === "pdf") {

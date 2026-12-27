@@ -35,3 +35,16 @@ test("selects the native macOS title bar and preserves all other main window set
 test("validates native platform icons with the same resource gate as Windows", () => {
   expect(verifyTauriResources().checkedResources).toBe(7);
 });
+
+test("Windows advertises both Markdown extensions without claiming the default handler", () => {
+  const hook = fs.readFileSync(path.resolve("src-tauri/windows/installer-hooks.nsh"), "utf8");
+  const [install, uninstall] = hook.split("!macro NSIS_HOOK_PREUNINSTALL");
+  for (const suffix of [".md", ".markdown"]) {
+    const entry = 'HKCU "Software\\Classes\\' + suffix + '\\OpenWithProgids" "${PRODUCTNAME}.Markdown"';
+    expect(install).toContain("WriteRegStr " + entry);
+    expect(uninstall).toContain("DeleteRegValue " + entry);
+  }
+  expect(install).toContain('"$INSTDIR\\${MAINBINARYNAME}.exe" "%1"');
+  expect(uninstall).toContain("StrCmp $R9");
+  expect(hook).not.toMatch(/UserChoice|WriteReg\w+ HKCU "Software\\Classes\\\.(?:md|markdown)"/i);
+});

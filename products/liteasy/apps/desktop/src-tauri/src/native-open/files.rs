@@ -146,9 +146,12 @@ impl OpenFiles {
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if !matches!(format.as_str(), "pdf" | "epub") {
-            return Err("直接打开支持 PDF 和 EPUB；Markdown 请使用打开 Markdown。".into());
-        }
+        let format = match format.as_str() {
+            "pdf" | "epub" => format,
+            "md" | "markdown" if metadata.len() <= 20 * 1024 * 1024 => "markdown".into(),
+            "md" | "markdown" => return Err("Markdown 文件超过 20 MB，请拆分后打开。".into()),
+            _ => return Err("直接打开支持 PDF、EPUB 和 Markdown。".into()),
+        };
         let mut file = File::open(&path).map_err(|_| "无法读取原文件，请检查权限后重新选择。")?;
         let opened_metadata = file.metadata().map_err(|_| "无法读取原文件信息。")?;
         #[cfg(windows)]
@@ -160,6 +163,14 @@ impl OpenFiles {
         }
         let mut signature = [0_u8; 1024];
         let count = file.read(&mut signature).map_err(|_| "无法读取原文件。")?;
+        let prefix = &signature[..count];
+        if format == "markdown"
+            && prefix.contains(&0)
+            && !prefix.starts_with(&[0xff, 0xfe])
+            && !prefix.starts_with(&[0xfe, 0xff])
+        {
+            return Err("文件包含二进制内容，无法作为 Markdown 打开。".into());
+        }
         if (format == "pdf" && !signature[..count].windows(5).any(|bytes| bytes == b"%PDF-"))
             || (format == "epub" && !signature[..count].starts_with(b"PK\x03\x04"))
         {
