@@ -68,3 +68,16 @@ test("task rows retain actionable task status while conversation rows remain tit
   render(<AssistantHistoryPanel history={[{ ...session, kind: "artifact_generation", status: "failed" }]} />);
   expect(screen.getByRole("button", { name: "恢复会话：实验比较" })).toHaveTextContent("失败 ·");
 });
+
+test("archiving one of two identical titles moves keyboard focus to its neighbour", async () => {
+  const update = vi.fn();
+  const next = { ...session, id: "next" };
+  const open = vi.fn();
+  const { rerender } = render(<AssistantHistoryPanel history={[session, next]} onOpenSession={open} onUpdateSession={update} />);
+  await userEvent.click(screen.getAllByRole("button", { name: "管理 实验比较" })[0]);
+  await userEvent.click(screen.getByRole("menuitem", { name: "归档并保留运行" }));
+  expect(update).toHaveBeenCalledWith(session.id, { lifecycle: "archived" });
+  rerender(<AssistantHistoryPanel history={[next]} onOpenSession={open} onUpdateSession={update} />);
+  expect(open).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "打开会话：实验比较" })).toHaveFocus();
+});

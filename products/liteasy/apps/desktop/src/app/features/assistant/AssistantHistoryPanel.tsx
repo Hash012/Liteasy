@@ -1,5 +1,5 @@
 import { ActionButton as Button } from "../../shared/ui/productPrimitives";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Input, Checkbox } from "@fluentui/react-components";
 import { SearchRegular } from "@fluentui/react-icons";
 import type { AssistantSessionHistoryItem, AssistantSessionKind } from "./assistantSessionHistory";
@@ -58,12 +58,40 @@ export function AssistantHistoryPanel({ activeSessionId, history, kind, archived
     session.lifecycle !== "tombstoned" && (session.lifecycle === "archived") === archived &&
     session.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.updatedAt ?? b.createdAt ?? "").localeCompare(a.updatedAt ?? a.createdAt ?? ""));
-  return <div className="assistant-history-panel" aria-label="历史会话面板">
+  const panel = useRef<HTMLDivElement>(null);
+  const removing = useRef<{ id: string; index: number } | undefined>(undefined);
+  function rememberRow(id: string) {
+    removing.current = { id, index: visible.findIndex(item => item.id === id) };
+  }
+  const sessionActions: SessionActions = {
+    ...actions,
+    onUpdateSession: actions.onUpdateSession && ((id, patch) => {
+      if (patch.lifecycle) rememberRow(id);
+      actions.onUpdateSession?.(id, patch);
+    }),
+    onDeleteSession: actions.onDeleteSession && (async id => {
+      rememberRow(id);
+      try { await actions.onDeleteSession?.(id); }
+      catch (error) { removing.current = undefined; throw error; }
+    }),
+  };
+  useLayoutEffect(() => {
+    const row = removing.current;
+    if (!row || visible.some(item => item.id === row.id)) return;
+    removing.current = undefined;
+    const rows = panel.current?.querySelectorAll<HTMLButtonElement>(".assistant-history-restore");
+    const target = rows?.[Math.min(row.index, rows.length - 1)] ?? panel.current?.querySelector("input");
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest('[role="dialog"],[role="menu"],.assistant-session-management')) {
+      target?.focus();
+    }
+  });
+  return <div ref={panel} className="assistant-history-panel" aria-label="历史会话面板">
     <div className="assistant-history-title">{kind === "artifact_generation" ? "任务" : kind === "conversation" ? "对话" : "历史会话"}</div>
     <Input aria-label="搜索会话标题" placeholder="搜索标题" contentBefore={<SearchRegular />} value={query} onChange={(_, data) => setQuery(data.value)} />
     <Checkbox label="查看归档" checked={archived} onChange={(_, data) => { setLocalArchived(!!data.checked); onArchivedChange?.(!!data.checked); }} />
     {visible.length === 0 ? <div className="assistant-history-empty">暂无历史会话或匹配记录。</div> : <ul className="assistant-history-list">
-      {visible.map(session => <AssistantSessionRow key={session.id} session={session} active={session.id === activeSessionId} restore={!onOpenSession} onOpenSession={onOpenSession ?? onRestoreSession} {...actions} />)}
+      {visible.map(session => <AssistantSessionRow key={session.id} session={session} active={session.id === activeSessionId} restore={!onOpenSession} onOpenSession={onOpenSession ?? onRestoreSession} {...sessionActions} />)}
     </ul>}
   </div>;
 }

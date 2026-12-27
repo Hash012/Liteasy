@@ -239,3 +239,35 @@ for (const search of [false, true]) {
     expect(await page.evaluate(() => window.getSelection()?.toString().length)).toBeGreaterThan(0);
   });
 }
+
+test("a 320px desktop keeps the object, search, overflow and native controls separate", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto("/src/tests/browser/fixtures/workspace-shell.html?native&search&compact");
+  const bar = toolbar(page);
+  await expect(bar).toHaveAttribute("data-compact", "true");
+  const more = bar.getByRole("button", { name: "更多工作区操作" });
+  const title = bar.locator(".shell-workspace-title");
+  await expect(title).toHaveAttribute("title", /Lairmar/);
+  const parts = [title, bar.getByRole("button", { name: "搜索工作区" }), more, bar.getByRole("group", { name: "窗口控制" })];
+  let edge = 0;
+  for (const part of parts) {
+    await expect(part).toBeInViewport({ ratio: 0.99 });
+    const bounds = (await part.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(edge - 1);
+    edge = bounds.x + bounds.width;
+  }
+  await more.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "页面历史" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  await more.press("Enter");
+  await page.getByRole("menuitem", { name: "AI 工作台" }).click();
+  await expect(page.getByText("ai-panel")).toBeVisible();
+  await page.setViewportSize({ width: 400, height: 700 });
+  await expect(bar.getByRole("button", { name: "AI 工作台" })).toBeInViewport({ ratio: 0.99 });
+  await expect(more).toBeInViewport({ ratio: 0.99 });
+  await expect(title).toBeInViewport({ ratio: 0.99 });
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await expect(bar.getByRole("button", { name: "页面历史" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "AI 工作台" })).toBeVisible();
+});
