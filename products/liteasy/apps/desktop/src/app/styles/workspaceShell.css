@@ -153,7 +153,15 @@
   .shell-global-search .shell-global-search-label { display: none; }
 }
 
+.workspace-command-bar[data-compact] { gap: 2px; padding-inline: 2px; }
+.workspace-command-bar[data-compact].has-global-search { grid-template-columns: minmax(0, 1fr) var(--shell-icon-button) max-content; }
+.workspace-command-bar[data-compact] .shell-command-wing { padding: 0; gap: 2px; }
+.workspace-command-bar[data-compact] .shell-window-controls > button { width: 32px; min-width: 32px; }
+.workspace-command-bar[data-compact] .shell-navigation { gap: 0; }
+.workspace-command-bar[data-compact] .shell-window-error { max-width: 17vw; }
+
 @media (pointer: coarse) {
+  .workspace-command-bar[data-compact] .shell-window-controls > button { width: 44px; min-width: 44px; }
   .file-status-bar > button { min-height: 44px; min-width: 44px; height: auto; }
   .workspace-command-bar .shell-icon-button, .has-global-search .shell-global-search, .workspace-command-bar .shell-ai-button { min-width: 44px; min-height: 44px; }
   .app-frame.workspace-frame { --shell-top-height: 48px; --shell-icon-button: 44px; }

@@ -57,8 +57,12 @@
 .assistant-home .assistant-home-ask:hover { box-shadow: 0 0 0 3px var(--ai-focus-ring); }
 .assistant-home .assistant-history-restore { padding: 8px 10px; gap: 8px; color: var(--text-secondary); font-size: var(--fontSizeBase200); }
 .assistant-home .assistant-session-row-date { font-size: calc(11px * var(--app-font-ratio, 1)); }
-.assistant-home .assistant-session-management { opacity: .55; transition: opacity 150ms ease; }
-.assistant-home .assistant-history-item:is(:hover, :focus-within, :has([aria-expanded="true"])) .assistant-session-management { opacity: 1; }
+.assistant-history-item.active { border-inline-start: 3px solid var(--colorBrandStroke1); }
+@media (hover: hover) and (pointer: fine) {
+  .assistant-history-item:not(:hover, :focus-within, :has([aria-expanded="true"], [role="alert"], [role="status"])) .assistant-session-management > button {
+    opacity: 0;
+  }
+}
 .assistant-home .assistant-home-view-all { margin-top: 4px; padding: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--fontSizeBase200); text-decoration: none; }
 .assistant-home .assistant-home-view-all:hover { color: var(--ai-accent); background: var(--bg-hover); }
 .assistant-pane .assistant-home-empty, :is(.assistant-pane, .assistant-compact-popover) .assistant-history-empty { padding: 12px; border: 1px dashed var(--border-default); border-radius: 8px; background: var(--bg-sidebar); color: var(--text-muted); font-size: var(--fontSizeBase200); line-height: 1.6; }
@@ -66,7 +70,9 @@
 :is(.assistant-pane, .assistant-compact-popover) .assistant-history-title { font-size: var(--fontSizeBase300); font-weight: 600; }
 .assistant-pane > :is([role="alert"], .assistant-history-error), .assistant-pane > section [role="alert"] { padding: 10px 12px; border: 1px solid var(--notice-error-border); border-radius: 8px; background: var(--notice-error-bg); color: var(--notice-error-text); overflow-wrap: anywhere; }
 .assistant-history-error > .fui-Button { margin: 6px; }
-@media (hover: none), (pointer: coarse) { .assistant-home .assistant-session-management { opacity: 1; } }
+@media (pointer: coarse) {
+  .assistant-history-item .assistant-session-management > button { min-inline-size: 44px; min-block-size: 44px; }
+}
 
 
 .assistant-pane .assistant-target-tabs { display: flex; align-items: stretch; gap: 3px; padding: 3px; border-radius: 8px; background: var(--bg-app-shell); }

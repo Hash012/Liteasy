@@ -12,12 +12,13 @@ function Fixture() {
   const scheme = useApplicationColorScheme();
   const [selected, setSelected] = useState("");
   return <div className="app-frame workspace-frame">
-      <WorkspaceCommandBar onOpenSearch={location.search.includes("search") ? () => setSelected("global-search") : undefined} windowControls={location.search.includes("native") ? {
+      <WorkspaceCommandBar onOpenAi={location.search.includes("compact") ? () => setSelected("ai-panel") : undefined} onOpenSearch={location.search.includes("search") ? () => setSelected("global-search") : undefined} windowControls={location.search.includes("native") ? {
         customTitleBar: !location.search.includes("mac"), maximized,
         error: location.search.includes("close-error") ? "阅读进度尚未保存" : "",
         minimize: () => setSelected("minimize"),
         toggleMaximize: () => setMaximized((value) => !value), close: () => setSelected("close")
       } : undefined} state={{
+        onOpenPageHistory: location.search.includes("compact") ? () => setSelected("history-panel") : undefined,
         title: "Lairmar: Large Language Models with Episodic Memory Control — a long document title that must preserve the command area",
         actions: [
           { id: "search", label: "搜索", icon: "search", priority: 100, onSelect: () => setSelected("搜索") },
