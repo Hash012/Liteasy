@@ -831,6 +831,7 @@ export function useNotesController(input: {
     return entries.filter(({ item }) => search.matches(`${item.title}\n${item.text}\n${item.source}`, noteSearchMetadata(item)));
   }, [sources, references, query, availableItems]);
   const model: NotesViewModel = {
+    getCitationPapers: input.getPapers,
     scopeId: input.scopeId,
     boardTrash: input.boardTrash,
     folders,

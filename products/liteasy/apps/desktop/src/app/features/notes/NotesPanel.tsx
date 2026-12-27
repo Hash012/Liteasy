@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
-import { MarkdownLiveEditor } from "../markdown/MarkdownLiveEditor";
+import { NoteDocumentEditor } from "./PaperWritingBar";
+import { paperTemplate } from "./paperDraft";
 import { BoardTrashDialog } from "../boards/BoardTrashDialog";
 import type { ObjectEnvelope } from "../objects/object.types";
 import { useUiTranslation } from "../../shared/i18n/useUiTranslation";
@@ -245,6 +246,7 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
     path(a).localeCompare(path(b)),
   );
   const folder = model.folders.find((item) => item.folderId === model.folderId);
+  const manuscriptFolder = boards || folder?.external || model.folderId === NOTES_ROOT ? "default/note" : model.folderId;
   const filename = (item: NotesItem) =>
     /\.(md|markdown|canvas)$/i.test(item.title)
       ? item.title
@@ -401,6 +403,7 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
           <MenuPopover><MenuList>
             {workspace?.createBoard && <MenuItem icon={<AddRegular />} onClick={() => startBoard(boards ? model.folderId : "default/board")}>新建白板</MenuItem>}
             <MenuItem icon={<AddRegular />} onClick={() => beginDraft("")}>新建笔记</MenuItem>
+            <MenuItem icon={<NoteRegular />} disabled={Boolean(drafts[manuscriptFolder])} onClick={() => beginDraft(paperTemplate, undefined, manuscriptFolder)}>新建论文草稿</MenuItem>
             <MenuItem icon={<FolderAddRegular />} onClick={() => startFolder()}>新建目录</MenuItem>
           </MenuList></MenuPopover>
         </Menu>
@@ -640,7 +643,7 @@ function NotesPanelContent({ model, workspace }: { model: NotesViewModel; worksp
                   }} />
               </label>
               <ReferenceSourceContext.Provider value={editingItem ? liteasyPath(model.scopeId ?? "local", editingItem.target) : undefined}>
-                {workspace ? <MarkdownLiveEditor splitSource documentKey={`draft:${draftFolderId}:${currentDraft?.id}`} label="笔记正文" value={draft} onChange={setDraft} />
+                {workspace ? <NoteDocumentEditor getCitationPapers={model.getCitationPapers} documentKey={`draft:${draftFolderId}:${currentDraft?.id}`} label="笔记正文" value={draft} onChange={setDraft} />
                   : <MarkdownEditor documentKey={`draft:${draftFolderId}:${currentDraft?.id}`} label="笔记正文" value={draft} onChange={setDraft} />}
               </ReferenceSourceContext.Provider>
               <div>

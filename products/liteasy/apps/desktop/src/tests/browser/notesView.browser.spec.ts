@@ -117,7 +117,7 @@ test("folder context actions create notes in the target folder and send its cont
   const add = notes.getByRole("button", { name: "新建", exact: true });
   await add.click();
   const creationMenu = page.getByRole("menu");
-  await expect(creationMenu.getByRole("menuitem")).toHaveText(["新建白板", "新建笔记", "新建目录"]);
+  await expect(creationMenu.getByRole("menuitem")).toHaveText(["新建白板", "新建笔记", "新建论文草稿", "新建目录"]);
   await creationMenu.getByRole("menuitem", { name: "新建目录", exact: true }).click();
   await notes.getByRole("textbox", { name: "目录名称" }).fill("待整理");
   await notes.getByRole("button", { name: "创建目录", exact: true }).click();

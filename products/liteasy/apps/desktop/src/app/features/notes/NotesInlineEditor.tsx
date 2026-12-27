@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, Input } from "@fluentui/react-components";
-import { MarkdownLiveEditor } from "../markdown/MarkdownLiveEditor";
+import { NoteDocumentEditor } from "./PaperWritingBar";
 import { visualEditorDrafts } from "../visual-blocks/visualEditorDrafts";
 import type { NotesItem, NotesViewModel } from "./notes.types";
 
@@ -131,7 +131,7 @@ export function NotesInlineEditor({ item, model, path, onActions }: {
       <Input value={draft.title} maxLength={Math.max(100, item.title.length)} disabled={Boolean(recovery)}
         onChange={(_, data) => setDraft((previous) => ({ ...previous, title: data.value }))} />
     </label>
-    <MarkdownLiveEditor splitSource documentKey={path} label="笔记正文" value={draft.text} readOnly={Boolean(recovery)}
+    <NoteDocumentEditor getCitationPapers={model.getCitationPapers} documentKey={path} label="笔记正文" value={draft.text} readOnly={Boolean(recovery)}
       onChange={(text) => setDraft((previous) => ({ ...previous, text }))}
       previewProps={{ paperAnchors: item.paperAnchors ?? item.object?.paperAnchors }} />
     {recovery ? <div role="status">
