@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       windows:
-        description: Windows x64 installer
+        description: Windows x64 installer (Preview on non-default branches)
         type: boolean
         default: false
       macos:
@@ -27,6 +27,9 @@ on:
 permissions:
   contents: read
 
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
 jobs:
   select:
     name: Check version and selected platforms
@@ -35,6 +38,7 @@ jobs:
     outputs:
       desktop: ${{ steps.plan.outputs.desktop }}
       windows: ${{ steps.plan.outputs.windows }}
+      preview: ${{ steps.plan.outputs.preview }}
       candidates: ${{ steps.plan.outputs.candidates }}
       android: ${{ steps.plan.outputs.android }}
     steps:
@@ -42,17 +46,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Require the default branch or a tag reachable from it
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" && "$GITHUB_REF_TYPE" != tag ]]; then
-            echo "Choose the default branch or a tag on its history." >&2
-            exit 1
-          fi
-          git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
       - id: plan
         run: node .github/scripts/installer-policy.mjs
+      - name: Require the default branch or a tag on its history for standard builds
+        if: steps.plan.outputs.preview != 'true'
+        run: git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
 
   test-desktop:
     needs: select
@@ -67,6 +65,7 @@ jobs:
     uses: ./.github/workflows/desktop-windows.yml
     with:
       build-installer: true
+      preview: ${{ needs.select.outputs.preview == 'true' }}
 
   build-candidates:
     needs: [select, test-desktop]

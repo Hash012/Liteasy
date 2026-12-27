@@ -11,7 +11,7 @@ description: 修改 Liteasy 仓库、编写测试、准备提交或 PR、推送�
 
 ## 先确认实际检查范围
 
-在仓库根执行 `git status --short --branch`、`git diff` 和 `git diff --cached`，另读相关未跟踪文件。准备 PR 时先确认目标引用，令 `base` 指向已核实的本地目标分支或 SHA，用 `git diff --name-status "$base"...HEAD` 补查已提交改动，按合并后的范围选择测试。遵守 [仓库规范](../../../AGENTS.md) 的分支与工作树授权要求。下面的 [agent-check](../../../development/scripts/README.md#agent-改动检查) 使用本地引用，既不抓取远端，也不提交、切换分支或发布 PR。
+在仓库根执行 `git status --short --branch`、`git diff` 和 `git diff --cached`，另读相关未跟踪文件。准备 PR 时先确认目标引用，令 `base` 指向已核实的本地目标分支或 SHA，用 `git diff --name-status "$base"...HEAD` 补查已提交改动，按合并后的范围选择测试。可按[仓库规范](../../../AGENTS.md)自行创建分支或工作树隔离变更。下面的 [agent-check](../../../development/scripts/README.md#agent-改动检查) 使用本地引用，既不抓取远端，也不提交、切换分支或发布 PR。
 
 | 时机 | 运行方式 |
 | --- | --- |
@@ -58,7 +58,7 @@ description: 修改 Liteasy 仓库、编写测试、准备提交或 PR、推送�
 
 ## 验证 CI 本身
 
-先用 `node development/scripts/agent-check.mjs ci --base "$base" --json` 检查实际输入和选中任务。按[本地预览与复现](../../../docs/engineering/desktop-ci.md#本地预览与复现)准备各应用依赖。以下命令从仓库根运行。使用独立检出环境时，遵守仓库的分支和工作树授权规则。在 `ci` 子命令后增加 `--run` 可执行可用的本地选测。逐项核对未执行和需要原生环境的任务。同一应用的浏览器验证会争用端口。
+先用 `node development/scripts/agent-check.mjs ci --base "$base" --json` 检查实际输入和选中任务。按[本地预览与复现](../../../docs/engineering/desktop-ci.md#本地预览与复现)准备各应用依赖。以下命令从仓库根运行。使用独立检出环境时，验证后清理自己创建的临时工作树。在 `ci` 子命令后增加 `--run` 可执行可用的本地选测。逐项核对未执行和需要原生环境的任务。同一应用的浏览器验证会争用端口。
 
 | 要验证的行为 | 执行入口和证据 |
 | --- | --- |
@@ -109,7 +109,7 @@ node ../../../../.github/scripts/check-clean.mjs package-lock.json src-tauri/Car
 ## 手动打包与验收
 
 - 普通分支推送及 Draft 不启动验证，正式 PR 以当前合并候选的 `CI ready` 为准。提交消息、PR 标题、正文与标签不能触发安装包。
-- 交付时通过 [Build](../../../.github/workflows/build.yml) 手动选择默认分支或该分支历史中的标签，明确勾选所需平台。仅制作候选包时同样按实际平台检查报告。
+- 通过 [Build](../../../.github/workflows/build.yml) 手动勾选所需平台。默认分支及其历史上的标签可构建各平台。其他分支只选 Windows，下载并核对与目标提交匹配的 Preview 验收包。按实际平台检查报告。
 - 缺少本地工具或 Windows 环境时，记录未验证项，并使用现有 CI 验证。Linux 或不同工具链检查通过不能表述为 Windows Installer 已通过。
 
 ## 结果说明

@@ -9,11 +9,20 @@ try {
   New-Item -ItemType Directory -Force -Path $output | Out-Null
   $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
   if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid installer version: $version" }
-  $installer = [System.IO.Path]::GetFullPath("src-tauri/target/release/bundle/nsis/Liteasy_${version}_x64-setup.exe")
-  $release = [System.IO.Path]::GetFullPath("src-tauri/target/release/liteasy-desktop.exe")
+  $preview = $env:LITEASY_WINDOWS_PREVIEW -eq "true"
+  $product = if ($preview) { "LiteasyPreview" } else { "Liteasy" }
+  $binary = if ($preview) { "liteasy-preview.exe" } else { "liteasy-desktop.exe" }
+  $installer = [System.IO.Path]::GetFullPath("src-tauri/target/release/bundle/nsis/${product}_${version}_x64-setup.exe")
+  if ($preview) {
+    if ($env:GITHUB_SHA -notmatch '^[0-9a-f]{40}$') { throw "Missing Preview revision." }
+    $name = "Liteasy-$version-preview-$($env:GITHUB_SHA.Substring(0, 8))-x64-setup.exe"
+    Rename-Item -LiteralPath $installer -NewName $name
+    $installer = Join-Path (Split-Path $installer -Parent) $name
+  }
+  $release = [System.IO.Path]::GetFullPath("src-tauri/target/release/$binary")
   $installDirectory = Join-Path $env:RUNNER_TEMP "liteasy-installer-smoke-$([Guid]::NewGuid())"
-  $installed = Join-Path $installDirectory "liteasy-desktop.exe"
-  $report = [ordered]@{ version = $version; commit = $env:GITHUB_SHA; installerSha256 = (Get-FileHash $installer -Algorithm SHA256).Hash; installerBytes = (Get-Item $installer).Length }
+  $installed = Join-Path $installDirectory $binary
+  $report = [ordered]@{ product = $product; version = $version; commit = $env:GITHUB_SHA; installerSha256 = (Get-FileHash $installer -Algorithm SHA256).Hash; installerBytes = (Get-Item $installer).Length }
   try {
     # NSIS requires /D last, without quoting, even when the directory has spaces.
     $setup = Start-Process -FilePath $installer -ArgumentList "/S /D=$installDirectory" -PassThru
@@ -68,5 +77,6 @@ try {
   if (-not $report.uninstalled) { throw "Installed executable remained after uninstallation." }
   if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $report.installerSha256) { throw "Installer changed during verification." }
   "installer=$installer" >> $env:GITHUB_OUTPUT
+  "preview=$($preview.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
   "Installed v$version, verified bundled UI and native IPC, then uninstalled successfully." >> $env:GITHUB_STEP_SUMMARY
 } finally { Pop-Location }

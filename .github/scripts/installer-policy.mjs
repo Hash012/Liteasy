@@ -62,11 +62,25 @@ function main() {
     throw new Error("Installer policy could not read a valid GitHub event.");
   }
   const plan = selectBuild(process.env.GITHUB_EVENT_NAME, event);
+  const { GITHUB_REF: ref, DEFAULT_BRANCH: branch } = process.env;
+  assert.ok(branch, "Cannot identify the default branch.");
+  assert.match(ref ?? "", /^refs\/(heads|tags)\/.+$/, "Build requires a branch or tag.");
+  const preview = ref.startsWith("refs/heads/") && ref !== "refs/heads/" + branch;
+  if (preview) {
+    assert.ok(plan.windows && !plan.candidates && !plan.android,
+      "On a preview branch, select Windows only. Other platforms require the default branch or a tag on its history.");
+  }
   if (process.argv[2] === "require-success") {
     // Recompute the requested set from the original dispatch, independently of job outputs.
-    requireBuildSuccess(plan, JSON.parse(process.env.CI_RESULTS ?? "{}"));
+    const results = JSON.parse(process.env.CI_RESULTS ?? "{}");
+    assert.equal(results.select?.outputs?.preview, String(preview), "Build channel differs from the requested revision");
+    requireBuildSuccess(plan, results);
+    if (plan.windows) {
+      assert.equal(results["build-windows"].outputs.preview, String(preview), "Unexpected Windows installer channel");
+    }
     if (process.env.GITHUB_STEP_SUMMARY) {
-      const lines = ["Build · " + process.env.GITHUB_SHA];
+      const lines = [(preview ? "Windows Preview · " : "Build · ") + process.env.GITHUB_SHA];
+      if (preview) lines.push("- 仅供合入前验收。请在测试账号下使用独立样例资料，勿连接日常资料库。");
       if (plan.windows) lines.push("- Windows · 最终静态资源中文 PDF 阅读、宿主测试、NSIS 安装启动卸载和上传通过。");
       if (plan.candidates) lines.push("- " + plan.candidates + " · 已核对候选包结构、版本和校验和，未验证安装和阅读。");
       if (plan.android) lines.push("- Android · 调试包与设备测试包已上传，未进行真机验收。");
@@ -74,7 +88,7 @@ function main() {
     }
     return;
   }
-  const lines = Object.entries(plan).map(([key, value]) => `${key}=${value}\n`);
+  const lines = Object.entries({ ...plan, preview }).map(([key, value]) => `${key}=${value}\n`);
   appendFileSync(process.env.GITHUB_OUTPUT, lines.join(""));
 }
 
