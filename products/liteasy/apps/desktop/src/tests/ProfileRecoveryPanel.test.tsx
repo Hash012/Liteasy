@@ -22,3 +22,20 @@ test("late preview cancels its old scope and cannot expose another partition", a
   await expect(pending).rejects.toThrow("账户已切换");
   expect(transport).toHaveBeenCalledWith("local_recovery_cancel", { scope: "old", planId: "old-plan" });
 });
+
+test("preview focuses cancellation and Escape discards only the current plan", async () => {
+  const preview = { planId: "plan-a", targetPath: "/copy", restored: false, scopeId: "local", fileCount: 2, totalBytes: 512, exclusions: [] };
+  const service = { prepare: vi.fn().mockResolvedValue(preview), cancel: vi.fn().mockResolvedValue(undefined),
+    commit: vi.fn(), openProfile: vi.fn() };
+  render(<ProfileRecoveryPanel scopeId="local" service={service} />);
+  const trigger = screen.getByRole("button", { name: "预览本地恢复备份" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const cancel = await screen.findByRole("button", { name: "取消恢复预览" });
+  await waitFor(() => expect(cancel).toHaveFocus());
+  fireEvent.keyDown(cancel, { key: "Escape" });
+  await waitFor(() => expect(trigger).toHaveFocus());
+  expect(service.cancel).toHaveBeenCalledWith("plan-a");
+  expect(service.commit).not.toHaveBeenCalled();
+  expect(service.openProfile).not.toHaveBeenCalled();
+});

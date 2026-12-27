@@ -24,3 +24,12 @@
 @keyframes onboarding-copy-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes onboarding-countdown { to { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .onboarding-spotlight, .fui-DialogSurface.onboarding-card { transition: none; } .onboarding-copy, .onboarding-timer { animation: none; } }
+
+@media (max-width: 420px), (max-height: 460px) {
+  .fui-DialogSurface.onboarding-card { display: flex; flex-direction: column; padding: 12px; }
+  .onboarding-copy { min-block-size: 56px; overflow-y: auto; overscroll-behavior: contain; }
+  .onboarding-card-header, .onboarding-progress, .onboarding-actions { flex: 0 0 auto; }
+  .onboarding-progress { margin-block: 8px; }
+  .onboarding-actions { margin-block-start: 8px; flex-wrap: wrap; }
+  .onboarding-actions > button { min-width: 0; }
+}

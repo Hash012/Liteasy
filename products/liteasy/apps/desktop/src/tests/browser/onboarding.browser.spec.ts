@@ -11,7 +11,7 @@ test("first-run spotlight teaches real controls, stays in the viewport and can r
   const tour = page.getByRole("dialog", { name: "Liteasy 新手导览" });
   await expect(tour).toBeVisible();
   await expect(tour.getByRole("button", { name: "上一步" })).toBeDisabled();
-  const steps = ["library", "reader", "notes", "search", "settings", "inbox", "assistant", "context", "runs", "finish"];
+  const steps = ["library", "reader", "notes", "search", "settings", "inbox", "assistant", "context", "ai-workbench", "runs", "finish"];
   for (const [index, id] of steps.entries()) {
     const ring = page.locator(`[data-tour-target="${id}"]`);
     await expect(ring).toBeVisible();
@@ -52,13 +52,16 @@ test("first-run spotlight teaches real controls, stays in the viewport and can r
   }
   await tour.getByRole("button", { name: "开始使用", exact: true }).click();
   await expect(tour).toHaveCount(0);
-  const layout = await page.evaluate(() => JSON.parse(localStorage.getItem("liteasy.ui.dock-layout.v3")!));
-  expect(layout.regions.left.itemIds).toEqual(expect.arrayContaining(["library", "notes", "artifact-library"]));
-  expect(layout.regions.right.itemIds).toContain("assistant");
-  expect(layout.regions.main.itemIds).toContain("inbox");
-  expect(layout.regions.bottom.itemIds).toEqual(expect.arrayContaining(["workflow-runs"]));
-  await expect(page.locator('[data-region="bottom"]')).toBeVisible();
-  await page.getByRole("button", { name: "收起左栏面板" }).click();
+  // The dock now keeps its active layout in memory. Check mounted hosts, including inactive tabs.
+  for (const [region, items] of Object.entries({
+    left: ["library", "notes", "artifact-library"], right: ["assistant"], main: ["inbox", "workflow-runs", "help"]
+  })) {
+    for (const item of items) await expect(page.locator(`[data-region="${region}"] [data-tour-page="${item}"]`)).toHaveCount(1);
+  }
+  await expect(page.locator('[data-region="bottom"] [data-tour-page="workflow-runs"]')).toHaveCount(0);
+  await expect(page.locator('[data-region="main"]')).toBeVisible();
+  await page.getByRole("button", { name: "关闭左栏面板中的所有页面" }).click();
+  await expect(page.locator('[data-region="left"] [data-tour-page="library"]')).toHaveCount(0);
   await page.getByRole("button", { name: "播放新手导览", exact: true }).click();
   await expect(page.locator('[data-tour-target="library"]')).toBeVisible();
   await expect(page.locator('[data-region="left"]')).toBeVisible();
@@ -74,26 +77,47 @@ test("replay preserves an unsaved note while normalizing a moved help page", asy
   await page.addInitScript(() => {
     localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true");
     localStorage.setItem("liteasy.onboarding.v1", JSON.stringify({ version: 1, status: "dismissed" }));
-    localStorage.setItem("liteasy.ui.dock-layout.v3", JSON.stringify({ version: 3,
-      regions: { left: { itemIds: ["notes"], activeItemId: "notes" }, main: { itemIds: [], activeItemId: null }, right: { itemIds: ["help", "assistant"], activeItemId: "help" }, bottom: { itemIds: [], activeItemId: null } },
-      horizontalOrder: ["right", "main", "left"], bottomOrder: ["bottom"], regionWidths: { left: 45, right: 35, main: 20 },
-    }));
   });
   await page.goto("/");
   const nav = page.getByRole("navigation", { name: "左边栏导航" });
+  await nav.getByRole("button", { name: "笔记与白板", exact: true }).click();
   const notes = page.getByRole("region", { name: "笔记", exact: true });
   await notes.getByRole("button", { name: "新建", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
   const source = page.locator(".note-editor-workspace").getByRole("textbox", { name: "Markdown 源码", exact: true });
   await source.fill("不要丢掉的草稿\n\nThis is my own research.");
   await page.keyboard.press("F1");
+  await page.locator("#dock-tab-main-settings").press("Alt+Shift+ArrowRight", { timeout: 10000 });
+  await expect(page.locator('[data-region="right"]').getByRole("region", { name: "帮助", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "播放新手导览", exact: true }).click({ timeout: 10000 });
   await expect(page.locator('[data-tour-target="library"]')).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.locator('[data-region="main"] [data-tour-page="help"]')).toBeVisible();
-  await nav.getByRole("button", { name: "笔记与白板", exact: true }).click();
-  await notes.getByRole("button", { name: "新建", exact: true }).click({ timeout: 10000 });
-  await page.getByRole("menuitem", { name: "新建笔记", exact: true }).click();
+  const main = page.locator('[data-region="main"]');
+  await expect(main.getByRole("region", { name: "帮助", exact: true })).toBeVisible();
+  const editor = main.getByRole("tab", { name: "笔记编辑", exact: true });
+  if (await editor.isVisible()) await editor.click();
+  else {
+    await main.getByRole("button", { name: "主内容区所有标签页" }).click();
+    await page.getByRole("menuitem", { name: "笔记编辑", exact: true }).click();
+  }
   await expect(source).toContainText("不要丢掉的草稿");
   await expect(source).toContainText("This is my own research.");
+});
+
+test("a short narrow tour keeps navigation visible and resets reading position between steps", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("liteasy.account.suppress-login-reminder.v1", "true"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "开始导览", exact: true }).click();
+  await page.setViewportSize({ width: 320, height: 340 });
+  const card = page.getByRole("dialog", { name: "Liteasy 新手导览" });
+  const copy = card.locator(".onboarding-copy");
+  await expect(card.getByRole("button", { name: "退出导览" })).toBeInViewport({ ratio: 0.99 });
+  await copy.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await expect(card.getByRole("button", { name: "下一步" })).toBeInViewport({ ratio: 0.99 });
+  await page.keyboard.press("ArrowRight");
+  await expect(card.getByRole("progressbar")).toHaveAttribute("aria-valuetext", /第 2 步/);
+  await expect(card.getByRole("heading")).toBeFocused();
+  expect(await copy.evaluate(node => node.scrollTop)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(card).toBeHidden();
 });

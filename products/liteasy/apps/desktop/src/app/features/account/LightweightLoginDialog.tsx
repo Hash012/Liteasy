@@ -73,7 +73,7 @@ export function LightweightLoginDialog({
       </form>
     </>}
     {accountPending ? <InlineNotice intent="busy" message="正在等待登录结果…" /> : null}
-    {accountMessage ? <InlineNotice message={accountMessage} /> : null}
+    {!accountPending && accountMessage ? <InlineNotice message={accountMessage} /> : null}
     <Checkbox label="不再提醒" onChange={(_, data) => onToggleSuppressReminder(data.checked === true)} />
   </ModalSurface>;
 }

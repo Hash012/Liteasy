@@ -65,7 +65,11 @@ function TourSurface({ model }: { model: OnboardingModel & { index: number } }) 
   const title = useRef<HTMLHeadingElement>(null);
   const geometry = useSpotlight(step.target, card);
   const last = model.index === onboardingSteps.length - 1;
-  useLayoutEffect(() => { title.current?.focus({ preventScroll: true }); }, [model.index]);
+  useLayoutEffect(() => {
+    if (card.current) card.current.scrollTop = 0;
+    if (title.current?.parentElement) title.current.parentElement.scrollTop = 0;
+    title.current?.focus({ preventScroll: true });
+  }, [model.index]);
   return <DialogSurface ref={card} className="onboarding-card" data-onboarding-tour="true" aria-label="Liteasy 新手导览" aria-describedby="onboarding-description"
     style={{ left: geometry.card.left, top: geometry.card.top }}
     backdrop={{ appearance: "transparent", className: "onboarding-backdrop", children: geometry.target
@@ -79,7 +83,7 @@ function TourSurface({ model }: { model: OnboardingModel & { index: number } }) 
     <div className="onboarding-card-header"><span>认识 Liteasy</span><span>{model.index + 1} / {onboardingSteps.length}</span>
       <Tooltip content="退出导览 · Esc" relationship="label"><Button appearance="subtle" aria-label="退出导览" icon={<DismissRegular />} onClick={() => model.close()} /></Tooltip>
     </div>
-    <div className="onboarding-progress" role="progressbar" aria-label="导览进度" aria-valuemin={0} aria-valuemax={onboardingSteps.length} aria-valuenow={model.index + 1}>
+    <div className="onboarding-progress" role="progressbar" aria-label="导览进度" aria-valuemin={0} aria-valuemax={onboardingSteps.length} aria-valuenow={model.index + 1} aria-valuetext={`第 ${model.index + 1} 步，共 ${onboardingSteps.length} 步，${step.title}`}>
       {onboardingSteps.map((item, index) => <span key={item.id} className={index <= model.index ? "is-complete" : ""} />)}
     </div>
     <div className="onboarding-copy" key={step.id}>

@@ -122,6 +122,21 @@ describe("AppDialogs", () => {
     expect(onSkipLogin).toHaveBeenCalledTimes(1);
   });
 
+  test("keeps a local exit during sign-in and replaces stale notices with the current result", async () => {
+    const onSkipLogin = vi.fn();
+    const props = createProps({ loginDialogOpen: true, accountPending: true, accountMessage: "上次登录失败",
+      controlPlaneEndpoint: "https://api.liteasy.example", onSkipLogin });
+    const view = render(<AppDialogs {...props} />);
+    const dialog = await readyModal("轻量登录面板");
+    expect(within(dialog).getByRole("button", { name: "使用系统浏览器登录" })).toBeDisabled();
+    expect(within(dialog).queryByText("上次登录失败")).toBeNull();
+    expect(within(dialog).getByText(/正在等待登录结果/)).toBeVisible();
+    view.rerender(<AppDialogs {...props} accountPending={false} accountMessage="授权已取消" />);
+    expect(within(dialog).getByText("授权已取消")).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: /跳过/ }));
+    expect(onSkipLogin).toHaveBeenCalledOnce();
+  });
+
   test("uses system-browser login without exposing password fields for a production endpoint", async () => {
     const user = userEvent.setup();
     const onSubmitSystemBrowserLogin = vi.fn();

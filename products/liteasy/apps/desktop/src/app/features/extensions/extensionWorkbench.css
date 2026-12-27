@@ -22,6 +22,11 @@
 .extension-library-card p { color:var(--colorNeutralForeground2); font-size:13px; line-height:1.65; }
 
 .extension-page > header { flex-wrap: wrap; }
+.extension-page > header > div, .extension-page > h1 { min-inline-size: 0; overflow-wrap: anywhere; }
+@container extension (max-width: 420px) {
+  .extension-page > header { gap: 8px; margin-block-end: 12px; }
+  .extension-page > header > div { flex-basis: 100%; }
+}
 .extension-page :is(.extension-library-card, .workflow-run-layout > *) { min-width: 0; overflow-wrap: anywhere; }
 .extension-library-card { box-shadow: var(--shadow-card); }
 .extension-page > p[role="status"] { padding: 12px; border: 1px dashed var(--border-default); border-radius: 8px; color: var(--text-muted); }
