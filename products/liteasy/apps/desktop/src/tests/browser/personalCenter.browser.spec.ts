@@ -23,3 +23,22 @@ for (const theme of ["light", "dark"]) test(`offline personal center edits struc
   await page.getByRole("button", { name: "删除偏好：优先列出关键结论" }).click();
   await expect(page.getByLabel("已记住的偏好")).not.toContainText("优先列出关键结论");
 });
+
+for (const width of [320, 720, 1280]) test(`personal center keeps one content column across sections at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 700 });
+  await page.goto("/src/tests/browser/fixtures/personal-center.html?long");
+  const pane = page.locator(".pane-body");
+  const profile = page.getByRole("region", { name: "个人中心", exact: true });
+  const tabs = profile.getByRole("tablist");
+  await expect(tabs).toBeVisible();
+  const column = await tabs.boundingBox();
+  for (const label of ["研究档案", "已记偏好", "空间与操作", "我的组织", "数据管理"]) {
+    await tabs.getByRole("tab", { name: label }).click();
+    const section = profile.locator(".profile-section").and(page.getByRole("region", { name: label, exact: true }));
+    await expect(section).toBeAttached();
+    const rect = await section.evaluate((node) => node.getBoundingClientRect().toJSON());
+    expect(rect.x).toBeCloseTo(column!.x, 0);
+    expect(rect.width).toBeCloseTo(column!.width, 0);
+    expect(await pane.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+  }
+});

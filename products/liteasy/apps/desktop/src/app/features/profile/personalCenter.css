@@ -47,3 +47,23 @@
 .profile-page .profile-personalization { border:0; background:transparent; padding:0; }
 .profile-page .personal-profile-fieldset { border:0; border-top:1px solid var(--colorNeutralStroke2); border-radius:0; padding:16px 0; }
 @container (min-width:600px) { .profile-page .personal-profile-inline-controls { grid-template-columns:1fr 1fr; } }
+
+/* The host owns scrolling. Keep its content width when switching to shorter tabs. */
+.pane-body:has(> .profile-page) { scrollbar-gutter: stable; }
+.profile-page > :is(.profile-identity, .profile-personalization, [role="tablist"], .profile-section),
+.profile-page .personal-profile-fieldset {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  margin-inline: 0;
+}
+.profile-page :is(.profile-identity-text, .profile-interest-tags > span, .profile-memory-card-heading, .space-operations) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile-page .profile-section > .organization-sidebar-panel { padding-inline: 0; }
+.profile-page .personal-profile-form { grid-template-columns: minmax(0, 1fr); }
+.profile-page .profile-stats { flex-wrap: wrap; }
+@container (max-width: 300px) {
+  .profile-page .profile-memory-toolbar > .fui-Input { flex-basis: 100%; }
+}
