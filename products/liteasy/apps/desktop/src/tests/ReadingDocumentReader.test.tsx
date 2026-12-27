@@ -109,3 +109,19 @@ describe("ReadingDocumentReader", () => {
     expect(screen.getByRole("navigation", { name: "章节目录" })).toBeInTheDocument();
   });
 });
+
+test("Markdown fragments resolve across chapters and focus the requested duplicate heading", async () => {
+  const chapters = [
+    { ...book.chapters[0], content: "# 研究\n\n[定位](#%E8%AF%81%E6%8D%AE-1)\n\n~~~md\n## 不入目录\n~~~" },
+    { ...book.chapters[1], content: "## **证据**\n\n段落\n\n### 证据" }
+  ];
+  render(reader("outline", "local", { ...book, chapters }));
+  expect(screen.queryByRole("button", { name: "不入目录" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: "证据" })).toHaveLength(2);
+  fireEvent.click(screen.getByRole("link", { name: "定位" }));
+  await waitFor(() => expect(screen.getByRole("heading", { level: 3 })).toHaveFocus());
+  expect(screen.getAllByRole("button", { name: "证据" })[1]).toHaveAttribute("aria-current", "location");
+  fireEvent.click(screen.getAllByRole("button", { name: "证据" })[0]);
+  await waitFor(() => expect(screen.getByRole("heading", { level: 2 })).toHaveFocus());
+  expect(location.hash).toBe("");
+});

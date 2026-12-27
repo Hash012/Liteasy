@@ -2594,16 +2594,6 @@
     {
       "file": "src/app/features/reading-library/ReadingDocumentReader.tsx",
       "rule": "native-interaction",
-      "detail": "<button aria-current={item.chapterId === chapter.id ? \"location\" : undefined} className=\"reading-document__toc-entry\" key={item.id} onClick={() => goTo(item.chapterId, item.anchor)} style={{ paddingInlineStart: 12 + item.depth * 12 }}>",
-      "count": 1,
-      "surface": "features/reading-library/ReadingDocumentReader.tsx",
-      "owner": "Assets UI (M4)",
-      "reason": "Existing controlled/native interaction contract; exact AST locked while product adapters migrate.",
-      "reviewBy": "QAU-10"
-    },
-    {
-      "file": "src/app/features/reading-library/ReadingDocumentReader.tsx",
-      "rule": "native-interaction",
       "detail": "<button aria-label={`${match.chapterTitle} ${match.excerpt}`} key={`${match.chapterId}-${index}`} onClick={() => goTo(match.chapterId, undefined, match.occurrence)}>",
       "count": 1,
       "surface": "features/reading-library/ReadingDocumentReader.tsx",

@@ -22,7 +22,7 @@
 .reading-document__sidebar { width: 244px; flex-shrink: 0; padding: 20px 12px; border-right: 1px solid var(--reading-rule); overflow: auto; }
 .reading-document__section-label { display: flex; justify-content: space-between; margin: 0 10px 16px; font-size: 12px; font-weight: 600; }
 .reading-document__section-label span { color: var(--reading-muted); font-weight: 400; }
-.reading-document__toc-entry { appearance: none; display: block; width: 100%; border: 0; border-radius: 5px; padding: 10px 12px; margin: 2px 0; background: transparent; color: var(--reading-muted); text-align: start; line-height: 1.5; font: inherit; font-size: 12px; cursor: pointer; }
+.reading-document .reading-document__toc-entry { appearance: none; display: block; width: 100%; border: 0; border-radius: 5px; padding: 10px 12px; margin: 2px 0; background: transparent; color: var(--reading-muted); text-align: start; line-height: 1.5; font: inherit; font-size: 12px; cursor: pointer; }
 .reading-document__toc-entry:hover, .reading-document__toc-entry[aria-current] { color: var(--reading-ink); background: var(--reading-hover); }
 .reading-document__toc-entry[aria-current] { font-weight: 600; box-shadow: inset 3px 0 var(--reading-link); }
 .reading-document__sidebar > .fui-Input, .reading-document__sidebar > .fui-Select { width: 100%; margin-bottom: 10px; }
@@ -64,3 +64,24 @@
 .reading-document.is-focused .reading-document__page { padding-top: 64px; }
 @container reading-document (max-width: 850px) { .reading-document__sidebar { width: 200px; } .reading-document__page { padding: 30px 24px 48px; } }
 @container reading-document (max-width: 600px) { .reading-document__body { position: relative; } .reading-document__sidebar { position: absolute; inset: 0 auto 0 0; z-index: var(--layer-toolbar); width: min(82%, 280px); background: var(--reading-paper); box-shadow: var(--shadow-floating); } .reading-document__toolbar { gap: 4px; padding-inline: 6px; } .reading-document__page { padding-inline: 20px; } .reading-document__footer { gap: 6px; padding-inline: 6px; } .reading-document__footer progress { width: 56px; } }
+
+/* Keep code and tables independently scrollable even in a narrow dock. */
+.reading-document__page[data-format="markdown"] {
+  --markdown-h1-size: 1.75em;
+  --markdown-h2-size: 1.4em;
+  --markdown-rule: var(--reading-rule);
+  letter-spacing: normal;
+}
+.reading-document__page[data-format="markdown"] .markdown-content { --markdown-muted: var(--reading-muted); --markdown-rule: var(--reading-rule); }
+.reading-document__page[data-format="markdown"] .markdown-content > :first-child { margin-top: 0; }
+.reading-document__page[data-format="markdown"] :is(h1, h2, h3, h4, h5, h6):focus-visible {
+  outline: 2px solid var(--reading-link);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.reading-document__page[data-format="markdown"] .markdown-content table { max-width: none; }
+.reading-document__page[data-format="markdown"] .markdown-content :is(th, td) { max-width: 32em; }
+.reading-document__page[data-format="markdown"] .markdown-content :is(pre, table) { text-align: start; }
+@container reading-document (max-width: 600px) {
+  .reading-document__page[data-format="markdown"] { --markdown-h1-size: 1.45em; --markdown-h2-size: 1.25em; }
+}
