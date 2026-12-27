@@ -1,4 +1,4 @@
-import { isMacKeyboard } from "../workbench/workbenchCommands";
+import { noteSaveFeedback } from "../markdown/noteSaveFeedback";
 import { OptionPicker } from "../../shared/ui/productPrimitives";
 import { BookOpenRegular, EditRegular, SaveRegular } from "@fluentui/react-icons";
 import { IconAction, SourceDisclosure } from "../../shared/ui/productPrimitives";
@@ -33,13 +33,15 @@ export function PaperNoteEditor({ model }: { model: Model }) {
   const dirty = note.draft !== note.saved;
   const source = references ? liteasyPath(references.service.scope, { kind: "object", ref: { objectId: note.object.objectId, revision: "latest" }, followLatest: true }) : undefined;
   return <ReferenceSourceContext.Provider value={source}><section className="external-note-editor" style={font.style} aria-label="论文 Markdown 笔记" onKeyDown={(event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void model.save(); }
-  }}><header><strong>{note.object.title}{dirty ? " · 未保存" : ""}</strong>
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); if (dirty && !model.busy) void model.save(); }
+  }}><header><strong>{note.object.title}</strong>
     <MarkdownFontControl {...font} />
     {!live && <Button icon={editing ? <BookOpenRegular /> : <EditRegular />} onClick={() => setEditing(!editing)}>{editing ? "阅读" : "编辑"}</Button>}
     <Button appearance="primary" icon={<SaveRegular />} disabled={!dirty || model.busy} onClick={() => void model.save()}>保存</Button>
     <Menu><MenuTrigger disableButtonEnhancement><IconAction density="compact" label="更多笔记操作" icon={<MoreHorizontalRegular />} /></MenuTrigger><MenuPopover><MenuList><MenuItem icon={<ArrowClockwiseRegular />} disabled={model.busy} onClick={() => dirty ? setConfirm(true) : void model.reload()}>重新载入</MenuItem></MenuList></MenuPopover></Menu></header>
-    {live ? <span role="status" className="markdown-save-status">{model.busy ? "正在保存…" : model.error ? "保存失败 · 草稿保留" : dirty ? `未保存 · ${isMacKeyboard() ? "⌘" : "Ctrl"}+S 保存` : "已保存"}</span> : null}
+    <span role="status" aria-atomic="true" className="markdown-save-status">{noteSaveFeedback({
+      dirty, busy: model.busy, failed: Boolean(model.error), shortcut: true,
+    })}</span>
     {model.drafts.length ? <nav aria-label="未保存的论文笔记">{model.drafts.map((draft) => <Button key={draft.object.objectId} onClick={() => model.select(draft.object.objectId)}>{draft.object.title}</Button>)}</nav> : null}
     {confirm ? <div role="group" aria-label="放弃草稿确认"><p>重新载入会放弃此笔记未保存的修改。</p><Button onClick={() => { setConfirm(false); void model.reload(); }}>放弃修改并载入</Button><Button onClick={() => setConfirm(false)}>保留草稿</Button></div> : null}
     {model.error ? <p role="alert">{model.error}</p> : null}

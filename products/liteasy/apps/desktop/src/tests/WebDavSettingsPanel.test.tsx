@@ -28,11 +28,23 @@ describe("WebDAV settings", () => {
     expect(screen.getByLabelText("WebDAV 密码")).toHaveValue("");
     fireEvent.change(screen.getByLabelText("WebDAV 服务器地址"), { target: { value: "https://dav.example.test/new/" } });
     expect(screen.getByRole("button", { name: "立即同步" })).toBeDisabled();
+    expect(screen.getByText(/请先保存再验证或同步/)).toBeVisible();
     fireEvent.change(screen.getByLabelText("WebDAV 密码"), { target: { value: "application-secret" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await waitFor(() => expect(screen.getByLabelText("WebDAV 密码")).toHaveValue(""));
     expect(bridge.invoke).toHaveBeenCalledWith("save_webdav_settings", { settings: { ...settings, sync: defaultSyncOptions, endpoint: "https://dav.example.test/new/" }, password: "application-secret", encryptionPassword: null });
     expect(screen.queryByText("application-secret")).not.toBeInTheDocument();
+  });
+  test("reports deferred and conflicting changes separately without claiming success", async () => {
+    bridge.invoke.mockImplementation(async command => command === "get_webdav_settings" ? settings
+      : { uploaded: 1, downloaded: 2, deleted: 0, conflicts: [conflict], deferred: ["private-note.md"] });
+    render(<WebDavSettingsPanel />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "立即同步" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "立即同步" }));
+    expect(await screen.findByText(/冲突 1 项，等待应用 1 项/)).toBeVisible();
+    expect(screen.getByRole("group", { name: "article.pdf" })).toBeVisible();
+    expect(document.body).not.toHaveTextContent("同步完成。");
+    expect(document.body).not.toHaveTextContent("private-note.md");
   });
   test("sends the exact conflict versions with the user's chosen resolution", async () => {
     render(<WebDavSettingsPanel />);
