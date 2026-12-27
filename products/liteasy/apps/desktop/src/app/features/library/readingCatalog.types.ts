@@ -1,4 +1,4 @@
-export type ReadingCatalogFormat = "pdf" | "epub" | "mobi" | "fb2" | "html" | "markdown" | "txt" | "other";
+export type ReadingCatalogFormat = "pdf" | "epub" | "mobi" | "fb2" | "html" | "markdown" | "txt" | "doc" | "docx" | "ppt" | "pptx" | "other";
 
 export type ReadingCatalogStatus = "unread" | "reading" | "finished";
 
@@ -49,6 +49,10 @@ export const readingCatalogFormatLabels: Record<ReadingCatalogFormat, string> = 
   html: "HTML",
   markdown: "Markdown",
   txt: "TXT",
+  doc: "DOC",
+  docx: "DOCX",
+  ppt: "PPT",
+  pptx: "PPTX",
   other: "其他"
 };
 
