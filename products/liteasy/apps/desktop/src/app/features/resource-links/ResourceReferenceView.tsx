@@ -94,7 +94,7 @@ function sourceLocator(path: string, locator: string) {
 }
 
 let pinnedReference: string | undefined;
-export function ResourceLink({ locator, children, source, previewOnClick = false, actions, preview, onOpen, ariaLabel, presentation = "reference", intent = "asset", sourceMember, closeOnOpen = false }: { locator: string; children: ReactNode; source?: string; previewOnClick?: boolean; actions?: ReactNode; preview?: ReactNode; onOpen?(): void | Promise<void>; closeOnOpen?: boolean; ariaLabel?: string; presentation?: "reference" | "picker"; intent?: PdfPreviewIntent; sourceMember?: PdfSourceMember }) {
+export function ResourceLink({ locator, children, source, previewOnClick = false, actions, preview, onOpen, ariaLabel, presentation = "reference", intent = "asset", sourceMember, closeOnOpen = false }: { locator: string; children: ReactNode; source?: string; previewOnClick?: boolean; actions?: ReactNode; preview?: ReactNode; onOpen?(): void | Promise<void>; closeOnOpen?: boolean; ariaLabel?: string; presentation?: "reference" | "picker" | "assistant"; intent?: PdfPreviewIntent; sourceMember?: PdfSourceMember }) {
   const references = useContext(ResourceReferencesContext), inherited = useContext(ReferenceSourceContext), visual = useContext(VisualResourceContext);
   source ??= inherited ?? visual;
   const [open, setOpen] = useState(false), [error, setError] = useState("");
@@ -107,19 +107,34 @@ export function ResourceLink({ locator, children, source, previewOnClick = false
   const id = useRef(`reference-${Math.random()}`);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => { const closeOther = (event: Event) => { if ((event as CustomEvent).detail !== id.current) { clearTimeout(timer.current); opening.current?.abort(); pinned.current = false; setExpanded(false); setOpen(false); } }; window.addEventListener("liteasy:reference-hover", closeOther); return () => { if (pinnedReference === id.current) pinnedReference = undefined; clearTimeout(timer.current); opening.current?.abort(); window.removeEventListener("liteasy:reference-hover", closeOther); }; }, []);
-  useEffect(() => { candidate.current = undefined; setError(""); setErrorDetails(""); clearTimeout(timer.current); opening.current?.abort(); setOpen(false); }, [locator, source]);
-  const close = () => { clearTimeout(timer.current); opening.current?.abort(); if (pinnedReference === id.current) pinnedReference = undefined; pinned.current = false; setExpanded(false); setOpen(false); returningFocus.current = true; trigger.current?.focus({ preventScroll: true }); };
+  useEffect(() => {
+    if (pinnedReference === id.current) pinnedReference = undefined;
+    pinned.current = false;
+    candidate.current = undefined; setError(""); setErrorDetails(""); clearTimeout(timer.current); opening.current?.abort(); setOpen(false); }, [locator, source]);
+  const assistant = presentation === "assistant";
+  const close = (restoreFocus = true) => {
+    clearTimeout(timer.current);
+    opening.current?.abort();
+    if (pinnedReference === id.current) pinnedReference = undefined;
+    pinned.current = false;
+    setExpanded(false);
+    setOpen(false);
+    if (restoreFocus) {
+      returningFocus.current = true;
+      trigger.current?.focus({ preventScroll: true });
+    }
+  };
   const hide = () => { if (pinned.current) return; clearTimeout(timer.current); timer.current = setTimeout(() => setOpen(false), 200); };
-  const show = () => { if (pinnedReference || pinned.current) return; clearTimeout(timer.current); timer.current = setTimeout(() => { window.dispatchEvent(new CustomEvent("liteasy:reference-hover", { detail: id.current })); setOpen(true); }, 300); };
+  const show = () => { if (assistant || pinnedReference || pinned.current) return; clearTimeout(timer.current); timer.current = setTimeout(() => { window.dispatchEvent(new CustomEvent("liteasy:reference-hover", { detail: id.current })); setOpen(true); }, 300); };
   if (!references && !preview) return <span>{children}</span>;
-  return <><Popover open={open} onOpenChange={(_, data) => { if (data.open) setOpen(true); else close(); }} positioning={{ position: "below", align: "start", overflowBoundary: document.body }} trapFocus={expanded}>
+  return <><Popover open={open} onOpenChange={(event, data) => { if (data.open) setOpen(true); else close(!assistant || ("key" in event && event.key === "Escape")); }} positioning={{ position: "below", align: "start", overflowBoundary: document.body }} trapFocus={expanded}>
     <PopoverTrigger disableButtonEnhancement><a ref={trigger} href="#" aria-label={ariaLabel} title={ariaLabel} className="resource-reference-link" onMouseEnter={() => { returningFocus.current = false; show(); }} onFocus={() => { if (returningFocus.current) returningFocus.current = false; else show(); }} onMouseLeave={hide} onBlur={hide}
-      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); } }} draggable onDragStart={(event) => { if (candidate.current && references) writeAssetContextTransfer(event.dataTransfer, references.service.scope, { kind: "path", path: candidate.current.path }, candidate.current.title); }}
+      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); } }} draggable={!assistant} onDragStart={(event) => { if (candidate.current && references) writeAssetContextTransfer(event.dataTransfer, references.service.scope, { kind: "path", path: candidate.current.path }, candidate.current.title); }}
       onClick={(event) => { event.preventDefault(); clearTimeout(timer.current); if (previewOnClick) { pinned.current = true; pinnedReference = id.current; window.dispatchEvent(new CustomEvent("liteasy:reference-hover", { detail: id.current })); setOpen(true); return; } if (onOpen) { if (closeOnOpen) close(); void Promise.resolve().then(onOpen).catch(showError); return; } if (!references) return; opening.current?.abort(); const abort = new AbortController(); opening.current = abort; void references.service.resolve(locator, source, abort.signal).then((asset) => { if (!abort.signal.aborted) return references.open(sourceLocator(asset.path, locator)); }).catch((e) => { if (!abort.signal.aborted) showError(e); }); }}>{children}</a></PopoverTrigger>
     <PopoverSurface className={`resource-reference-popover${presentation === "picker" ? " is-picker-preview" : ""}${expanded ? " is-expanded" : ""}`} aria-label="引用内容预览" onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (expanded) setExpanded(false); else close(); } }} onMouseEnter={() => clearTimeout(timer.current)} onFocus={() => clearTimeout(timer.current)} onMouseLeave={hide}>
       <div className="reference-preview-actions">
         {presentation === "picker" ? <IconAction label={expanded ? "缩回预览" : "放大预览"} appearance="subtle" icon={<ArrowExpandRegular />} onClick={() => { pinned.current = true; pinnedReference = id.current; setExpanded(value => !value); }} /> : null}
-        <IconAction label="关闭引用预览" appearance="subtle" icon={<DismissRegular />} onClick={close} />
+        <IconAction label="关闭引用预览" appearance="subtle" icon={<DismissRegular />} onClick={() => close()} />
       </div>
       {open ? actions : null}
       {open ? preview ?? <ResourceReferenceView locator={locator} source={source} intent={intent} sourceMember={sourceMember} onResolved={(asset) => { candidate.current = asset; }} /> : null}

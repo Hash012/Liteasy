@@ -144,6 +144,23 @@ export function AssistantComposer({
     document.getElementById(`${menuId}-${activeIndex}`)?.scrollIntoView?.({ block: "nearest" });
   }, [activeIndex, menuId]);
   const highlightRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Inline mentions sit in a sibling mirror above the textarea. A wheel event
+    // over a mention must scroll the same editor as one over ordinary text.
+    const mirror = highlightRef.current;
+    if (!mirror) return;
+    const scroll = (event: WheelEvent) => {
+      const editor = editorRef.current;
+      if (!editor || event.ctrlKey || event.metaKey || !event.deltaY || !event.cancelable) return;
+      const scale = event.deltaMode === 1 ? parseFloat(getComputedStyle(editor).lineHeight) || 16
+        : event.deltaMode === 2 ? editor.clientHeight : 1;
+      const previous = editor.scrollTop;
+      editor.scrollTop += event.deltaY * scale;
+      if (previous !== editor.scrollTop) event.preventDefault();
+    };
+    mirror.addEventListener("wheel", scroll, { passive: false });
+    return () => mirror.removeEventListener("wheel", scroll);
+  }, [editorRef]);
   const suggestionIndex = useMemo(() => createAssistantSuggestionIndex(suggestions), [suggestions]);
   function tokenLocator(token: AssistantContextToken) {
     const ref = token.contextRefs?.find(value => "objectId" in value);
@@ -164,7 +181,7 @@ export function AssistantComposer({
   function tokenPreview(token: AssistantContextToken, label: string, inline = false) {
     const locator = tokenLocator(token);
     const diagnostic = token.contextRefs?.find(ref => "type" in ref && ref.type === "diagnostic");
-    return locator && references ? <ResourceLink locator={locator} ariaLabel={token.label} previewOnClick actions={removeToken(token)}><span title={token.label}>{label}</span></ResourceLink>
+    return locator && references ? <ResourceLink locator={locator} ariaLabel={token.label} presentation="assistant" previewOnClick actions={removeToken(token)}><span title={token.label}>{label}</span></ResourceLink>
       : <Popover positioning="above" trapFocus={false}><PopoverTrigger disableButtonEnhancement>{inline
         ? <Link as="span" inline className="assistant-context-preview-trigger" aria-label={tChinese("context.composer.preview", "预览上下文：{{label}}", { label: token.label })}>{label}</Link>
         : <Button appearance="transparent" className="assistant-context-preview-trigger" aria-label={tChinese("context.composer.preview", "预览上下文：{{label}}", { label: token.label })}>{label}</Button>}

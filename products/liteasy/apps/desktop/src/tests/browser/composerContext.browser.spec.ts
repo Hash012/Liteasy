@@ -94,3 +94,35 @@ test("a paper context opens the original PDF without Markdown and navigates page
   await expect(page.getByLabel("当前页码")).toHaveValue("2");
   await expect(preview.getByRole("alert")).toHaveCount(0);
 });
+
+test("mentions leave the editor in control until activated and release it on outside click", async ({ page }) => {
+  await page.goto("/src/tests/browser/fixtures/composer-context.html");
+  const input = page.getByPlaceholder("输入你的问题或命令");
+  const mention = page.locator(".assistant-input-highlight .resource-reference-link");
+  const preview = page.getByLabel("引用内容预览", { exact: true });
+  await input.focus();
+  await mention.hover();
+  // Cross the normal 300 ms hover-preview delay.
+  await page.waitForTimeout(450);
+  await expect(preview).toHaveCount(0);
+  await expect(input).toBeFocused();
+  await mention.press("Enter");
+  await expect(preview).toContainText("The selected evidence");
+  await page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
+  await expect(mention).toBeFocused();
+  await mention.click();
+  await expect(preview).toBeVisible();
+  await input.click({ position: { x: 8, y: 8 } });
+  await expect(input).toBeFocused();
+  await expect(preview).toHaveCount(0);
+  await input.press("Control+End");
+  await page.keyboard.insertText("\n正文".repeat(40));
+  await input.press("Control+Home");
+  await input.evaluate(node => { node.scrollTop = 0; });
+  await expect.poll(() => input.evaluate(node => node.scrollTop)).toBe(0);
+  await mention.hover();
+  await page.mouse.wheel(0, 80);
+  await expect.poll(() => input.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+  await expect(input).toBeFocused();
+});
