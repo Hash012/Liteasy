@@ -59,3 +59,14 @@ test("source and rendered panes share edits and one undo history", async () => {
   expect(source.state.doc.toString()).toBe("# Title");
   expect(rendered).toHaveTextContent("Title");
 });
+
+test("collapses large gaps only in preview and restores selected blank source lines", async () => {
+  const value = "Start" + "\n".repeat(14) + "End";
+  const { container } = render(<MarkdownLiveEditor documentKey="spacing" value={value} onChange={() => undefined} />);
+  await screen.findByText("End");
+  const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: "Markdown 正文" }))!;
+  expect(container.querySelectorAll(".cm-line").length).toBeLessThan(4);
+  act(() => { view.focus(); view.dispatch({ selection: { anchor: 11 } }); });
+  await waitFor(() => expect(container.querySelectorAll(".cm-line").length).toBeGreaterThan(10));
+  expect(view.state.doc.toString()).toBe(value);
+});
