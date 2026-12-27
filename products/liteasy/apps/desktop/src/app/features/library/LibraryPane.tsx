@@ -1657,7 +1657,7 @@ function LibraryPaneContent({
       {hasFilters ? <div className="library-active-filters" role="status">筛选结果：{filteredIds?.size ?? 0} 个资产
         <Button appearance="subtle" size="small" onClick={() => { resetFilters(); setSearch(""); }}>清除筛选</Button></div> : null}
       {localCount === 0 && !query ? <p className="library-drag-help">将文件拖到目录名称上导入；拖动库内条目可整理位置。</p> : null}
-      {message || fileLibrary?.message ? <div aria-live="polite" className="library-resource-action-message">{message || fileLibrary?.message}</div> : null}
+      {message || fileLibrary?.message ? <div aria-live="polite" className="library-resource-action-message">{fileLibrary?.pending && fileLibrary.message ? fileLibrary.message : message || fileLibrary?.message}</div> : null}
 
       {citationGraphOpen ? <Suspense fallback={<p role="status">正在打开文献引用图…</p>}>
         <CitationGraphDialog key={`${contextScopeId}:${sessionGeneration}:${localLibrarySnapshot?.rootPath}`} papers={citationPapers} client={citationClient}

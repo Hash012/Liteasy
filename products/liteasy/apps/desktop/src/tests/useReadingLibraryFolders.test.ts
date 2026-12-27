@@ -82,3 +82,15 @@ test("normalizes Windows display paths and rejects traversal or destinations out
   expect(() => relativeLibraryFolder("D:\\Library", "D:\\Library-other\\Books")).toThrow("不在");
   expect(() => relativeLibraryFolder("/library", "/library/../outside")).toThrow("无效");
 });
+
+test("a mixed batch retains successful files and counts only actual failures", async () => {
+  const hook = setup();
+  const bad = sourceFile("too-large.md");
+  Object.defineProperty(bad, "size", { value: 21 * 1024 * 1024 });
+  await act(async () => { await hook.result.current.importFiles([bad, sourceFile()]); });
+  expect(hook.result.current.message).toContain("部分完成，1 个文件未完成。已导入 1 个文件");
+  expect(hook.result.current.message).toContain("too-large.md");
+  expect(hook.result.current.pending).toBe(false);
+  expect(hook.result.current.entries).toHaveLength(1);
+  expect(hook.result.current.entries[0].format).toBe("markdown");
+});

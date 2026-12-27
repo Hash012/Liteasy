@@ -158,8 +158,9 @@ export function useReadingLibraryController(input: {
     const errors: string[] = [];
     try {
       const folderPath = targetFolderPath ? relativeLibraryFolder(input.localLibraryRootPath, targetFolderPath) : undefined;
-      for (const file of selected) {
+      for (const [index, file] of selected.entries()) {
         if (!current()) break;
+        setMessage(`正在导入 ${index + 1}/${selected.length} · ${file.name}`);
         try {
           if (/\.pdf$/i.test(file.name)) { await input.importPdfs([file], targetFolderPath); imported += 1; continue; }
           if (file.size > MAX_LIBRARY_FILE_BYTES) throw new Error("文件超过 20 MB。");
@@ -180,7 +181,8 @@ export function useReadingLibraryController(input: {
         const [nextFiles, nextMetadata] = await Promise.all([repository.list(), repository.metadata()]);
         if (current()) {
           setFiles(nextFiles); setMetadata(nextMetadata);
-          const summary = `已导入 ${imported} 个文件${duplicates ? targetFolderPath ? `，${duplicates} 个已有文件已归入目标目录` : `，跳过 ${duplicates} 个重复文件` : ""}。${errors.length ? `\n${errors.join("\n")}` : ""}`;
+          const outcome = errors.length ? (imported || duplicates ? "部分完成" : "导入失败") + `，${errors.length} 个文件未完成。` : "";
+          const summary = `${outcome}已导入 ${imported} 个文件${duplicates ? targetFolderPath ? `，${duplicates} 个已有文件已归入目标目录` : `，跳过 ${duplicates} 个重复文件` : ""}。${errors.length ? `\n${errors.join("\n")}` : ""}`;
           setMessage(summary);
           return summary;
         }

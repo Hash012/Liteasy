@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, Input } from "@fluentui/react-components";
 import { MarkdownLiveEditor } from "../markdown/MarkdownLiveEditor";
 import { visualEditorDrafts } from "../visual-blocks/visualEditorDrafts";
+import { noteSaveFeedback } from "../markdown/noteSaveFeedback";
 import type { NotesItem, NotesViewModel } from "./notes.types";
 
 type NoteContent = { title: string; text: string };
@@ -140,7 +141,9 @@ export function NotesInlineEditor({ item, model, path, onActions }: {
       <Button onClick={() => resolveRecovery(false)}>删除草稿</Button>
     </div> : null}
     <div className="notes-item-actions">
-      <span role="status" className="markdown-save-status">{busy ? "正在保存…" : sameContent(draft, saved) ? "已保存" : "未保存"}</span>
+      <span role="status" aria-atomic="true" className="markdown-save-status">{noteSaveFeedback({
+        busy, conflict, dirty: !sameContent(draft, saved), recovery: Boolean(recovery), failed: Boolean(error)
+      })}</span>
       <Button size="small" disabled={busy || conflict || Boolean(recovery) || !draft.title.trim() || sameContent(draft, saved)} onClick={() => void save().catch(() => undefined)}>保存</Button>
     </div>
     {conflict ? <p role="alert">正式版已变化。请复制编辑区的内容，关闭编辑器后重新打开并合并修改。</p> : null}

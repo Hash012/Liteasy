@@ -30,6 +30,8 @@ export function WebDavSettingsPanel({ embedded = false }: { embedded?: boolean }
   const dirty = JSON.stringify(settings) !== JSON.stringify(saved) || password.length > 0 || encryptionPassword.length > 0;
   const connected = Boolean(saved?.endpoint);
   const disabled = status.busy || !saved;
+  const result = status.busy || status.error ? null : status.result;
+  const outstanding = (result?.deferred?.length ?? 0) + (result?.conflicts.length ?? 0);
   async function save() {
     try { await saveWebDavSettings(settings, password, encryptionPassword); setEncryptionPassword(""); setSaved({ ...settings }); setPassword(""); }
     catch { /* The shared status presents the error. */ }
@@ -76,14 +78,16 @@ export function WebDavSettingsPanel({ embedded = false }: { embedded?: boolean }
         </div>
         <p>文件存入服务器的 liteasy/{settings.collection || "personal"}/ 目录。密码保存在系统凭据存储中。删除会同步到其他设备；被替换或删除的本地内容保留在文献库的 .liteasy/webdav/recovery 目录。</p>
         {status.busy ? <p role="status">{status.progress?.phase === "sync" ? `正在同步 ${status.progress.completed}/${status.progress.total}` : "正在连接 WebDAV 服务器…"}</p> : null}
-        {status.message ? <p role="status">{status.message}</p> : null}
-        {status.result ? <p>上传 {status.result.uploaded} 项，下载 {status.result.downloaded} 项，删除 {status.result.deleted} 项，冲突 {status.result.conflicts.length} 项。</p> : null}
-        {status.result?.restartRequired ? <p role="status">笔记、白板、历史或设置已下载，请重启 Liteasy 载入。重启前继续编辑的内容会保留，不会被远端版本覆盖。</p> : null}
+        {dirty ? <p role="status">配置有未保存的修改，请先保存再验证或同步。</p> : null}
+        {outstanding ? <p role="status">同步尚有待处理项。冲突 {result?.conflicts.length} 项，等待应用 {result?.deferred?.length ?? 0} 项。</p>
+          : status.message ? <p role="status">{status.message}</p> : null}
+        {result ? <p>上传 {result.uploaded} 项，下载 {result.downloaded} 项，删除 {result.deleted} 项。</p> : null}
+        {result?.restartRequired ? <p role="status">笔记、白板、历史或设置已下载，请重启 Liteasy 载入。重启前继续编辑的内容会保留，不会被远端版本覆盖。</p> : null}
         {sessionStorage.getItem("liteasy.webdav-restore-notice") ? <p role="status">{sessionStorage.getItem("liteasy.webdav-restore-notice")}</p> : null}
-        {status.result?.deferred?.length ? <p role="status">{status.result.deferred.length} 项远端变更等待应用。请关闭相关文献后再次同步，以保留正在编辑的内容。</p> : null}
-        {status.result?.conflicts.length ? <>
+        {result?.deferred?.length ? <p role="status">{result.deferred.length} 项远端变更等待应用。请关闭相关文献后再次同步，以保留正在编辑的内容。</p> : null}
+        {result?.conflicts.length ? <>
           <p>以下内容在两端都有变化。选择保留的版本后继续同步；笔记、目录或历史按整组选择，未选版本保留恢复副本。解决前暂停自动同步。</p>
-          {status.result.conflicts.map((conflict) => <div key={conflict.path} style={{ border: "1px solid var(--colorNeutralStroke2)", borderRadius: 4, padding: 8 }}>
+          {result.conflicts.map((conflict) => <div role="group" aria-label={webDavPathLabel(conflict.path)} key={conflict.path} style={{ border: "1px solid var(--colorNeutralStroke2)", borderRadius: 4, padding: 8 }}>
             <p title={conflict.path} style={{ overflowWrap: "anywhere" }}>{webDavPathLabel(conflict.path)}</p>
             {conflict.remotePath && conflict.remotePath !== conflict.path ? <p style={{ overflowWrap: "anywhere" }}>远端路径：{conflict.remotePath}</p> : null}
             <p>本地：{conflict.local ? `${conflict.local.size} 字节` : "已删除"}；远端：{conflict.remote ? `${conflict.remote.size} 字节` : "已删除"}</p>
