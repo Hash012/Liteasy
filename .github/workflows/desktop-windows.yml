@@ -7,6 +7,8 @@ on:
         value: ${{ jobs.windows.outputs.host }}
       installer:
         value: ${{ jobs.windows.outputs.installer }}
+      preview:
+        value: ${{ jobs.windows.outputs.preview }}
       readingBuild:
         value: ${{ jobs.windows.outputs.readingBuild }}
       reading:
@@ -20,6 +22,10 @@ on:
         description: Package the validated Release executable as an NSIS installer.
         type: boolean
         default: false
+      preview:
+        description: Use a separate Windows application identity for branch review.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,13 +35,15 @@ jobs:
     outputs:
       host: ${{ steps.host.outcome == 'success' && steps.platform.outputs.windows || '' }}
       installer: ${{ steps.smoke.outcome == 'success' && steps.installer.outputs.artifact-id && github.sha || '' }}
+      preview: ${{ steps.smoke.outputs.preview }}
       readingBuild: ${{ steps.release.outputs.readingBuild || steps.assets.outputs.readingBuild }}
       reading: ${{ steps.pdf_report.outputs.artifact-id && steps.reading.outputs.reading || '' }}
-    name: ${{ inputs.build-installer && 'Windows Release and installer' || 'Windows host checks' }}
+    name: ${{ inputs.preview && 'Windows Preview installer' || inputs.build-installer && 'Windows Release and installer' || 'Windows host checks' }}
     # Match successful installer run 34762166987, without moving -latest aliases.
     runs-on: windows-2025-vs2026
     timeout-minutes: ${{ inputs.build-installer && 120 || 60 }}
     env:
+      LITEASY_WINDOWS_PREVIEW: ${{ inputs.preview }}
       RUST_TOOLCHAIN: 1.98.1
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -118,6 +126,10 @@ jobs:
           name: Liteasy-windows-recommendation-benchmark
           path: products/liteasy/apps/desktop/test-results/recommendations-windows-benchmark.json*
           if-no-files-found: error
+      - name: Isolate the Preview installation, data directory and URI scheme
+        id: preview
+        if: inputs.build-installer && inputs.preview
+        run: node ../../../../.github/scripts/installer-policy.preview.mjs apply
       # This must be the last Cargo build before bundling: tests without
       # custom-protocol can otherwise replace it with a devUrl executable.
       - name: L3.5 - Compile and link Windows Release executable
@@ -130,7 +142,7 @@ jobs:
         if: ${{ inputs.build-installer }}
         shell: pwsh
         run: |
-          $binary = "src-tauri/target/release/liteasy-desktop.exe"
+          $binary = if ($env:LITEASY_WINDOWS_PREVIEW -eq "true") { "src-tauri/target/release/liteasy-preview.exe" } else { "src-tauri/target/release/liteasy-desktop.exe" }
           if (!(Test-Path $binary -PathType Leaf)) { throw "Windows Release executable is missing: $binary" }
           $digest = (Get-FileHash $binary -Algorithm SHA256).Hash
           "Windows EXE SHA256: $digest" >> $env:GITHUB_STEP_SUMMARY
@@ -180,8 +192,11 @@ jobs:
           name: Liteasy-windows-installer-smoke
           path: products/liteasy/apps/desktop/test-results/windows-installer-smoke/
           if-no-files-found: error
-      - name: Verify dependency locks and generated schemas stayed unchanged
-        run: node ../../../../.github/scripts/check-clean.mjs package-lock.json src-tauri/Cargo.lock ../../packages/shared
+      - name: Restore the original configuration after Preview packaging
+        if: always() && steps.preview.outcome == 'success'
+        run: node ../../../../.github/scripts/installer-policy.preview.mjs restore
+      - name: Verify config, dependency locks and generated schemas stayed unchanged
+        run: node ../../../../.github/scripts/check-clean.mjs package-lock.json src-tauri/Cargo.lock ../../packages/shared src-tauri/tauri.conf.json
       - name: Reject replaced frontend assets before publishing
         id: before_upload
         if: inputs.build-installer
@@ -194,8 +209,9 @@ jobs:
         if: ${{ inputs.build-installer }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: Liteasy-windows-x64-installer
+          name: Liteasy-windows-x64-installer${{ inputs.preview && format('-preview-{0}', github.sha) || '' }}
           path: ${{ steps.smoke.outputs.installer }}
+          retention-days: ${{ inputs.preview && 7 || 0 }}
           if-no-files-found: error
       - name: Explain validation boundary
         if: ${{ success() && !inputs.build-installer }}

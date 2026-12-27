@@ -82,7 +82,11 @@ node .github/scripts/run-client-tests.mjs mobile-browser
 
 ## 需要安装包时
 
-维护者进入 **Actions → Build → Run workflow**，选择默认分支，或已在该分支历史上的标签。勾选至少一个平台。工作流文件需要先存在于默认分支，目标版本也需含新入口。旧提交标记、PR 标签和普通版本标签推送均不会代替手动操作。
+维护者进入 **Actions → Build → Run workflow**，选择目标分支或标签并勾选至少一个平台。默认分支及其历史中的标签可按需选择各平台。工作流文件需要先存在于默认分支，目标版本也需含新入口。旧提交标记、PR 标签和普通版本标签推送均不会代替手动操作。
+
+**合入前验收。** 选择本仓库的功能分支，只勾选 Windows。勾选其他平台会在选择阶段失败。若分支仍使用旧工作流，先同步默认分支再发起新运行。Windows Preview 保留完整测试、Release 链接、中文 PDF 阅读、NSIS 安装启动卸载和洁净检查。下载本次运行中带 `preview-<完整提交 SHA>` 的安装包制品，保留 7 天。核对提交与待评审版本一致，代码更新后重新构建。此操作不创建 Release。
+
+预览版使用 `LiteasyPreview` 安装目录、`com.liteasy.desktop.preview` 应用标识和 `liteasy-preview` 协议。多个预览包共用预览版身份。系统凭据和手动选择的外部目录仍可能共用，建议在单独的 Windows 测试账号里使用样例资料。需使用正式版协议回调的流程另行验收。
 
 | [Build](../../.github/workflows/build.yml) 输入 | 验证范围 |
 | --- | --- |

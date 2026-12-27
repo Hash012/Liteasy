@@ -21,7 +21,7 @@ const jobs = mapping(workflow, "jobs", 0);
 const candidate = mapping(jobs, "candidate", 2);
 const build = mapping(manual, "jobs", 0);
 
-test("only a manual Build of a trusted version can request native candidates", () => {
+test("manual Build reserves standard packages for the default branch and tags on its history", () => {
   const events = mapping(manual, "on", 0);
   assert.deepEqual([...events.matchAll(/^  (\w+):/gm)].map(([_, event]) => event), ["workflow_dispatch"]);
   const inputs = mapping(mapping(events, "workflow_dispatch", 2), "inputs", 4);
@@ -32,8 +32,10 @@ test("only a manual Build of a trusted version can request native candidates", (
   }
   const plan = mapping(build, "select", 2);
   assert.match(plan, /fetch-depth: 0/);
-  assert.match(plan, /"refs\/heads\/\$DEFAULT_BRANCH" && "\$GITHUB_REF_TYPE" != tag/);
-  assert.match(plan, /git merge-base --is-ancestor HEAD "refs\/remotes\/origin\/\$DEFAULT_BRANCH"[^]*node \.github\/scripts\/installer-policy\.mjs/);
+  assert.match(manual, /DEFAULT_BRANCH: \$\{\{ github\.event\.repository\.default_branch \}\}/);
+  assert.match(plan, /node \.github\/scripts\/installer-policy\.mjs[^]*if: steps\.plan\.outputs\.preview != 'true'\n +run: git merge-base --is-ancestor HEAD "refs\/remotes\/origin\/\$DEFAULT_BRANCH"/);
+  assert.match(plan, /preview: \$\{\{ steps\.plan\.outputs\.preview \}\}/);
+  assert.match(mapping(build, "build-windows", 2), /preview: \$\{\{ needs\.select\.outputs\.preview == 'true' \}\}/);
   for (const source of [workflow, mobile, read("../workflows/desktop-windows.yml")]) {
     assert.deepEqual([...mapping(source, "on", 0).matchAll(/^  (\w+):/gm)].map(([_, event]) => event), ["workflow_call"]);
     assert.match(source, /github\.event_name != 'workflow_dispatch'/);
