@@ -263,6 +263,10 @@ test("a 320px desktop keeps the object, search, overflow and native controls sep
   await more.press("Enter");
   await page.getByRole("menuitem", { name: "AI 工作台" }).click();
   await expect(page.getByText("ai-panel")).toBeVisible();
+  await page.setViewportSize({ width: 400, height: 700 });
+  await expect(bar.getByRole("button", { name: "AI 工作台" })).toBeInViewport({ ratio: 0.99 });
+  await expect(more).toBeInViewport({ ratio: 0.99 });
+  await expect(title).toBeInViewport({ ratio: 0.99 });
   await page.setViewportSize({ width: 1440, height: 700 });
   await expect(bar.getByRole("button", { name: "页面历史" })).toBeVisible();
   await expect(bar.getByRole("button", { name: "AI 工作台" })).toBeVisible();
