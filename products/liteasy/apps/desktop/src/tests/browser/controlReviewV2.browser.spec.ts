@@ -49,7 +49,17 @@ test("nested owners, portal focus, required submission, section drafts and local
   const first = page.getByTestId("内层一"), second = page.getByTestId("内层二");
   await first.hover(); await expect(first.getByRole("group")).toHaveCSS("opacity", "1"); await expect(second.getByRole("group")).toHaveCSS("opacity", "0");
   const trigger = first.getByRole("button"); await trigger.focus(); await page.keyboard.press("Enter"); await page.getByRole("menuitem", { name: "查看内层一" }).hover(); await expect(first.getByRole("group")).toHaveCSS("opacity", "1");
-  await page.keyboard.press("Escape"); await expect(trigger).toBeFocused(); await page.screenshot({ path: info.outputPath("keyboard.png"), fullPage: true });
+  // Dismissing the portal must not leave the pointer over a neighbouring row.
+  await page.mouse.move(1100, 100);
+  await page.keyboard.press("Escape");
+  const key = "focus-return/context-actions/nested-list/closed/1280x720/light";
+  await test.step(key, async () => {
+    await expect(trigger).toBeFocused();
+    await expect(second.getByRole("group")).toHaveCSS("opacity", "0");
+    const path = info.outputPath("keyboard.png");
+    await page.screenshot({ path, fullPage: true });
+    await info.attach(key, { path, contentType: "image/png" });
+  });
   await page.getByRole("button", { name: "保存选项" }).click(); await expect(page.getByRole("alert")).toHaveText("请选择一个选项。");
   await page.getByRole("combobox", { name: "状态", exact: true }).click(); await page.getByRole("option", { name: /^禁用/ }).click(); await page.getByRole("button", { name: "保存选项" }).click(); await expect(page.locator("output")).toHaveText("disabled");
   const section = page.getByRole("button", { name: "章节设置" }); await section.click(); await page.getByRole("textbox", { name: "章节草稿" }).fill("保留章节草稿"); await section.click(); await section.click(); await expect(page.getByRole("textbox", { name: "章节草稿" })).toHaveValue("保留章节草稿");

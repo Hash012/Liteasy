@@ -29,6 +29,7 @@
 - 保留 `7c0da2c` 引入的 Fluent 2 基线：图标优先活动栏、紧凑分层面板、4–8px 圆角、浅边框和低层级阴影；保留现有 FluentProvider 与布局 token。
 - 交互组件优先使用 `@fluentui/react-components`，图标使用 `@fluentui/react-icons`；不使用 emoji 或混入其他图标库。图标按钮提供可访问名称和悬浮提示，状态不能仅靠颜色表达。
 - 不把模型、实现方式或开发状态作为常驻界面文案。
+- 推广 UI 规则时用 `node development/scripts/agent-check.mjs ui --coverage --json` 反查调用方、浮层与原生窗口。检查 `scope.coverage.pending`，逐项记录入口和证据。必须区分已验场景与其他待核对入口，不能用共享组件通过代替全部页面通过。
 - Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.
 
 ## 验证与交付

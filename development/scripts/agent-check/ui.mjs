@@ -46,7 +46,7 @@ function fullUiGate() {
 }
 
 export async function changedUiGate(files, sources) {
-  const { scanUiSource, checkUiFindings, checkUiInventory } =
+  const { scanUiSource, auditUiFindings, checkUiInventory } =
     await import("../../../products/liteasy/apps/desktop/scripts/check-ui-boundaries.mjs");
   const ts = loadTypeScript(root);
   const { entries } = policy("ui-control-decisions.json");
@@ -56,7 +56,11 @@ export async function changedUiGate(files, sources) {
   const findings = [];
   for (const [file, status] of files) {
     const relative = file.slice(desktop.length + 1);
+    const allowed = exceptions.filter(entry => entry.file === relative);
     if (status === "D") {
+      for (const error of auditUiFindings([], allowed)) {
+        findings.push({ rule: error.rule, severity: "error", file, message: error.detail });
+      }
       if (isAppSource(file) && surfaces.some(surface => surface.path === relative)) {
         findings.push({ rule: "ui-inventory", severity: "error", file, message: "已删除的界面仍在 ui-surface-inventory.json 中。" });
       }
@@ -70,7 +74,7 @@ export async function changedUiGate(files, sources) {
     if (checkUiInventory([relative], surfaces).length) {
       findings.push({ rule: "ui-inventory", severity: "error", file, message: "新界面未登记。请在桌面目录运行 npm run ui:inventory 并核对归属。" });
     }
-    for (const error of checkUiFindings(scanUiSource(relative, text), exceptions)) {
+    for (const error of auditUiFindings(scanUiSource(relative, text), allowed)) {
       const index = text.indexOf(error.detail);
       const line = index < 0 ? undefined : text.slice(0, index).split("\n").length;
       findings.push({ rule: error.rule, severity: "error", file, line, message: error.detail.slice(0, 240) });
@@ -134,7 +138,10 @@ export function verifyBrowserReport({ suites, stats, errors }) {
   return stats.expected;
 }
 
-export async function checkBrowser() {
+export async function checkBrowser(coverage = false) {
+  const contract = coverage ? await import("../../../products/liteasy/apps/desktop/scripts/ui-scenarios.mjs") : null;
+  const evidence = coverage ? await import("./ui-coverage.mjs") : null;
+  const version = evidence?.fingerprint();
   const { dependencies } = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8"));
   requirePackages(["vite", "@playwright/test", ...Object.keys(dependencies)]);
   const requireDesktop = createRequire(path.join(cwd, "package.json"));
@@ -153,13 +160,14 @@ export async function checkBrowser() {
     const reportFile = path.join(output, "playwright.json");
     try {
       await promisify(execFile)(process.execPath, [
-        cli, "test", ...browserSpecs, "--workers=1", "--reporter=list,json", "--forbid-only", "--output", output,
+        cli, "test", ...(contract?.scenarioSpecs ?? browserSpecs), "--update-snapshots=none", "--workers=1", "--reporter=list,json", "--forbid-only", "--output", output,
       ], {
         cwd, timeout: 300_000,
         env: { ...process.env, PLAYWRIGHT_BASE_URL: url, PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile },
       });
       const passed = verifyBrowserReport(JSON.parse(readFileSync(reportFile, "utf8")));
-      return { summary: passed + " passed  " + summary };
+      evidence?.bindEvidence(output, version);
+      return { summary: passed + " passed  " + summary, output };
     } catch (error) {
       if (error.code !== 1) throw new Error(summary + "\n" + error.message, { cause: error });
       const log = stripVTControlCharacters(error.stdout + "\n" + error.stderr).trim();

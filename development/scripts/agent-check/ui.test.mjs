@@ -38,3 +38,14 @@ test("the browser check requires successful coverage of both selected spec files
     assert.throws(() => ui.verifyBrowserReport({ ...report, stats: { ...stats, ...changes } }));
   }
 });
+
+test("deleted files are audited without charging unrelated UI files for unused exceptions", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ledger = new URL("../../../products/liteasy/apps/desktop/scripts/ui-exceptions.json", import.meta.url);
+  const entry = JSON.parse(readFileSync(ledger, "utf8")).exceptions[0];
+  if (!entry) return;
+  const file = desktop + "/" + entry.file;
+  const findings = await ui.changedUiGate(new Map([[file, "D"]]), new Map());
+  assert.ok(findings.some(item => item.rule === "ui-exception"));
+  assert.ok(findings.every(item => item.file === file));
+});

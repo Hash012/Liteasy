@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { scanUiSource, checkUiFindings, checkUiInventory } from "./check-ui-boundaries.mjs";
+import { controlUses, registryEntries } from "./ui-candidates.mjs";
+import { scenarios, scenarioKey, observations, requireScenarios } from "./ui-scenarios.mjs";
+import { auditUiFindings, exceptionUsage, scanUiSource, checkUiFindings, checkUiInventory } from "./check-ui-boundaries.mjs";
 const file = "src/app/features/example/Example.tsx";
 test("default surfaces reject teaching templates and title-based reference identity", () => {
   assert.ok(scanUiSource(file, '<p>整篇论文问答；也可在项目中按页选择原文或图片。</p>').some(item => item.rule === "teaching-template"));
@@ -45,4 +47,48 @@ test("renamed and namespace imports cannot bypass theme and portal ownership", (
 
 test("a new surface must be named in the inventory rather than silently bypassing migration", () => {
   assert.deepEqual(checkUiInventory(["A.tsx", "B.tsx", "tokens.css"], [{ path: "A.tsx" }]), ["B.tsx"]);
+});
+
+test("an unused allowance must shrink before the removed interaction can return", () => {
+  const one = scanUiSource(file, '<button type="button">Old</button>')[0];
+  const entry = { ...one, owner: "team", reason: "legacy", surface: "reader", reviewBy: "UI-04", count: 2 };
+  const reduced = { ...entry, count: 1 };
+  assert.deepEqual(auditUiFindings([one, one], [entry]), []);
+  assert.equal(exceptionUsage([one], [entry])[0].remaining, 1);
+  assert.match(auditUiFindings([one], [entry])[0].detail, /Stale/);
+  assert.deepEqual(auditUiFindings([one], [reduced]), []);
+  assert.deepEqual(auditUiFindings([one, one], [reduced]), [one]);
+  assert.match(auditUiFindings([], [entry])[0].detail, /Stale/);
+  assert.match(auditUiFindings([one], [reduced, reduced])[0].detail, /Duplicate/);
+  assert.match(auditUiFindings([one], [{ ...reduced, owner: " " }])[0].detail, /Unowned/);
+  assert.throws(() => checkUiInventory([], [{ path: file }, { path: file }]), /Duplicate/);
+});
+
+test("aliases, native controls, dynamic wrappers and portal callers have distinct identities", () => {
+  const code = 'import * as F from "@fluentui/react-components"; import {ActionButton as B} from "./ui"; import {createPortal as portal} from "react-dom"; function A(){return portal(<F.Dialog><B/><B/><Unknown/><button/></F.Dialog>, root)}';
+  const rows = controlUses(file, code);
+  assert.deepEqual(rows.map(row => row.name), ["createPortal", "Dialog", "ActionButton", "ActionButton", "Unknown", "button"]);
+  assert.equal(rows[2].target, "src/app/features/example/ui");
+  assert.equal(new Set(rows.map(row => row.id)).size, 6);
+  assert.deepEqual(rows, controlUses(file, code));
+  assert.notEqual(rows[2].id, controlUses("renamed.tsx", code)[2].id);
+  assert.deepEqual(registryEntries(file, 'const tools=[{id:"foo",allowedRegions:["main","right"]}]')[0].regions, ["main", "right"]);
+});
+
+test("an observation needs its own case, assertion and capture on the first successful attempt", () => {
+  const item = scenarios[0], key = scenarioKey(item);
+  const result = { status: "passed", retry: 0, steps: [{ title: key }],
+    attachments: [{ name: key, contentType: "image/png", path: "example.png" }] };
+  const spec = { file: item.spec, title: item.title,
+    tests: [{ status: "expected", expectedStatus: "passed", results: [result] }] };
+  const status = (...specs) => observations({ specs }, [item], file => file === "example.png")[0].status;
+  assert.equal(status(spec), "passed");
+  assert.equal(status(spec, spec), "duplicate");
+  assert.equal(status({ ...spec, title: scenarios[1].title }), "missing");
+  for (const change of [{ retry: 1 }, { steps: [] }, { attachments: [] }, { status: "skipped" },
+      { steps: [{ title: "other" }] }, { steps: [{ title: key, error: {} }] }]) {
+    assert.equal(status({ ...spec, tests: [{ ...spec.tests[0], results: [{ ...result, ...change }] }] }), "failed");
+  }
+  assert.throws(() => observations({ specs: [] }, [item, item]), /Duplicate/);
+  assert.throws(() => requireScenarios({ specs: [spec] }, ["src/tests/browser/" + item.spec], "discovery"), /Missing/);
 });

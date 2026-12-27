@@ -21,6 +21,7 @@ description: 修改 Liteasy 仓库、编写测试、准备提交或 PR、推送�
 | 提交前 | `node development/scripts/agent-check.mjs`。默认依次采用本地 `origin/main`、`main`、`HEAD`，确认显示的基线与本次任务一致。 |
 | 交付 PR 或推送前 | `node development/scripts/agent-check.mjs --base "$base" --pr-title "$title" --json`。`base` 用目标分支已核实的本地引用或 SHA。核对 `scope.base`、`scope.head` 和 `scope.ci`。用 `node development/scripts/agent-check.mjs ci --base "$base" --json` 单独预览检查范围。 |
 | Rust 格式或 UI 边界排查 | `node development/scripts/agent-check.mjs rust --base "$base"` 或 `node development/scripts/agent-check.mjs ui --base "$base"`。Rust 检查整个改动文件，清单或格式配置可能扩大范围。UI 规则或清单改动触发全量边界检查。加 `--all` 可主动检查存量，分开记录历史与新增问题。 |
+| 跨页面 UI 规则与覆盖检查 | `node development/scripts/agent-check.mjs ui --coverage --browser --json` 取证。核对 `scope.coverage.scenarios` 的场景键、操作、断言、截图与 `pending` 中各调用点。用 `ui --coverage --evidence <结果目录>` 复查，改动源码后重新运行。补充实际业务入口时同时更新 `scripts/ui-scenarios.mjs` 及对应 Playwright 步骤和截图，人工逐项复核整个入口后才可在 `scripts/ui-surface-reviews.json` 填入报告内的 `id`、`revision`、负责方 `owner`、触发路径 `trigger` 和逐项验证的场景键数组 `scenarios`。视觉复核参考 `visual-design-advice`。只有加 `--all` 且剩余项为零才可宣称完整迁移。 |
 | 控件交互、键盘、焦点、触摸或面板缩放 | `node development/scripts/agent-check.mjs ui --browser --base "$base"`。需桌面依赖和匹配的 Chromium。检查 `browser` 行和结果目录，按改动另跑实际用户路径。 |
 
 比较从共同祖先到磁盘最终内容，暂存和未暂存可能互相抵消。Rust 和 UI 会检查未忽略的新文件。另用 `git diff --cached --check` 并审阅拟提交差异。只审特定提交或暂存区时，不能把混有其他改动的工作区结果归给该版本。

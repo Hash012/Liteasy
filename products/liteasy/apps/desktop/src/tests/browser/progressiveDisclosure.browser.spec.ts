@@ -20,7 +20,14 @@ for (const width of [320, 400, 520]) {
     await trigger.focus(); await page.keyboard.press("Enter");
     await page.getByRole("menuitem", { name: "检查条目" }).hover();
     await expect(actions).toHaveCSS("opacity", "1");
-    await page.keyboard.press("Escape"); await expect(trigger).toBeFocused();
+    await page.keyboard.press("Escape");
+    const key = `focus-return/context-actions/list/closed/${width}px/light`;
+    await test.step(key, async () => {
+      await expect(trigger).toBeFocused();
+      const path = info.outputPath("observation.png");
+      await page.screenshot({ path });
+      await info.attach(key, { path, contentType: "image/png" });
+    });
     await page.mouse.move(1100, 700); await expect(actions).toHaveCSS("opacity", "1");
     const row = page.getByRole("button", { name: /^查看推荐 中文标题/ });
     const rowBefore = (await row.boundingBox())!;
