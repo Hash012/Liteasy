@@ -59,6 +59,7 @@ describe("export production component lifecycle", () => {
     const props = { title: "Retained", jobScope: `scope:${crypto.randomUUID()}`, sourceIdentity: "note:1@v1", initialFormat: "markdown" as const, compile, publish: vi.fn(async () => ({ status: "cancelled" as const })), onClose: vi.fn(), onOutcome: vi.fn(), open: true };
     const first = render(<DocumentExportDialog {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "生成预览" }));
+    expect(screen.getByText(/关闭预览后任务会继续/)).toBeVisible();
     const signal = compile.mock.calls[0][1] as AbortSignal;
     first.unmount(); expect(signal.aborted).toBe(false);
     await act(async () => pending.resolve(a));
@@ -76,6 +77,7 @@ describe("export production component lifecycle", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "保存本次文档" })).not.toBeDisabled());
     fireEvent.click(screen.getByRole("button", { name: "保存本次文档" }));
     await waitFor(() => expect(shared.publish).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "取消任务" })).not.toBeInTheDocument();
     view.rerender(<DocumentExportDialog {...shared} title="B" />);
     await act(async () => pending.resolve({ status: "cancelled" }));
     expect(shared.onClose).not.toHaveBeenCalled(); expect(shared.onOutcome).not.toHaveBeenCalled();
@@ -100,6 +102,8 @@ describe("export production component lifecycle", () => {
     const print = vi.spyOn((screen.getByTitle("导出文档结构预览") as HTMLIFrameElement).contentWindow!, "print").mockImplementation(() => undefined);
     fireEvent.click(screen.getByRole("button", { name: "系统打印" }));
     await waitFor(() => expect(print).toHaveBeenCalledTimes(1)); expect(props.publish).not.toHaveBeenCalled();
+    expect(screen.getByText(/已请求系统打印/)).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("combobox", { name: "证据篇幅" }));
     await userEvent.click(screen.getByRole("option", { name: "来源索引" }));
     expect(screen.queryByTitle("导出文档结构预览")).not.toBeInTheDocument();
@@ -161,4 +165,24 @@ test("format, paper and orientation pickers feed the exact options into the next
   await user.click(screen.getByRole("button", { name: "保存本次文档" }));
   await waitFor(() => expect(publish).toHaveBeenCalledWith(expect.objectContaining({ format: "html", contentEncoding: "base64", receipt: expect.objectContaining({ profileId: "spatial-atlas/v1" }) }), expect.any(AbortSignal)));
   expect(atob(publish.mock.calls[0][0].content)).toContain("Kept original document text");
+});
+
+test("an unknown save outcome requires a destination check before retrying the same payload", async () => {
+  const doc = await compileDocument({ title: "Working", markdown: "SOURCE" });
+  const publish = vi.fn(async () => ({ status: "cancelled" as const })).mockRejectedValueOnce(new Error("lost receipt"));
+  const compile = vi.fn(async () => doc);
+  render(<DocumentExportDialog title="Working" initialFormat="markdown" open compile={compile}
+    publish={publish} onClose={vi.fn()} onOutcome={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "生成预览" }));
+  const save = screen.getByRole("button", { name: "保存本次文档" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(await screen.findByRole("alert")).toHaveTextContent("没有收到保存回执");
+  fireEvent.click(save);
+  expect(publish).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "已核对，允许重新保存" }));
+  fireEvent.click(save);
+  await screen.findByText(/已取消保存/);
+  expect(publish).toHaveBeenCalledTimes(2);
+  expect(compile).toHaveBeenCalledOnce();
 });
