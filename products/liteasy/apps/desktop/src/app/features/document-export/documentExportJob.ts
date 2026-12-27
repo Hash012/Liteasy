@@ -5,6 +5,8 @@ import { defaultExportOptions, type DocumentFormat, type ExportDocument, type Ex
 export type ExportJob = {
   id: string; format: DocumentFormat; options: ExportOptions; document?: ExportDocument; payload?: ArtifactExportPayload;
   status: "idle" | "compiling" | "review" | "rendering" | "ready" | "saving" | "saved" | "failed" | "cancelled";
+  printRequested?: boolean;
+  verifyDestination?: boolean;
   accepted: boolean; error: string; controller?: AbortController; outcome?: ArtifactExportOutcome;
   listeners: Set<() => void>;
 };
@@ -34,9 +36,9 @@ export function retainExportJob(identity: string | undefined, job: ExportJob) {
 }
 export function notifyExportJob(job: ExportJob) { job.listeners.forEach(listener => listener()); }
 export function cancelExportJob(job: ExportJob) {
-  if (job.status === "saving") return; // The native destination dialog owns cancellation after publish starts.
+  if (job.status === "saving" || job.status === "saved") return; // The native destination dialog owns cancellation after publish starts.
   job.controller?.abort(); job.status = "cancelled"; job.payload = undefined;
-  job.error = "导出已取消，尚未发布文件。"; notifyExportJob(job);
+  job.error = ""; notifyExportJob(job);
 }
 export async function prepareExportJob(job: ExportJob, compile: (options: Partial<ExportOptions>, signal: AbortSignal) => Promise<ExportDocument>) {
   if (exportJobBusy(job) || job.status === "cancelled" || job.payload) return;
@@ -59,13 +61,21 @@ export async function prepareExportJob(job: ExportJob, compile: (options: Partia
   } finally { if (job.controller === controller) { job.controller = undefined; notifyExportJob(job); } }
 }
 export async function publishExportJob(job: ExportJob, publish: (payload: ArtifactExportPayload, signal?: AbortSignal) => Promise<ArtifactExportOutcome>) {
-  if (!job.payload || exportJobBusy(job) || job.status === "cancelled") return undefined;
+  if (!job.payload || exportJobBusy(job) || job.status === "cancelled" || job.status === "saved" || job.verifyDestination) return undefined;
+  job.outcome = undefined;
+  let handedOff = false;
   const controller = new AbortController(); job.controller = controller; job.status = "saving"; job.error = ""; notifyExportJob(job);
   try {
     await job.document?.assertAuthorized?.(); controller.signal.throwIfAborted();
+    handedOff = true;
     const outcome = await publish(job.payload, controller.signal);
     job.outcome = outcome; job.status = outcome.status === "cancelled" ? "ready" : "saved";
     return outcome;
-  } catch (error) { job.status = "failed"; job.error = error instanceof Error ? error.message : "保存失败。"; return undefined; }
+  } catch (error) {
+    job.status = "failed";
+    job.verifyDestination = handedOff;
+    job.error = handedOff ? "没有收到保存回执，请先查看目标文件或下载记录。" : error instanceof Error ? error.message : "保存失败。";
+    return undefined;
+  }
   finally { if (job.controller === controller) { job.controller = undefined; notifyExportJob(job); } }
 }

@@ -21,14 +21,17 @@ export function DocumentExportDialog({ title, open, sourceIdentity, jobScope, in
   const job = selection.identity === identity ? selection.job : initialJob;
   const [, refresh] = useState(0), frame = useRef<HTMLIFrameElement>(null);
   const subscription = useMemo(() => ({ job, open }), [job, open]);
-  const activeView = useRef(subscription); activeView.current = subscription;
+  const activeView = useRef(subscription);
+  useEffect(() => {
+    activeView.current = subscription;
+    return () => { activeView.current = { job, open: false }; };
+  }, [subscription, job]);
   useEffect(() => {
     if (!open) return;
     const listener = () => refresh(value => value + 1);
     job.listeners.add(listener); listener();
     return () => { job.listeners.delete(listener); };
   }, [job, open]);
-  useEffect(() => () => { activeView.current = { job, open: false }; }, []);
   const format = job.format, options = job.options, document = job.document, payload = job.payload, accepted = job.accepted;
   const structurePreview = {
     pdf: isTauri() ? "文档结构预览，PDF 尚未生成。" : "文档结构预览；尚未生成可核验 PDF，保存由系统打印管理。",
@@ -48,6 +51,26 @@ export function DocumentExportDialog({ title, open, sourceIdentity, jobScope, in
     const outcome = await publishExportJob(job, publish);
     if (outcome && activeView.current === subscription && subscription.open) { onOutcome(outcome); if (outcome.status !== "cancelled") onClose(); }
   }
+  async function requestPrint() {
+    if (job.status !== "ready" || !document) return;
+    job.status = "saving";
+    job.error = "";
+    job.printRequested = false;
+    notifyExportJob(job);
+    try {
+      await document.assertAuthorized?.();
+      if (activeView.current !== subscription || !subscription.open) return;
+      const target = frame.current?.contentWindow;
+      if (!target) throw new Error();
+      target.print();
+      job.printRequested = true;
+    } catch {
+      job.error = "打印未启动，请确认来源可访问后重试。";
+    } finally {
+      job.status = "ready";
+      notifyExportJob(job);
+    }
+  }
   return <Dialog open={open} onOpenChange={(_, data) => { if (!data.open) onClose(); }}><DialogSurface className="document-export-surface"><DialogBody className="document-export-body"><DialogTitle>导出：{title}</DialogTitle><DialogContent className="document-export-content">
     <section className="document-export-options" aria-label="导出选项"><h3>导出选项</h3>
     <Field label="格式"><OptionPicker aria-label="格式" value={format} disabled={Boolean(busy)} onValueChange={(value) => replaceJob(value as DocumentFormat, options)} options={[{ value: "markdown", label: "Markdown" }, { value: "docx", label: "Word (.docx)" }, { value: "pdf", label: "PDF" }, { value: "html", label: "HTML" }]} /></Field>
@@ -58,7 +81,19 @@ export function DocumentExportDialog({ title, open, sourceIdentity, jobScope, in
     <Field label="证据篇幅"><OptionPicker aria-label="证据篇幅" value={options.evidenceMode} disabled={Boolean(busy)} onValueChange={(value) => replaceJob(format, { ...options, evidenceMode: value as ExportOptions["evidenceMode"] })} options={[{ value: "references", label: "来源索引" }, { value: "excerpts", label: "标明摘录" }, { value: "full_appendix", label: "完整证据附录" }]} /></Field>
     <InfoPopover label="导出格式说明"><p>阅读报告 · 本地附件。PDF 使用本机字体；Markdown 有附件时保存 ZIP。DOCX 分页由打开它的软件决定。</p></InfoPopover>
     </section><section className="document-export-preview" aria-label="本次文档预览" data-export-job={job.id}>
-    {busy ? <Spinner label={busy} /> : null}{job.error ? <p role="alert">{job.error}</p> : null}
+    {busy ? <div role="status" aria-atomic="true">
+      <Spinner label={job.status === "saving" && format === "pdf" && !isTauri() ? "正在请求系统打印…" : busy} />
+      {cacheKey && job.status !== "saving" ? <span>关闭预览后任务会继续。</span> : null}
+    </div> : null}
+    {job.status === "cancelled" ? <p role="status">已取消生成，尚未发布文件。</p> : null}
+    {job.outcome?.status === "cancelled" ? <p role="status">已取消保存，当前预览仍可使用。</p> : null}
+    {job.printRequested ? <p role="status">已请求系统打印，保存结果请在系统中确认。</p> : null}
+    {job.error ? <p role="alert">{job.error}</p> : null}
+    {job.verifyDestination ? <Button onClick={() => {
+      job.verifyDestination = false;
+      job.error = "";
+      notifyExportJob(job);
+    }}>已核对，允许重新保存</Button> : null}
     {job.outcome && job.outcome.status !== "cancelled" ? <p role="status">{job.outcome.status === "saved" ? "本次文档已保存。" : "本次文档已交给浏览器下载。"}</p> : null}
     {document ? <><p>已固定 {document.sources.length} 个来源、{document.assets.length} 个附件。</p>{document.diagnostics.length ? <><ul>{diagnosticMessages(document.diagnostics).map((message, index) => <li key={index}>{message}</li>)}</ul>
       <Checkbox label="我已了解缺失资源与格式降级，继续导出" disabled={Boolean(busy)} checked={accepted} onChange={(_, data) => {
@@ -67,6 +102,8 @@ export function DocumentExportDialog({ title, open, sourceIdentity, jobScope, in
           void prepare();
         } else {
           job.payload = undefined;
+          job.outcome = undefined;
+          job.printRequested = false;
           job.status = "review";
           notifyExportJob(job);
         }
@@ -77,6 +114,8 @@ export function DocumentExportDialog({ title, open, sourceIdentity, jobScope, in
     <Button onClick={onClose}>关闭</Button>
     {busy && job.status !== "saving" ? <Button onClick={() => cancelExportJob(job)}>取消任务</Button> : null}
     <Button disabled={Boolean(busy)} onClick={() => void prepare()}>{payload || job.status === "ready" ? "重新生成预览" : "生成预览"}</Button>
-    {format === "pdf" && !isTauri() ? <Button disabled={!document || Boolean(busy) || job.status === "cancelled" || document.diagnostics.some(issue => issue.severity === "error") || document.diagnostics.length > 0 && !accepted} onClick={() => { void (async () => { try { await document?.assertAuthorized?.(); if (activeView.current !== subscription || !subscription.open) return; frame.current?.contentWindow?.print(); job.error = "已打开系统打印；保存位置由打印对话框管理。"; } catch (error) { job.error = error instanceof Error ? error.message : "打印失败。"; } notifyExportJob(job); })(); }}>系统打印</Button> : <Button appearance="primary" disabled={!payload || Boolean(busy) || job.status === "cancelled"} onClick={() => void save()}>保存本次文档</Button>}
+    {format === "pdf" && !isTauri() ? <Button disabled={!document || job.status !== "ready" || document.diagnostics.some(issue => issue.severity === "error") || document.diagnostics.length > 0 && !accepted}
+      onClick={() => void requestPrint()}>系统打印</Button> : <Button appearance="primary"
+      disabled={!payload || Boolean(busy) || job.status === "cancelled" || job.status === "saved" || job.verifyDestination} onClick={() => void save()}>保存本次文档</Button>}
   </DialogActions></DialogBody></DialogSurface></Dialog>;
 }

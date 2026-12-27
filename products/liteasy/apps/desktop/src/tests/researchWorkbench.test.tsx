@@ -72,3 +72,18 @@ test("stage disclosure keeps field nodes and confirmation values without approvi
   expect(value.confirmClaim).not.toHaveBeenCalled();
   view.unmount();
 });
+
+test("cancelling the authorization wait cannot cancel another experiment", () => {
+  const value = model();
+  value.detail!.runs = [{ runId: "first", status: "running" }, { runId: "second", status: "running" }] as any;
+  value.cancelRun = vi.fn();
+  value.cancelLogin = vi.fn();
+  const view = render(<ResearchWorkbench model={{ ...value, busy: true, pendingAction: "login" }} />);
+  fireEvent.click(screen.getByRole("button", { name: "取消授权等待" }));
+  expect(value.cancelLogin).toHaveBeenCalledOnce();
+  expect(value.cancelRun).not.toHaveBeenCalled();
+  view.rerender(<ResearchWorkbench model={value} />);
+  fireEvent.click(screen.getByRole("button", { name: /取消第 2 次实验/ }));
+  expect(value.cancelRun).toHaveBeenCalledWith("second");
+  expect(value.cancelRun).toHaveBeenCalledOnce();
+});

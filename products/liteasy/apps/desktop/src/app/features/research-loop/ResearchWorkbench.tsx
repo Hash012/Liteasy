@@ -24,7 +24,11 @@ export function ResearchWorkbench({ model }: { model: ResearchWorkbenchModel }) 
   const [harness, setHarness] = useState({ python: "", kitRoot: "", workspace: "", operation: "verify", recordId: "", packet: "" });
   const latestSpec = model.detail?.records.filter(record => record.kind === "spec").at(-1);
   const latestClaim = model.detail?.records.filter(record => record.kind === "claim").at(-1);
-  useEffect(() => { setAllowExperiment(false); }, [latestSpec?.hash]);
+  useEffect(() => {
+    setExportOpen(false);
+    setExportNotice("");
+  }, [model.detail?.task.taskId]);
+  useEffect(() => { setAllowExperiment(false); }, [latestSpec?.hash, model.detail?.task.taskId]);
   useEffect(() => { setReviewed(false); }, [latestClaim?.hash, model.detail?.task.taskId]);
   useEffect(() => { setAllowModel(false); }, [model.source, model.model, model.connections.activeAccount, model.detail?.task.taskId]);
   const latestRun = model.detail?.runs.find(run => run.runId === model.runId) ?? model.detail?.runs.at(-1);
@@ -51,11 +55,11 @@ export function ResearchWorkbench({ model }: { model: ResearchWorkbenchModel }) 
         {model.connectionStatus && connectionMessage ? <InlineNotice intent={model.connectionStatus.intent} message={connectionMessage} /> : null}
         {model.connectionStatus && connectionMessage !== model.connectionStatus.message ? <DisclosureSection title="连接诊断详情"><pre>{model.connectionStatus.message}</pre></DisclosureSection> : null}
         {model.pendingAction === "login" || model.pendingAction === "connection" ? <InlineNotice intent="busy" message={model.pendingAction === "login" ? "正在等待 ChatGPT 授权，可在下方取消。" : "正在处理连接操作，请稍候…"} /> : null}
-        <DisclosureSection title="模型连接" defaultOpen>
+        {model.pendingAction === "login" ? <Button onClick={() => void model.cancelLogin()}>取消授权等待</Button> : null}
+        <DisclosureSection title="模型连接" defaultOpen={!model.connections.activeAccount}>
           <p className="research-description">ChatGPT 订阅与自备 API 分别管理。仅实际完成推理才能确认这次模型可访问。</p>
           <div className="research-actions">
             <Button className="research-login" disabled={!model.supported || model.busy} onClick={() => void model.login()}>Continue with ChatGPT</Button>
-            {model.pendingAction === "login" ? <Button onClick={() => void model.cancelLogin()}>取消授权等待</Button> : null}
           </div>
           <div className="research-connection-fields">
             <Field label="ChatGPT 账号" hint={!model.connections.accounts.length ? "连接 ChatGPT 后，可选择已授权账号。" : undefined}><OptionPicker aria-label="ChatGPT 账号" disabled={model.busy || !model.connections.accounts.length} value={model.connections.activeAccount ?? ""} onValueChange={(value) => void model.selectAccount(value)} options={[{ value: "", label: "请选择账号" }, ...model.connections.accounts.map(account => ({ value: account.id, label: account.name || account.email }))]} /></Field>
@@ -86,7 +90,9 @@ export function ResearchWorkbench({ model }: { model: ResearchWorkbenchModel }) 
         {model.detail ? <>
           <div className="research-toolbar"><h3>{model.detail.task.goal}</h3><span>{states[model.detail.task.state]}</span></div>
           <p>{model.detail.task.taskBrief.nextCheck} · 本机实验预算 {model.detail.task.budget.usedRuns}/{model.detail.task.budget.maxRuns}</p>
-          {model.detail.runs.filter(run => ["submitting", "running"].includes(run.status)).map(run => <Button key={run.runId} onClick={() => void model.cancelRun(run.runId)}>取消本次实验</Button>)}
+          {model.detail.runs.filter(run => ["submitting", "running"].includes(run.status)).map(run => <Button key={run.runId} disabled={model.busy} onClick={() => void model.cancelRun(run.runId)}>
+            取消{researchRunLabel(model.detail!, run)}
+          </Button>)}
           {latestClaim ? <p>条件化结论：{states[String(latestClaim.body.status)] ?? "待核对"} · 需核对适用条件与独立检查</p> : null}
           <nav className="research-toolbar" aria-label="研究阶段">{["来源与访问范围", "假设分支", "最小实验与独立检查", "决策与条件化结论", "研究助手"].map(name => <Button key={name} appearance={stage === name ? "primary" : "subtle"} aria-pressed={stage === name} onClick={() => setStage(name)}>{name}</Button>)}</nav>
           <fieldset hidden={stage !== "来源与访问范围"}><legend>来源与访问范围</legend>
@@ -114,7 +120,7 @@ export function ResearchWorkbench({ model }: { model: ResearchWorkbenchModel }) 
             {model.detail.runs.map(run => <article key={run.runId} className="research-run">
               <div className="research-toolbar"><strong>{researchRunLabel(model.detail!, run)}</strong><span>{states[run.status]}</span>
                 </div>
-              {run.error ? <p>{run.error}</p> : null}
+              {run.error ? <DisclosureSection title="实验失败详情"><p>{run.error}</p></DisclosureSection> : null}
               {run.rawResult ? <><p>正确性：{run.rawResult.correctnessPassed ? "通过" : "未通过"}；{states[run.rawResult.conditionalStatus] ?? run.rawResult.conditionalStatus}</p>
                 <table><thead><tr><th>工作负载</th><th>算法</th><th>模拟等待 P95 μs</th><th>读取放大</th><th>缓存峰值字节</th><th>回放耗时 μs</th></tr></thead><tbody>
                   {run.rawResult.outputs.map(output => <tr key={output.workload + output.algorithm}><td>{output.workload}</td><td>{output.algorithm}</td><td>{output.metrics.simulatedWaitP95Us}</td><td>{output.metrics.readAmplification.toFixed(3)}</td><td>{output.metrics.cachePeakBytes}</td><td>{output.metrics.replayWallUs}</td></tr>)}
