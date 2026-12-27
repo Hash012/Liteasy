@@ -51,3 +51,23 @@ for (const theme of ["light", "dark"]) test(`rounded panels and readable tabs ha
   await expect.poll(inViewport).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("a wide tab strip keeps all documents reachable without crowding the title bar", async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 850 });
+  await page.goto("/src/tests/browser/fixtures/dock-tabs.html");
+  const main = page.getByRole("region", { name: "主内容区 Dock 区域", exact: true });
+  await expect(main.getByRole("tab")).toHaveCount(5);
+  const menu = main.getByRole("button", { name: "主内容区所有标签页" });
+  await expect(menu).toHaveText("1");
+  await menu.click();
+  await expect(page.getByRole("menuitem")).toHaveCount(6);
+  await page.getByRole("menuitem", { name: "实验记录.md", exact: true }).click();
+  const tab = main.getByRole("tab", { name: "实验记录.md", exact: true });
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await tab.press("Home");
+  await expect(main.getByRole("tab", { name: "设置与帮助" })).toBeFocused();
+  await menu.click();
+  await expect(page.getByRole("menuitem")).toHaveCount(6);
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+});
