@@ -66,7 +66,16 @@ function previewField(register: MarkdownPreview["register"]) {
     for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
       if (node.to <= node.from || node.to - node.from > 24000 || node.name === "LinkReference") continue;
       if (active && state.selection.ranges.some((range) => range.from <= node!.to && range.to >= node!.from)) continue;
-      result.push(Decoration.replace({ widget: new MarkdownPreview(state.sliceDoc(node.from, node.to) + suffix, node.from, register), block: true }).range(node.from, node.to));
+      // Collapse only the gap between parsed blocks. Selecting the gap restores
+      // its source lines, including indentation, without touching the document.
+      let end = node.to;
+      const next = node.nextSibling;
+      if (next && next.from - end > 2 && !(active && state.selection.ranges.some((r) => r.from < next.from && r.to > end))) {
+        const gap = state.sliceDoc(end, next.from);
+        const lastBreak = gap.lastIndexOf("\n");
+        if (lastBreak > 1 && /^\n[ \t\n]*$/.test(gap)) end += lastBreak - 1;
+      }
+      result.push(Decoration.replace({ widget: new MarkdownPreview(state.sliceDoc(node.from, node.to) + suffix, node.from, register), block: true }).range(node.from, end));
     }
     return Decoration.set(result, true);
   };

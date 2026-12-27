@@ -9,7 +9,7 @@ test("live Markdown renders in place, autosaves, preserves concurrent writes and
     Object.defineProperty(window, "showDirectoryPicker", { configurable: true, value: async () => {
       const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle("Live Vault", { create: true });
       const writer = await (await directory.getFileHandle("research.md", { create: true })).createWritable();
-      await writer.write("# Research\n\nFirst **strong** paragraph.\n\n$$x^2$$\n\n## Notes\n\nLast paragraph."); await writer.close();
+      await writer.write("# Research\n\n\n\n\n\n\n\n\n\n\n\n\n\nFirst **strong** paragraph.\n\n$$x^2$$\n\n## Notes\n\nLast paragraph."); await writer.close();
       return directory;
     } });
   });
@@ -24,6 +24,9 @@ test("live Markdown renders in place, autosaves, preserves concurrent writes and
   const workspace = page.getByRole("region", { name: "Markdown 文件阅读与编辑" });
   await expect(workspace.getByRole("heading", { name: "Research", exact: true })).toBeVisible();
   await expect(workspace.locator(".katex")).toBeVisible();
+  const title = workspace.getByRole("heading", { name: "Research", exact: true });
+  const first = workspace.getByRole("textbox", { name: "排版笔记正文" }).locator("p").filter({ hasText: "First strong paragraph." });
+  await expect.poll(async () => (await first.boundingBox())!.y - (await title.boundingBox())!.y - (await title.boundingBox())!.height).toBeLessThan(60);
   await expect(workspace.getByRole("button", { name: "编辑", exact: true })).toHaveCount(0);
   const editor = workspace.getByRole("textbox", { name: "Markdown 源码", exact: true });
   await editor.focus(); await editor.press("Control+f");
@@ -39,6 +42,7 @@ test("live Markdown renders in place, autosaves, preserves concurrent writes and
     return (await (await directory.getFileHandle("research.md")).getFile()).text();
   });
   await expect.poll(read).toContain("Last paragraph. Auto saved.");
+  expect(await read()).toContain("# Research" + "\n".repeat(14) + "First");
   await editor.press("Enter"); await editor.pressSequentially("[[");
   await expect(page.getByRole("textbox", { name: "引用的文件或论文" })).toBeFocused();
   await page.keyboard.press("Escape");
@@ -57,7 +61,7 @@ test("live Markdown renders in place, autosaves, preserves concurrent writes and
   const settings = page.getByRole("region", { name: "应用设置" });
   await settings.getByRole("button", { name: "外观与阅读", exact: true }).click();
   await settings.getByRole("radio", { name: "手动切换 · 编辑、保存、阅读" }).check();
-  await page.getByRole("button", { name: "关闭 设置", exact: true }).click();
+  await page.getByRole("button", { name: "关闭 设置与帮助", exact: true }).click();
   await workspace.getByRole("button", { name: "编辑", exact: true }).click();
   await expect(workspace.getByRole("textbox", { name: "Markdown 源码" })).toHaveValue(/local draft/);
   expect(errors).toEqual([]);
