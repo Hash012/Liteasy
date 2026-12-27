@@ -52,6 +52,7 @@ export type NotesItem = {
   file?: NoteFileSnapshot;
 };
 export type NotesViewModel = {
+  getCitationPapers?(): readonly Paper[];
   scopeId?: string;
   boardTrash?: import("../boards/BoardTrashDialog").BoardTrashActions;
   folders: NotesFolder[];

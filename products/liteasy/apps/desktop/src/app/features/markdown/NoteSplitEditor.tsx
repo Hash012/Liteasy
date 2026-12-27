@@ -34,7 +34,7 @@ function insertBlocks(view: EditorView, source: string) {
   view.dispatch(view.state.tr.replaceSelectionWith(parseNoteMarkdown(source).doc.firstChild!).setMeta("toolbar", true));
 }
 
-export function NoteSplitEditor({ documentKey, value, onChange, readOnly = false, className = "", previewProps, toolbar = "inline" }: MarkdownEditorProps) {
+export function NoteSplitEditor({ renderTools, documentKey, value, onChange, readOnly = false, className = "", previewProps, toolbar = "inline" }: MarkdownEditorProps & { renderTools?(editor: () => SourceView | undefined, reveal: (start: number, end: number) => void): React.ReactNode }) {
   const leftHost = useRef<HTMLDivElement>(null);
   const rightHost = useRef<HTMLDivElement>(null);
   const source = useRef<SourceView>();
@@ -313,6 +313,7 @@ export function NoteSplitEditor({ documentKey, value, onChange, readOnly = false
       setFindOpen(true);
     }
   }}>
+    {!readOnly && renderTools?.(() => source.current, reveal)}
     {findOpen ? <DocumentFindBar text={value} onClose={() => setFindOpen(false)} onNavigate={({ start, end }) => reveal(start, end)} /> : null}
     {!readOnly && toolbar !== "none" ? <MarkdownEditingToolbar execute={execute}
       presentation={toolbar} undo={() => changeHistory(true)} redo={() => changeHistory(false)}

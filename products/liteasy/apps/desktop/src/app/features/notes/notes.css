@@ -299,3 +299,7 @@
 .note-editor-workspace { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; padding: 12px; }
 .note-editor-workspace > :is(.notes-editor, .notes-inline-editor) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .note-editor-workspace .markdown-live-editor { flex: 1; min-height: 0; }
+.paper-writing-bar { display: flex; gap: 6px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--colorNeutralStroke2); }
+.paper-writing-sources.fui-PopoverSurface { display: grid; gap: 6px; width: min(360px, 86vw); max-height: min(420px, 70vh); overflow: auto; }
+.paper-writing-sources p { font-size: var(--fontSizeBase200); margin: 0; color: var(--colorNeutralForeground2); }
+.paper-writing-sources button { justify-content: flex-start; text-align: start; overflow-wrap: anywhere; }
