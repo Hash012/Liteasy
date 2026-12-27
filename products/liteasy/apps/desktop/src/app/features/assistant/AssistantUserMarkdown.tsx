@@ -67,7 +67,7 @@ export function AssistantUserMarkdown({ value, tokens }: { value: string; tokens
       const ref = token.contextRefs?.find(value => "objectId" in value);
       const locator = (ref && "objectId" in ref && references ? liteasyPath(references.service.scope, { kind: "object", ref }) : token.resourcePath);
       const content = <strong className="assistant-inline-context" aria-label={token.label} title={detail && detail !== token.label ? `${token.label}\n${detail}` : token.label}>{compactContextLabel(String(children))}</strong>;
-      return locator ? <ResourceLink locator={locator} ariaLabel={token.label} previewOnClick>{content}</ResourceLink> : content;
+      return locator ? <ResourceLink locator={locator} ariaLabel={token.label} presentation="assistant" previewOnClick>{content}</ResourceLink> : content;
     }
   }), [tokens, references]);
   return <AssistantMarkdown value={prepared.source} components={components} remarkPlugins={plugins} />;
