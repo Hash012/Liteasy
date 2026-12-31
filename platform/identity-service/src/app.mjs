@@ -47,6 +47,12 @@ function decodeSubjectId(encoded) {
   return subjectId;
 }
 
+function parseNonNegativeInteger(value) {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return NaN;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : NaN;
+}
+
 function requiredHeader(request, name, pattern, code) {
   const value = request.headers[name];
   if (typeof value !== "string" || !pattern.test(value)) throw new IdentityManagementError(code, 400);
@@ -74,7 +80,10 @@ export function createIdentityManagementHandler(config, keycloak, dependencies =
       }
       if (request.method === "GET" && url.pathname === "/v1/default-notice/events") {
         await authorize(request.headers.authorization, config.authorization, dependencies.fetchImpl, ["accounts:read"]);
-        const params = Object.fromEntries(["from", "to", "first", "max"].map((name) => [name, Number(url.searchParams.get(name) ?? NaN)]));
+        const params = Object.fromEntries(["from", "to", "first", "max"].map((name) => [
+          name,
+          parseNonNegativeInteger(url.searchParams.get(name))
+        ]));
         if (!Object.values(params).every(Number.isSafeInteger) || params.from < 0 || params.to < params.from ||
             params.first < 0 || params.max < 1 || params.max > 100) {
           throw new IdentityManagementError("account_event_query_invalid", 400);
@@ -94,8 +103,10 @@ export function createIdentityManagementHandler(config, keycloak, dependencies =
           const account = await keycloak.getAccount(decodeSubjectId(accountMatch[1]));
           send(response, account ? 200 : 404, account ? { account } : { code: "identity_subject_not_found" });
         } else {
-          const first = Number(url.searchParams.get("first") ?? 0);
-          const max = Number(url.searchParams.get("max") ?? 50);
+          const rawFirst = url.searchParams.get("first");
+          const rawMax = url.searchParams.get("max");
+          const first = rawFirst === null ? 0 : parseNonNegativeInteger(rawFirst);
+          const max = rawMax === null ? 50 : parseNonNegativeInteger(rawMax);
           const email = url.searchParams.get("email") ?? "";
           if (!Number.isSafeInteger(first) || first < 0 || first > 2_147_483_647 ||
               !Number.isSafeInteger(max) || max < 1 || max > 100 || email.length > 320) {
