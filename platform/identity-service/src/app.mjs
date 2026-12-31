@@ -17,15 +17,34 @@ async function readJson(request) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
-    size += chunk.length;
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += bytes.length;
     if (size > 16 * 1024) throw new IdentityManagementError("request_too_large", 413);
-    chunks.push(chunk);
+    chunks.push(bytes);
   }
+  let parsed;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
     throw new IdentityManagementError("request_body_invalid", 400);
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new IdentityManagementError("request_body_invalid", 400);
+  }
+  return parsed;
+}
+
+function decodeSubjectId(encoded) {
+  let subjectId;
+  try {
+    subjectId = decodeURIComponent(encoded);
+  } catch {
+    throw new IdentityManagementError("identity_subject_invalid", 400);
+  }
+  if (!/^[A-Za-z0-9._:-]{1,300}$/.test(subjectId)) {
+    throw new IdentityManagementError("identity_subject_invalid", 400);
+  }
+  return subjectId;
 }
 
 function requiredHeader(request, name, pattern, code) {
@@ -72,7 +91,7 @@ export function createIdentityManagementHandler(config, keycloak, dependencies =
       if (request.method === "GET" && (url.pathname === "/v1/accounts" || accountMatch)) {
         await authorize(request.headers.authorization, config.authorization, dependencies.fetchImpl, ["accounts:read"]);
         if (accountMatch) {
-          const account = await keycloak.getAccount(decodeURIComponent(accountMatch[1]));
+          const account = await keycloak.getAccount(decodeSubjectId(accountMatch[1]));
           send(response, account ? 200 : 404, account ? { account } : { code: "identity_subject_not_found" });
         } else {
           const first = Number(url.searchParams.get("first") ?? 0);
@@ -94,10 +113,7 @@ export function createIdentityManagementHandler(config, keycloak, dependencies =
         return;
       }
       await authorize(request.headers.authorization, config.authorization, dependencies.fetchImpl);
-      const subjectId = decodeURIComponent(match[1]);
-      if (!/^[A-Za-z0-9._:-]{1,300}$/.test(subjectId)) {
-        throw new IdentityManagementError("identity_subject_invalid", 400);
-      }
+      const subjectId = decodeSubjectId(match[1]);
       requiredHeader(request, "x-idempotency-key", /^[A-Za-z0-9._:-]{8,200}$/, "idempotency_key_invalid");
       requiredHeader(request, "x-trace-id", /^[A-Za-z0-9._:-]{1,300}$/, "trace_id_invalid");
       const body = await readJson(request);
