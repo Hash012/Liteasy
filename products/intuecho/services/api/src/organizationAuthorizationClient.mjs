@@ -18,12 +18,10 @@ export class OrganizationAuthorizationClient {
     this.fetchImpl = fetchImpl;
     this.now = now;
     this.cachedToken = null;
+    this.inFlightTokenPromise = null;
   }
 
-  async #accessToken() {
-    if (this.cachedToken && this.cachedToken.expiresAt - 30_000 > this.now()) {
-      return this.cachedToken.value;
-    }
+  async #fetchAccessToken() {
     let response;
     try {
       response = await this.fetchImpl(this.config.tokenUrl, {
@@ -49,8 +47,30 @@ export class OrganizationAuthorizationClient {
     if (String(body?.token_type).toLowerCase() !== "bearer" || !Number.isFinite(expiresIn) || expiresIn < 60 || expiresIn > 86_400) {
       throw new OrganizationAuthorizationError("organization_service_token_invalid");
     }
-    this.cachedToken = { expiresAt: this.now() + expiresIn * 1000, value: accessToken };
-    return accessToken;
+    const tokenEntry = { expiresAt: this.now() + expiresIn * 1000, value: accessToken };
+    this.cachedToken = tokenEntry;
+    return tokenEntry;
+  }
+
+  async #accessToken() {
+    if (this.cachedToken && this.cachedToken.expiresAt - 30_000 > this.now()) {
+      return this.cachedToken;
+    }
+    if (!this.inFlightTokenPromise) {
+      const request = this.#fetchAccessToken().finally(() => {
+        if (this.inFlightTokenPromise === request) {
+          this.inFlightTokenPromise = null;
+        }
+      });
+      this.inFlightTokenPromise = request;
+    }
+    return this.inFlightTokenPromise;
+  }
+
+  #invalidateCachedToken(tokenEntry) {
+    if (this.cachedToken === tokenEntry) {
+      this.cachedToken = null;
+    }
   }
 
   async #request(path, body, { retry = true } = {}) {
@@ -60,7 +80,7 @@ export class OrganizationAuthorizationClient {
       response = await this.fetchImpl(`${this.config.apiUrl}${path}`, {
         body: JSON.stringify(body),
         headers: {
-          authorization: `Bearer ${token}`,
+          authorization: `Bearer ${token.value}`,
           "content-type": "application/json"
         },
         method: "POST",
@@ -70,7 +90,7 @@ export class OrganizationAuthorizationClient {
       throw new OrganizationAuthorizationError();
     }
     if (response.status === 401 && retry) {
-      this.cachedToken = null;
+      this.#invalidateCachedToken(token);
       return this.#request(path, body, { retry: false });
     }
     if (new Set([403, 404, 409]).has(response.status)) return null;
@@ -86,7 +106,12 @@ export class OrganizationAuthorizationClient {
       userSubject: userId
     });
     if (!result) return { allowed: false, role: null };
-    if (typeof result.allowed !== "boolean" || !new Set([null, "owner", "admin", "member"]).has(result.role ?? null)) {
+    if (
+      typeof result !== "object" ||
+      Array.isArray(result) ||
+      typeof result.allowed !== "boolean" ||
+      !new Set([null, "owner", "admin", "member"]).has(result.role ?? null)
+    ) {
       throw new OrganizationAuthorizationError("organization_authorization_response_invalid");
     }
     return { allowed: result.allowed, role: result.allowed ? result.role : null };
@@ -96,11 +121,14 @@ export class OrganizationAuthorizationClient {
     const result = await this.#request("/v1/internal/intuecho/organizations/memberships", {
       userSubject: userId
     });
-    if (!result || !Array.isArray(result.organizations)) {
+    if (!result || typeof result !== "object" || Array.isArray(result) || !Array.isArray(result.organizations)) {
       throw new OrganizationAuthorizationError("organization_authorization_response_invalid");
     }
     return result.organizations.map((organization) => {
       if (
+        !organization ||
+        typeof organization !== "object" ||
+        Array.isArray(organization) ||
         typeof organization.organizationId !== "string" ||
         typeof organization.name !== "string" ||
         !new Set(["owner", "admin", "member"]).has(organization.myRole)
