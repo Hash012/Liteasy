@@ -174,3 +174,75 @@ test("classifies timeouts after response headers for JSON, error bodies and stre
   controller.abort();
   await assert.rejects(openai.generateMetered(input), { code: "model_request_aborted", status: 499 });
 });
+
+test("preserves upstream HTTP error status and cancels oversized (>16KB) error response streams", async () => {
+  const cases = [
+    { expectedCode: "model_provider_rate_limited", expectedStatus: 503, upstreamStatus: 429 },
+    { expectedCode: "model_provider_unavailable", expectedStatus: 503, upstreamStatus: 503 },
+    { expectedCode: "model_provider_timeout", expectedStatus: 504, upstreamStatus: 504 },
+    { expectedCode: "model_provider_rejected", expectedStatus: 502, upstreamStatus: 400 }
+  ];
+
+  for (const { expectedCode, expectedStatus, upstreamStatus } of cases) {
+    let cancelled = false;
+    let pulledChunks = 0;
+    const chunk = new Uint8Array(10 * 1024).fill(65);
+    const { openai } = createModelUpstreamProviders(config(), {
+      async fetchImpl() {
+        const stream = new ReadableStream({
+          pull(controller) {
+            pulledChunks += 1;
+            controller.enqueue(chunk);
+          },
+          cancel() {
+            cancelled = true;
+          }
+        }, { highWaterMark: 0 });
+        return new Response(stream, {
+          headers: { "Content-Type": "text/html" },
+          status: upstreamStatus
+        });
+      }
+    });
+
+    await assert.rejects(
+      () => openai.generateMetered({ prompt: "Summarize", outputLimit: 64 }),
+      (error) => {
+        assert.equal(error instanceof ModelUpstreamError, true);
+        assert.equal(error.code, expectedCode);
+        assert.equal(error.status, expectedStatus);
+        assert.equal(error.internalDetail, `upstream status=${upstreamStatus} errorBodyBytes=16384+`);
+        return true;
+      }
+    );
+    assert.equal(cancelled, true, `status ${upstreamStatus} stream should be cancelled`);
+    assert.equal(pulledChunks, 2, `status ${upstreamStatus} should stop pulling after exceeding 16KB`);
+  }
+});
+
+test("still rejects oversized 2xx upstream bodies with 502 model_provider_response_invalid and cancels the stream", async () => {
+  let cancelled = false;
+  const chunk = new Uint8Array(1024 * 1024).fill(97);
+  const { openai } = createModelUpstreamProviders(config(), {
+    async fetchImpl() {
+      const stream = new ReadableStream({
+        pull(controller) {
+          controller.enqueue(chunk);
+        },
+        cancel() {
+          cancelled = true;
+        }
+      });
+      return new Response(stream, {
+        headers: { "Content-Type": "application/json" },
+        status: 200
+      });
+    }
+  });
+
+  await assert.rejects(
+    () => openai.generateMetered({ prompt: "Summarize", outputLimit: 64 }),
+    { code: "model_provider_response_invalid", status: 502 }
+  );
+  assert.equal(cancelled, true);
+});
