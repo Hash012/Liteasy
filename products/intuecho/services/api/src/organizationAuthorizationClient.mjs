@@ -106,7 +106,12 @@ export class OrganizationAuthorizationClient {
       userSubject: userId
     });
     if (!result) return { allowed: false, role: null };
-    if (typeof result.allowed !== "boolean" || !new Set([null, "owner", "admin", "member"]).has(result.role ?? null)) {
+    if (
+      typeof result !== "object" ||
+      Array.isArray(result) ||
+      typeof result.allowed !== "boolean" ||
+      !new Set([null, "owner", "admin", "member"]).has(result.role ?? null)
+    ) {
       throw new OrganizationAuthorizationError("organization_authorization_response_invalid");
     }
     return { allowed: result.allowed, role: result.allowed ? result.role : null };
@@ -116,11 +121,14 @@ export class OrganizationAuthorizationClient {
     const result = await this.#request("/v1/internal/intuecho/organizations/memberships", {
       userSubject: userId
     });
-    if (!result || !Array.isArray(result.organizations)) {
+    if (!result || typeof result !== "object" || Array.isArray(result) || !Array.isArray(result.organizations)) {
       throw new OrganizationAuthorizationError("organization_authorization_response_invalid");
     }
     return result.organizations.map((organization) => {
       if (
+        !organization ||
+        typeof organization !== "object" ||
+        Array.isArray(organization) ||
         typeof organization.organizationId !== "string" ||
         typeof organization.name !== "string" ||
         !new Set(["owner", "admin", "member"]).has(organization.myRole)
