@@ -1,4 +1,5 @@
 const maximumUpstreamBodyBytes = 4 * 1024 * 1024;
+const maximumUpstreamErrorBodyBytes = 16 * 1024;
 
 export class ModelUpstreamError extends Error {
   constructor(code, status, internalDetail) {
@@ -43,26 +44,53 @@ async function readBody(response, signal, maximumBytes = maximumUpstreamBodyByte
   const decoder = new TextDecoder();
   let byteLength = 0;
   let text = "";
-  while (true) {
-    const { done, value } = await readChunk(reader, signal);
-    if (done) break;
-    byteLength += value.byteLength;
-    if (byteLength > maximumBytes) {
-      await reader.cancel().catch(() => {});
-      throw new ModelUpstreamError(
-        "model_provider_response_invalid",
-        502,
-        `upstream response exceeded ${maximumBytes} bytes`
-      );
+  try {
+    while (true) {
+      const { done, value } = await readChunk(reader, signal);
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > maximumBytes) {
+        await reader.cancel().catch(() => {});
+        throw new ModelUpstreamError(
+          "model_provider_response_invalid",
+          502,
+          `upstream response exceeded ${maximumBytes} bytes`
+        );
+      }
+      text += decoder.decode(value, { stream: true });
     }
-    text += decoder.decode(value, { stream: true });
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
   }
-  return text + decoder.decode();
 }
 
-function statusError(response, detail) {
+async function readErrorBodyBytes(response, signal, maximumBytes = maximumUpstreamErrorBodyBytes) {
+  if (!response.body) return { byteLength: 0, truncated: false };
+  const reader = response.body.getReader();
+  let byteLength = 0;
+  let truncated = false;
+  try {
+    while (true) {
+      const { done, value } = await readChunk(reader, signal);
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > maximumBytes) {
+        byteLength = maximumBytes;
+        truncated = true;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return { byteLength, truncated };
+}
+
+function statusError(response, errorBodyBytes, truncated = false) {
   const status = response.status;
-  const diagnostic = `upstream status=${status} errorBodyBytes=${Buffer.byteLength(detail, "utf8")}`;
+  const diagnostic = `upstream status=${status} errorBodyBytes=${errorBodyBytes}${truncated ? "+" : ""}`;
   if (status === 429) {
     return new ModelUpstreamError("model_provider_rate_limited", 503, diagnostic);
   }
@@ -87,8 +115,8 @@ async function fetchUpstream(fetchImpl, url, init, signal, timeoutMs) {
     throw transportError(error, signal);
   }
   if (!response.ok) {
-    const detail = (await readBody(response, signal, 16 * 1024)).replace(/\s+/g, " ").slice(0, 16 * 1024);
-    throw statusError(response, detail);
+    const { byteLength, truncated } = await readErrorBodyBytes(response, signal);
+    throw statusError(response, byteLength, truncated);
   }
   return response;
 }
