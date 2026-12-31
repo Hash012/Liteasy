@@ -53,13 +53,22 @@ async function resolvePinnedAddress(hostname) {
   return addresses[0];
 }
 
+export function createPinnedLookup(address) {
+  return function pinnedLookup(_hostname, options, callback) {
+    const done = typeof options === "function" ? options : callback;
+    if (typeof options === "object" && options?.all) {
+      done(null, [{ address: address.address, family: address.family }]);
+      return;
+    }
+    done(null, address.address, address.family);
+  };
+}
+
 function requestPinned(url, address, { signal, userAgent }) {
   return new Promise((resolve, reject) => {
     const request = httpsRequest(url, {
       headers: { Accept: "application/pdf, application/octet-stream;q=0.8", "User-Agent": userAgent },
-      lookup(_hostname, _options, callback) {
-        callback(null, address.address, address.family);
-      },
+      lookup: createPinnedLookup(address),
       signal
     }, (response) => resolve({
       body: response,
